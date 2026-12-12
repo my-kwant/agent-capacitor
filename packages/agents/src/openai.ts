@@ -35,7 +35,8 @@ export function openaiModel(baseURL: string, apiKey: string, model: string): Mod
       const reply = response.choices[0]?.message;
       if (!reply) throw new Error('The model sent no reply.');
       const calls = (reply.tool_calls ?? []).flatMap((c) => (c.type === 'function' ? [{ id: c.id, name: c.function.name, arguments: c.function.arguments, raw: c }] : []));
-      return { content: reply.content ?? null, ...(calls.length ? { tool_calls: calls } : {}) };
+      const usage = response.usage ? { usage: { prompt: response.usage.prompt_tokens, completion: response.usage.completion_tokens } } : {};
+      return { content: reply.content ?? null, ...(calls.length ? { tool_calls: calls } : {}), ...usage };
     },
   };
 }

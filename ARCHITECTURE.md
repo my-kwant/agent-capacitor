@@ -213,6 +213,32 @@ requests nobody can do.
 - At temperature 0 a case gives the same answer every run, so `--runs` adds
   nothing for routing.
 
+### Authoring: `npm run eval:authoring`
+
+How many tries does an agent need to write a program or a view that works, and
+does the result do what was asked? 18 tasks in six kinds: one capability in a
+view, programs (combined live views, a dependent fan-out, a loop over a
+stream), withheld data presented through a view, answers in words, follow-ups
+that change a view, and actions.
+
+- Each episode runs the real `converse`, tools, typecheck and sandbox over the
+  real capabilities. `fixtures.ts` replaces only their `run` with fixed data
+  and records every call, so the prompt and the zod are what the app uses.
+  Every capability needs a fixture; a new one without one stops the eval.
+- Views are rendered in headless Chrome (`render.ts`, using the installed
+  browser's `--dump-dom`; `AJIT_CHROME` overrides the path), fed three values
+  the way the page feeds them. A view passes only if it renders without error
+  and shows what the task checks for.
+- Changes the agent asks for are approved; its own questions get their first
+  choice.
+- Reported: per task, passed, first try accepted, attempts, model calls,
+  tokens and time; the share of episodes whose first program or view was
+  accepted within 1 to 5 attempts, by kind; the most common refusals; and what
+  failed checks. Transcripts go to `evals/results/authoring-*.json`, the report
+  beside it as `.txt`.
+- `--model scripted` runs the harness on the scripted model, with no endpoint.
+- `--label` names a run, for comparing a change against the baseline.
+
 ## Changes on 2026-12-11
 
 In the order they were made:

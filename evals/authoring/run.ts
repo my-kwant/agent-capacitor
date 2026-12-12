@@ -1,0 +1,272 @@
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { loadEnvFile } from 'node:process';
+import { parseArgs } from 'node:util';
+import { DEFAULT_POLICY, Runtime, configure, loadCaps, type Agent, type RuntimeUi } from '@ajit/core';
+import { converse, openaiModel, type Message, type Model, type Surface } from '@ajit/agents';
+import { scriptedModel } from '../../src/scripted.ts';
+import { withFixtures, type CallRecord } from './fixtures.ts';
+import { render, type Rendered } from './render.ts';
+import { TASKS, type Episode, type Kind, type Task } from './tasks.ts';
+
+// How many tries does an agent need to write a program or a view that works,
+// and does the result do what was asked? Each task runs through the real agent
+// loop, tools, typecheck and sandbox, over the real capabilities with fixed data.
+// Views are rendered in headless Chrome and checked by what they show.
+//
+//   npm run eval:authoring -- --model <id> [--trials 3] [--tasks view,digest] [--concurrency 4]
+//   npm run eval:authoring -- --model scripted     # checks the harness, no model needed
+
+try {
+  loadEnvFile();
+} catch {}
+
+const { values: args } = parseArgs({
+  options: {
+    model: { type: 'string', default: process.env.AJIT_MODEL || '' },
+    base: { type: 'string', default: process.env.AJIT_BASE_URL || 'http://localhost:8080/v1' },
+    key: { type: 'string', default: process.env.AJIT_API_KEY || 'none' },
+    tasks: { type: 'string', default: '' },
+    trials: { type: 'string', default: '1' },
+    concurrency: { type: 'string', default: '1' },
+    label: { type: 'string', default: '' },
+    out: { type: 'string', default: join(import.meta.dirname, '..', 'results') },
+  },
+});
+
+let modelName = args.model;
+if (!modelName) {
+  const res = await fetch(`${args.base.replace(/\/$/, '')}/models`, { headers: { Authorization: `Bearer ${args.key}` } });
+  modelName = ((await res.json()) as { data: { id: string }[] }).data[0]?.id ?? '';
+}
+if (!modelName) throw new Error('No model: pass --model or set AJIT_MODEL.');
+const baseModel: Model = modelName === 'scripted' ? scriptedModel() : openaiModel(args.base, args.key, modelName);
+
+const wanted = args.tasks.split(',').map((s) => s.trim()).filter(Boolean);
+const tasks = wanted.length ? TASKS.filter((t) => wanted.includes(t.id) || wanted.includes(t.kind)) : TASKS;
+if (!tasks.length) throw new Error(`No task matches ${args.tasks}. Tasks: ${TASKS.map((t) => t.id).join(', ')}`);
+const trials = Math.max(1, Number(args.trials));
+
+const CAPS = join(import.meta.dirname, '..', '..', 'caps');
+const HOMES = join(import.meta.dirname, '..', '..', '.proto-home', `eval-${process.pid}`);
+configure({ caps: CAPS, homes: HOMES });
+const realCaps = await loadCaps(CAPS);
+
+/** One write_program or show_view call, and whether it was accepted. */
+type Attempt = { tool: 'write_program' | 'show_view'; ok: boolean; error?: string };
+
+type Result = {
+  task: string;
+  kind: Kind;
+  trial: number;
+  passed: boolean;
+  why?: string;
+  /** The model failed or the episode threw: not the agent's doing. */
+  crashed?: string;
+  attempts: Attempt[];
+  steps: number;
+  tokens: { prompt: number; completion: number };
+  ms: number;
+  episode: Episode;
+  approvals: string[];
+  transcript: Message[];
+};
+
+let agentIds = 0;
+
+async function runEpisode(task: Task, trial: number): Promise<Result> {
+  const started = Date.now();
+  const calls: CallRecord[] = [];
+  const approvals: string[] = [];
+  // Changes are approved, so a task can check what was done; nothing here asks to read.
+  const ui: RuntimeUi = {
+    ask: async (approval) => (approvals.push(approval.text), 'once'),
+    show: () => {},
+    say: () => {},
+    log: () => {},
+  };
+  const runtime = new Runtime(withFixtures(realCaps, calls), ui);
+  const agent: Agent = { name: `agent${++agentIds}`, groups: task.groups, policy: { ...DEFAULT_POLICY, ...task.policy } };
+  runtime.agents.set(agent.name, agent);
+
+  const replies: string[] = [];
+  const rendering: Promise<Rendered>[] = [];
+  const surface: Surface = {
+    say: (who, text) => void (who === agent.name && replies.push(text)),
+    note: () => {},
+    busy: () => {},
+    // An agent's own question gets its first choice, or a nudge to decide.
+    ask: async (_who, _question, choices) => choices[0]?.id ?? 'Use your best judgement.',
+    startView: (_who, _title, html, values) => {
+      rendering.push(
+        (async () => {
+          // A few values, as a user would see in the first seconds.
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 2000);
+          const got: unknown[] = [];
+          try {
+            for await (const value of values(controller.signal)) {
+              got.push(value);
+              if (got.length >= 3) break;
+            }
+          } catch (err) {
+            return { text: '', html: '', error: `its program failed: ${err instanceof Error ? err.message : String(err)}` };
+          } finally {
+            clearTimeout(timer);
+            controller.abort();
+          }
+          return render(html, got);
+        })(),
+      );
+      return `v${rendering.length}`;
+    },
+  };
+
+  let steps = 0;
+  const tokens = { prompt: 0, completion: 0 };
+  let crashed: string | undefined;
+  const model: Model = {
+    async complete(a, messages, tools, options) {
+      steps++;
+      const reply = await baseModel.complete(a, messages, tools, options);
+      tokens.prompt += reply.usage?.prompt ?? 0;
+      tokens.completion += reply.usage?.completion ?? 0;
+      return reply;
+    },
+  };
+
+  const history: Message[] = [];
+  try {
+    for (const text of task.messages) await converse(runtime, { ...surface, say: (who, line) => (who === 'system' && /failed:/.test(line) ? (crashed = line) : surface.say(who, line)) }, model, agent, history, text);
+  } catch (err) {
+    crashed = err instanceof Error ? err.message : String(err);
+  }
+  const views = await Promise.all(rendering);
+  const episode: Episode = { replies, views, calls };
+  const why = crashed ? undefined : task.check(episode);
+  return {
+    task: task.id,
+    kind: task.kind,
+    trial,
+    passed: !crashed && !why,
+    ...(why ? { why } : {}),
+    ...(crashed ? { crashed } : {}),
+    attempts: attemptsIn(history),
+    steps,
+    tokens,
+    ms: Date.now() - started,
+    episode,
+    approvals,
+    transcript: history,
+  };
+}
+
+/** Every write_program and show_view call in a conversation, with its result. */
+function attemptsIn(history: Message[]): Attempt[] {
+  const results = new Map(history.flatMap((m) => (m.role === 'tool' ? [[m.tool_call_id, m.content] as const] : [])));
+  const attempts: Attempt[] = [];
+  for (const m of history) {
+    if (m.role !== 'assistant') continue;
+    for (const call of m.tool_calls ?? []) {
+      if (call.name !== 'write_program' && call.name !== 'show_view') continue;
+      let result: { ok?: boolean; errors?: string; error?: string } = {};
+      try {
+        result = JSON.parse(results.get(call.id) ?? '{}');
+      } catch {}
+      const error = result.ok ? undefined : (result.errors ?? result.error ?? 'no result').split('\n')[0];
+      attempts.push({ tool: call.name, ok: Boolean(result.ok), ...(error ? { error } : {}) });
+    }
+  }
+  return attempts;
+}
+
+// ─── Run ─────────────────────────────────────────────────────────────────────
+
+const jobs = tasks.flatMap((task) => Array.from({ length: trials }, (_, i) => ({ task, trial: i + 1 })));
+const results: Result[] = [];
+const started = Date.now();
+console.log(`${jobs.length} episodes: ${tasks.length} tasks × ${trials} on ${modelName}\n`);
+
+let next = 0;
+async function worker() {
+  while (next < jobs.length) {
+    const { task, trial } = jobs[next++]!;
+    const result = await runEpisode(task, trial);
+    results.push(result);
+    const tries = result.attempts.length ? ` ${result.attempts.map((a) => (a.ok ? '✓' : '✗')).join('')}` : '';
+    console.log(`${result.passed ? 'pass' : result.crashed ? 'CRASH' : 'fail'}  ${task.id} #${trial}${tries}  ${(result.ms / 1000).toFixed(1)} s${result.why ? `  ${result.why}` : ''}${result.crashed ? `  ${result.crashed.slice(0, 160)}` : ''}`);
+  }
+}
+await Promise.all(Array.from({ length: Math.max(1, Number(args.concurrency)) }, worker));
+await rm(HOMES, { recursive: true, force: true });
+
+// ─── Report ──────────────────────────────────────────────────────────────────
+
+const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN);
+const pct = (n: number, d: number) => (d ? `${Math.round((n / d) * 100)}%` : '—');
+const fmt = (x: number, digits = 1) => (Number.isNaN(x) ? '—' : x.toFixed(digits));
+/** The attempt on which the first program or view was accepted, or Infinity if none was. */
+const firstOk = (r: Result) => {
+  const i = r.attempts.findIndex((a) => a.ok);
+  return i < 0 ? Infinity : i + 1;
+};
+const authored = (rs: Result[]) => rs.filter((r) => r.attempts.length && !r.crashed);
+
+const lines: string[] = [];
+const out = (line = '') => (console.log(line), lines.push(line));
+out();
+out(`${'task'.padEnd(18)}${'kind'.padEnd(10)}${'passed'.padEnd(8)}${'1st try'.padEnd(9)}${'tries'.padEnd(7)}${'steps'.padEnd(7)}${'tokens'.padEnd(9)}s`);
+for (const task of tasks) {
+  const rs = results.filter((r) => r.task === task.id);
+  const a = authored(rs);
+  out(
+    `${task.id.padEnd(18)}${task.kind.padEnd(10)}${`${rs.filter((r) => r.passed).length}/${rs.length}`.padEnd(8)}${(a.length ? `${a.filter((r) => r.attempts[0]!.ok).length}/${a.length}` : '—').padEnd(9)}${fmt(mean(a.map((r) => r.attempts.length))).padEnd(7)}${fmt(mean(rs.map((r) => r.steps))).padEnd(7)}${String(Math.round(mean(rs.map((r) => r.tokens.prompt + r.tokens.completion))) || '—').padEnd(9)}${fmt(mean(rs.map((r) => r.ms / 1000)))}`,
+  );
+}
+
+out();
+out(`accepted within  1     2     3     4     5     (episodes that wrote a program or view)`);
+const kinds = [...new Set(tasks.map((t) => t.kind))];
+for (const kind of [...kinds, 'all' as const]) {
+  const a = authored(results.filter((r) => kind === 'all' || r.kind === kind));
+  if (!a.length) continue;
+  out(`${`${kind} (${a.length})`.padEnd(17)}${[1, 2, 3, 4, 5].map((n) => pct(a.filter((r) => firstOk(r) <= n).length, a.length).padEnd(6)).join('')}`);
+}
+
+const done = results.filter((r) => !r.crashed);
+const allAttempts = results.flatMap((r) => r.attempts);
+out();
+out(`Passed ${results.filter((r) => r.passed).length} of ${results.length} (${pct(results.filter((r) => r.passed).length, results.length)}).`);
+out(`First program or view accepted on the first try: ${pct(authored(results).filter((r) => r.attempts[0]!.ok).length, authored(results).length)}; ${allAttempts.filter((a) => !a.ok).length} of ${allAttempts.length} attempts refused.`);
+out(`Mean ${fmt(mean(done.map((r) => r.ms / 1000)))} s, ${Math.round(mean(done.map((r) => r.tokens.prompt + r.tokens.completion))) || '—'} tokens, ${fmt(mean(done.map((r) => r.steps)))} model calls per episode. Wall time ${fmt((Date.now() - started) / 1000, 0)} s.`);
+const crashes = results.filter((r) => r.crashed);
+if (crashes.length) out(`${crashes.length} crashed (the endpoint or the harness, not the agent): ${[...new Set(crashes.map((r) => r.crashed!.slice(0, 120)))].join(' | ')}`);
+
+/** The first line of an error, with positions, numbers and quoted types blurred so alike errors count together. */
+const shape = (error: string) =>
+  error
+    .replace(/^[\w./-]*\(\d+,\d+\):\s*/, '')
+    .replace(/'[^']{40,}'/g, "'…'")
+    .replace(/\d+/g, 'N')
+    .slice(0, 150);
+const counts = new Map<string, number>();
+for (const a of allAttempts) if (a.error) counts.set(shape(a.error), (counts.get(shape(a.error)) ?? 0) + 1);
+if (counts.size) {
+  out();
+  out('Most common refusals:');
+  for (const [error, n] of [...counts].sort((a, b) => b[1] - a[1]).slice(0, 12)) out(`${String(n).padStart(4)}  ${error}`);
+}
+
+const failures = results.filter((r) => !r.passed && !r.crashed);
+if (failures.length) {
+  out();
+  out('Did not do what was asked:');
+  for (const r of failures) out(`  ${r.task} #${r.trial}: ${r.why}`);
+}
+
+await mkdir(args.out, { recursive: true });
+const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+const name = `authoring-${stamp}-${modelName.replace(/[^\w.-]+/g, '_')}${args.label ? `-${args.label}` : ''}`;
+await writeFile(join(args.out, `${name}.json`), JSON.stringify({ model: modelName, label: args.label, trials, results }, null, 2));
+await writeFile(join(args.out, `${name}.txt`), lines.join('\n') + '\n');
+console.log(`\nTranscripts: ${join(args.out, `${name}.json`)}`);

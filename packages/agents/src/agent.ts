@@ -27,7 +27,8 @@ export type Message =
   | { role: 'assistant'; content: string | null; tool_calls?: ToolCall[] }
   | { role: 'tool'; tool_call_id: string; content: string };
 
-export type Reply = { content: string | null; tool_calls?: ToolCall[] };
+/** `usage`: tokens the call used, when the endpoint says. Only evals read it. */
+export type Reply = { content: string | null; tool_calls?: ToolCall[]; usage?: { prompt: number; completion: number } };
 export type ToolSpec = { name: string; description: string; parameters: Record<string, unknown> };
 /** Per-call settings, for small side requests such as routing. Agents' own turns use the defaults. */
 export type CallOptions = { reasoning?: 'none' | 'low' | 'medium' | 'high'; maxTokens?: number; temperature?: number };

@@ -384,10 +384,19 @@ the model.
   telemetry())`. This removes `call`, `values`, their argument quirks and the
   choice between them, while every call still goes through the host gate and
   the run's abort still ends it.
+- **proposed:** Runtime errors name the agent's own line (`digest.ts:12`),
+  mapped back through an esbuild source map. Today an error is a name and a
+  message with no place.
+- **proposed:** `console.log` reaches the agent when its policy lets it read
+  the run's output, under the same `mayRead` rule. Print-debugging is the most
+  familiar loop there is; today logs reach only the user.
+- Python was considered and not taken: it would need Pyodide, and it would lose
+  the typecheck against the real zod types, which is what makes programs work.
 
 ### Measuring
 
-- An attempts eval for programs and views, rebuilt from the old plan eval:
+- An attempts eval for programs and views (`npm run eval:authoring`, in
+  `evals/authoring/`), rebuilt from the old plan eval:
   about 20 tasks over the mocked capabilities (one capability shown, a combined
   live view, a dependent fan-out like the digest, withheld data presented
   through a view, "as a chart", "as a table", a follow-up that changes a view).

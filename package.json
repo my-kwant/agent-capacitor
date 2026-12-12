@@ -7,7 +7,8 @@
     "test": "npm test --workspaces --if-present && tsx --test src/*.test.ts",
     "typecheck": "tsc -p packages/protocol && tsc -p packages/core && tsc -p packages/agents && tsc -p src && tsc -p caps && tsc -p evals",
     "eval:selection": "tsx evals/selection/run.ts",
-    "eval:routing": "tsx evals/routing/run.ts"
+    "eval:routing": "tsx evals/routing/run.ts",
+    "eval:authoring": "tsx evals/authoring/run.ts"
   },
   "keywords": [],
   "author": "",
