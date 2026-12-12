@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { parseArgs } from 'node:util';
@@ -33,6 +33,10 @@ const { values: args } = parseArgs({
     label: { type: 'string', default: '' },
     /** Sampling temperature; left to the server when not given. Recorded in the results. */
     temperature: { type: 'string', default: '' },
+    /** A results file (a .partial.json from a run that died, too): its episodes are kept, and only the rest are run. */
+    resume: { type: 'string', default: '' },
+    /** Seconds before a model request is given up and tried once more. */
+    timeout: { type: 'string', default: '180' },
     out: { type: 'string', default: join(import.meta.dirname, '..', 'results') },
   },
 });
@@ -43,7 +47,7 @@ if (!modelName) {
   modelName = ((await res.json()) as { data: { id: string }[] }).data[0]?.id ?? '';
 }
 if (!modelName) throw new Error('No model: pass --model or set AJIT_MODEL.');
-const baseModel: Model = modelName === 'scripted' ? scriptedModel() : openaiModel(args.base, args.key, modelName);
+const baseModel: Model = modelName === 'scripted' ? scriptedModel() : openaiModel(args.base, args.key, modelName, { timeoutMs: Number(args.timeout) * 1000 });
 
 const wanted = args.tasks.split(',').map((s) => s.trim()).filter(Boolean);
 const tasks = wanted.length ? TASKS.filter((t) => wanted.includes(t.id) || wanted.includes(t.kind)) : TASKS;
@@ -121,7 +125,8 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
             clearTimeout(timer);
             controller.abort();
           }
-          return render(html, got);
+          // A browser that fails is the view's failure, not the run's.
+          return render(html, got).catch((err): Rendered => ({ text: '', html: '', error: `could not render: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}` }));
         })(),
       );
       return `v${rendering.length}`;
@@ -149,7 +154,13 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
   }
   const views = await Promise.all(rendering);
   const episode: Episode = { replies, views, calls, shown };
-  const why = crashed ? undefined : task.check(episode);
+  let why: string | undefined;
+  try {
+    why = crashed ? undefined : task.check(episode);
+  } catch (err) {
+    // A check that can't read the episode fails it, not the run.
+    why = `its check failed: ${err instanceof Error ? err.message : String(err)}`;
+  }
   return {
     task: task.id,
     kind: task.kind,
@@ -188,8 +199,26 @@ function attemptsIn(history: Message[]): Attempt[] {
 
 // ─── Run ─────────────────────────────────────────────────────────────────────
 
+// A promise nobody awaited (a timer in a capability, a late view) is logged with its stack; the run goes on.
+process.on('unhandledRejection', (err) => console.error(`\nunhandled rejection: ${err instanceof Error ? err.stack : String(err)}\n`));
+
+await mkdir(args.out, { recursive: true });
+const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+const name = `authoring-${stamp}-${modelName.replace(/[^\w.-]+/g, '_')}${args.label ? `-${args.label}` : ''}`;
+const saved = () => JSON.stringify({ model: modelName, label: args.label, temperature: temperature ?? 'server default', trials, results }, null, 2);
+
 const jobs = tasks.flatMap((task) => Array.from({ length: trials }, (_, i) => ({ task, trial: i + 1 })));
 const results: Result[] = [];
+if (args.resume) {
+  const before = JSON.parse(await readFile(args.resume, 'utf8')) as { model: string; results: Result[] };
+  if (before.model !== modelName) throw new Error(`${args.resume} is a run of ${before.model}, not ${modelName}.`);
+  // Crashed episodes are run again: they say nothing about the agent.
+  const kept = before.results.filter((r) => !r.crashed && jobs.some((j) => j.task.id === r.task && j.trial === r.trial));
+  results.push(...kept);
+  const done = new Set(kept.map((r) => `${r.task}#${r.trial}`));
+  jobs.splice(0, jobs.length, ...jobs.filter((j) => !done.has(`${j.task.id}#${j.trial}`)));
+  console.log(`Resuming ${args.resume}: kept ${kept.length} episodes.`);
+}
 const started = Date.now();
 console.log(`${jobs.length} episodes: ${tasks.length} tasks × ${trials} on ${modelName}\n`);
 
@@ -197,8 +226,23 @@ let next = 0;
 async function worker() {
   while (next < jobs.length) {
     const { task, trial } = jobs[next++]!;
-    const result = await runEpisode(task, trial);
+    const result = await runEpisode(task, trial).catch((err): Result => ({
+      task: task.id,
+      kind: task.kind,
+      trial,
+      passed: false,
+      crashed: `the harness failed: ${err instanceof Error ? err.stack ?? err.message : String(err)}`,
+      attempts: [],
+      steps: 0,
+      tokens: { prompt: 0, completion: 0 },
+      ms: 0,
+      episode: { replies: [], views: [], calls: [] },
+      approvals: [],
+      transcript: [],
+    }));
     results.push(result);
+    // Kept as it goes, so a run that dies still leaves what it did. rescore.ts reads it.
+    await writeFile(join(args.out, `${name}.partial.json`), saved());
     const tries = result.attempts.length ? ` ${result.attempts.map((a) => (a.ok ? '✓' : '✗')).join('')}` : '';
     console.log(`${result.passed ? 'pass' : result.crashed ? 'CRASH' : 'fail'}  ${task.id} #${trial}${tries}  ${(result.ms / 1000).toFixed(1)} s${result.why ? `  ${result.why}` : ''}${result.crashed ? `  ${result.crashed.slice(0, 160)}` : ''}`);
   }
@@ -270,9 +314,7 @@ if (failures.length) {
   for (const r of failures) out(`  ${r.task} #${r.trial}: ${r.why}`);
 }
 
-await mkdir(args.out, { recursive: true });
-const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-const name = `authoring-${stamp}-${modelName.replace(/[^\w.-]+/g, '_')}${args.label ? `-${args.label}` : ''}`;
-await writeFile(join(args.out, `${name}.json`), JSON.stringify({ model: modelName, label: args.label, temperature: temperature ?? 'server default', trials, results }, null, 2));
+await writeFile(join(args.out, `${name}.json`), saved());
+await rm(join(args.out, `${name}.partial.json`), { force: true });
 await writeFile(join(args.out, `${name}.txt`), lines.join('\n') + '\n');
 console.log(`\nTranscripts: ${join(args.out, `${name}.json`)}`);

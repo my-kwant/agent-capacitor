@@ -280,6 +280,23 @@ so name the quant with `--label`, and pin sampling with `--temperature`.
   code differs by about 9 passes run to run on this quant at temperature 1.0.
   Three trials can't separate changes smaller than that.
 
+The same code (`107c64c`) on a better quant, Strata's
+`qwen4-35b-a3b-gsq-rco-iq3_xxs`, 25 tasks × 5 at temperature 1.0: 118 of 125
+passed, 82% accepted first try and every one by the second, 23 of 146 attempts
+refused, 8.7k tokens. On the 18 original tasks it passed 84 of 90, and six of
+the misses were answers with a markdown table of the right rows instead of a
+view; the checks accept those from the next run. The spread between trials
+was much smaller than the compact quant's, so this quant is the canary from
+here.
+
+- A model request now gives up after 3 minutes (`--timeout`) and is tried
+  once more. A request stuck at the front of Strata's queue froze a run for
+  up to 30 minutes, with no output, under the client's defaults.
+- Results are saved after every episode as `<name>.partial.json`, and
+  `--resume <file>` keeps the finished episodes and runs the rest (crashed
+  ones again). A render, check or harness error fails its episode, not the
+  run.
+
 ## Changes on 2026-12-11
 
 In the order they were made:
