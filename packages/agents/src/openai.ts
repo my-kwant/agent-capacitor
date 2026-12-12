@@ -19,8 +19,11 @@ function toOpenAI(messages: Message[]): OpenAI.Chat.ChatCompletionMessageParam[]
 }
 
 /** Any OpenAI-compatible endpoint: Strata, LM Studio, OpenRouter, Claude's API. */
-export function openaiModel(baseURL: string, apiKey: string, model: string): Model {
-  const client = new OpenAI({ baseURL, apiKey });
+export function openaiModel(baseURL: string, apiKey: string, model: string, { timeoutMs = 180_000 } = {}): Model {
+  // The client's own default waits 10 minutes and retries twice, so a request
+  // the server drops hung a turn for half an hour. A reply of max_tokens takes
+  // well under 3 minutes at any speed a-jit is used at.
+  const client = new OpenAI({ baseURL, apiKey, timeout: timeoutMs, maxRetries: 1 });
   return {
     async complete(_agent, messages, specs, options: CallOptions = {}) {
       const tools = specs.map((t) => ({ type: 'function' as const, function: t }));
