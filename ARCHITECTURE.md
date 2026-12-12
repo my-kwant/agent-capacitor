@@ -216,10 +216,14 @@ requests nobody can do.
 ### Authoring: `npm run eval:authoring`
 
 How many tries does an agent need to write a program or a view that works, and
-does the result do what was asked? 18 tasks in six kinds: one capability in a
+does the result do what was asked? 25 tasks in seven kinds: one capability in a
 view, programs (combined live views, a dependent fan-out, a loop over a
 stream), withheld data presented through a view, answers in words, follow-ups
-that change a view, and actions.
+that change a view, actions, and `hard`: several steps at once (state kept
+across a stream, arithmetic over several runs, withheld data filtered and
+derived, a follow-up that changes a program). The first six kinds were near
+their ceiling by the React run; `hard` was added after it, so runs before
+`833326c` have only 18 tasks. `--tasks hard` runs just those.
 
 - Each episode runs the real `converse`, tools, typecheck and sandbox over the
   real capabilities. `fixtures.ts` replaces only their `run` with fixed data

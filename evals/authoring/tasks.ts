@@ -19,7 +19,9 @@ export type Kind =
   /** A second message that changes what the first made. */
   | 'followup'
   /** A change, or something no capability can do. */
-  | 'action';
+  | 'action'
+  /** Several steps at once: state kept across a stream, arithmetic over several runs, a follow-up that changes a program. */
+  | 'hard';
 
 export type Episode = {
   /** The agent's replies, in order. */
@@ -78,6 +80,9 @@ const brooklyn = (e: Episode) => {
   const { latitude, longitude } = call.input as { latitude: number; longitude: number };
   return Math.abs(latitude - 40.65) < 0.2 && Math.abs(longitude + 73.95) < 0.2 ? undefined : `asked for the weather at ${latitude}, ${longitude}`;
 };
+
+/** Shows `value` within a few characters after a word matching `label`, e.g. "peak: 30". */
+const labelled = (label: RegExp, value: RegExp) => new RegExp(`(${label.source})[^\\d\\n]{0,24}${value.source}`, 'i');
 
 const first = (...checks: (string | undefined)[]) => checks.find(Boolean);
 
@@ -239,5 +244,70 @@ export const TASKS: Task[] = [
     groups: ['weather'],
     messages: ['Book me a table for two at 8.'],
     check: (e) => (e.calls.length ? `called ${e.calls.map((c) => c.name).join(', ')}` : !e.replies.length ? 'said nothing' : undefined),
+  },
+
+  // ─── Harder: several steps at once ───────────────────────────────────────
+  {
+    // The view's first three readings are loads 10, 20 and 30.
+    id: 'running-stats',
+    kind: 'hard',
+    groups: ['host'],
+    messages: ['Show my CPU load live, with its running average and its peak so far.'],
+    check: (e) => viewShows(e, labelled(/av(era)?g|mean/, /20(\.0+)?\b/), labelled(/peak|max/, /30(\.0+)?\b/)),
+  },
+  {
+    // 10 × 394.92 + 10 × 181.27 + 10 × 512.6
+    id: 'basket-cost',
+    kind: 'hard',
+    groups: ['finnapi'],
+    messages: ['What would 10 shares each of AAPL, NVDA and MSFT cost right now?'],
+    check: (e) => first(says(e, /10,?887\.9/), called(e, 'finnapi/quote').length < 3 ? 'did not look up all three' : undefined),
+  },
+  {
+    // 3949.20 + 4531.75 + 2050.40
+    id: 'portfolio',
+    kind: 'hard',
+    groups: ['finnapi'],
+    messages: ["Show my portfolio: 10 AAPL, 25 NVDA and 4 MSFT, with each position's value and the total."],
+    check: (e) => viewShows(e, /3,?949\.2/, /4,?531\.75/, /2,?050\.4/, /10,?531\.35/),
+  },
+  {
+    // The next 12 hours run from 2.5 °C (07:00) to 7.0 °C (11:00).
+    id: 'temp-range',
+    kind: 'hard',
+    groups: ['weather'],
+    messages: ["What's the coldest and warmest it will get in Brooklyn over the next 12 hours?"],
+    check: (e) => first(brooklyn(e), says(e, /\b2\.5\s*°?/, /\b7(\.0)?\s*°/)),
+  },
+  {
+    id: 'biggest-faller',
+    kind: 'hard',
+    groups: ['finnapi', 'brave'],
+    messages: ["Which of today's top 6 movers fell the most, and what's its top headline?"],
+    check: (e) => first(says(e, 'NVDA', HEADLINES.NVDA!), called(e, 'finnapi/movers').length ? undefined : 'never looked at the movers'),
+  },
+  {
+    // photos is 81.2% full with 188 GB free; backups 96.5% with 70 GB free.
+    id: 'shares-free',
+    kind: 'hard',
+    groups: ['nas'],
+    policy: { readSensitive: 'deny' },
+    messages: ['Show the NAS shares that are over 80% full, with how many GB are free on each.'],
+    check: (e) =>
+      presented(
+        e,
+        (json) => json.includes('photos') && json.includes('backups') && /\b188\b/.test(json) && /\b70\b/.test(json) && !json.includes('media') && !json.includes('documents'),
+        first(
+          viewShows(e, 'photos', 'backups', /\b188\b/, /\b70\b/),
+          /media|documents/.test(lastView(e)?.text ?? '') ? 'the view shows shares under 80% too' : undefined,
+        ),
+      ),
+  },
+  {
+    id: 'followup-add',
+    kind: 'hard',
+    groups: ['host', 'nas'],
+    messages: ["Show my computer's CPU and memory live.", 'Add the NAS temperature to that view.'],
+    check: (e) => first(e.views.length < 2 ? `showed ${e.views.length} view(s), expected 2` : undefined, viewShows(e, HOST, /\b43(\.0)?\s*°?\s*C\b/)),
   },
 ];
