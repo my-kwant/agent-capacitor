@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { request } from '../../define.ts'
+import { request } from '@ajit/core/define'
 const ENDPOINT = 'https://api.search.brave.com/res/v1/llm/context';
 
 const Response = z.object({

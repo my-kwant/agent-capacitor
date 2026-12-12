@@ -1,0 +1,9 @@
+// The kernel: invokables, capabilities, programs, the sandbox, and policy.
+// It knows nothing about HTTP, pages or models.
+
+export * from './define.ts';
+export { invoke } from './invoke.ts';
+export { capModule, extractSchemas, loadCaps, type Capability, type Schemas } from './registry.ts';
+export { PROGRAM_NAME, bundleProgram, checkView, configure, dirs, isBroken, programPath, saveProgram, type CheckResult, type Dirs } from './programs.ts';
+export { runInSandbox, type Host } from './sandbox/quickjs.ts';
+export * from './session.ts';

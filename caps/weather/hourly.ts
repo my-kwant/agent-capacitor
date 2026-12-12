@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { request } from "../../define.ts";
+import { request } from '@ajit/core/define';
 
 const Hour = z.object({
   time: z.string().describe("Start of the hour in the location's local time, ISO 8601 with UTC offset"),

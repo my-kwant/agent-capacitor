@@ -1,17 +1,5 @@
 {
-  "compilerOptions": {
-    "noEmit": true,
-    "target": "ES2022",
-    "module": "NodeNext",
-    "moduleResolution": "nodenext",
-    "lib": ["esnext"],
-    "types": ["node"],
-    "strict": true,
-    "noUncheckedIndexedAccess": true,
-    "allowImportingTsExtensions": true,
-    "verbatimModuleSyntax": true,
-    "skipLibCheck": true
-  },
+  "extends": "../packages/core/tsconfig.json",
   "include": ["**/*.ts"],
-  "exclude": ["sandbox/runtime.ts"]
+  "exclude": []
 }

@@ -1,5 +1,5 @@
 {
-  "extends": "../src/tsconfig.json",
-  "include": ["**/*.ts", "../src/**/*.ts"],
-  "exclude": ["../src/sandbox/runtime.ts"]
+  "extends": "../packages/core/tsconfig.json",
+  "include": ["**/*.ts"],
+  "exclude": []
 }

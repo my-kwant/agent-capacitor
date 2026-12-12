@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { request } from '../../define.ts';
+import { request } from '@ajit/core/define';
 import { mock } from '../_mock.ts';
 
 export default request({

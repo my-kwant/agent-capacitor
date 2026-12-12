@@ -221,49 +221,44 @@ In the order they were made:
 8. **Cheap side requests.** `CallOptions` on `Model.complete`; the router uses
    no reasoning, 128 tokens, temperature 0.
 
+## Layout
+
+An npm workspace, since 2026-12-12:
+
+| Path | What |
+|---|---|
+| `packages/core` (`@ajit/core`) | The kernel: `define`, `invoke`, `registry`, `programs`, `sandbox/`, `session`. No HTTP, no UI, no models. `configure({ caps, homes })` sets its two directories. Its tests (`packages/core/test/`) check the guarantees: approvals wait for the user, derived data keeps its taint, private data leaving the network asks, imports stay in the home, time limits hold. |
+| `src/` | The app: agent loop, router, models, views, server, page, voice. |
+| `caps/` | The developer's capabilities. They import `@ajit/core/define`. |
+| `evals/` | Selection and routing evals. |
+
+Agent homes are `.proto-home/<port>/`, so two servers don't wipe each other's.
+
+The file paths in the tables above name modules by file; the kernel's now sit
+under `packages/core/src/`.
+
 ## Open issues
 
-Checked against the code on 2026-12-11; all still present.
+The five bugs listed here on 2026-12-11 (approvals declining after 4 s, errors
+leaking withheld data, imports escaping the home, timeouts reading as empty
+data, views leaking memory) were fixed in `763932c`, along with re-mounted dead
+views and the scripted digest. Each has a test.
 
-### Bugs
-
-1. **Approvals auto-decline after 4 s.** `collect()` starts its 4 s abort timer
-   before the program runs, and a prompt raised mid-run is tied to that signal.
-   A user slower than 4 s to answer declines by default (`restart the NAS`).
-   Fix: pause the timer while a prompt is open, or time only stream collection.
-2. **Errors can leak withheld data.** A program can throw a message built from
-   sensitive output, and `runTool` returns it to the agent as `{ error }`. This
-   breaks "errors must not carry values". Fix: when the run's taint is sensitive
-   and `mayRead` would refuse, replace the message with a generic one.
-3. **Programs can import outside their home.** esbuild resolves relative imports
-   freely, so a program can import an ungranted capability's file or another
-   agent's program. Pure code then runs with no policy check and no taint. Fix:
-   an `onResolve` that allows only `a-jit`, `zod`, `caps/*` and `./` within the
-   owner's home.
-4. **A slow request looks like empty data.** When `collect()` times out on a
-   request, the agent gets `output: []`. Flag `timedOut` instead.
-5. **Long-running views leak memory.** Each `next` adds a deferred promise that
-   is disposed only when the run ends. Dispose each once it settles.
-
-Smaller:
+Still open:
 - A stream that calls a mutating or external capability in a loop prompts every
   time (design open question #2).
-- `Session.history` grows without bound, and a reloaded page re-mounts views
-  whose programs have ended.
+- `Session.history` grows without bound.
 - `schemaParts` takes the first `input:` after `export default`, which an
   `output` containing a field named `input` would confuse.
-- The scripted morning digest still expects `articles` from `brave/news`, whose
-  output is now `grounding.generic[]`.
+- `brave/news` throws without `BRAVE_SEARCH_API_KEY`; nothing makes headlines up.
+- `session.ts` still holds the page's event log and prompts as well as policy;
+  they leave the kernel with the protocol package.
 
 ### Tidying
 
 - `invoke.ts` and `sandbox/runtime.ts` both normalize request/stream/event;
   share one dependency-free module.
-- `describeCap` reads the capability's file and ignores it.
-- Three names called `ROOT` (the user, and two directories).
-- `package.json`: `inquirer`, `dotenv` and `@modelcontextprotocol/server` are
-  unused; `systeminformation` is runtime but listed as dev; `main`/`types`/`bin`
-  point at a `dist/` nothing builds; `test` is a stub.
+- Two names called `ROOT` (the user in `session.ts`, the repo in `main.ts`).
 
 ## Next
 

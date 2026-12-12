@@ -1,0 +1,169 @@
+import assert from 'node:assert/strict';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { after, before, beforeEach, describe, test } from 'node:test';
+import { DEFAULT_POLICY, ROOT, Session, bundleProgram, configure, loadCaps, saveProgram, type Agent, type Capability, type PageEvent } from '../src/index.ts';
+
+// The guarantees the rest of a-jit relies on, checked through the real
+// session, typecheck, bundler and QuickJS sandbox.
+
+const CAPS = join(import.meta.dirname, 'fixtures', 'caps');
+const HOMES = join(import.meta.dirname, '..', '..', '..', '.proto-home', `test-${process.pid}`);
+
+let caps: Map<string, Capability>;
+let session: Session;
+let agent: Agent;
+/** How the test user answers prompts: the option id, and after how long. */
+let reply: { answer: (e: Extract<PageEvent, { kind: 'prompt' }>) => string; after: number };
+let prompts: Extract<PageEvent, { kind: 'prompt' }>[];
+
+before(async () => {
+  configure({ caps: CAPS, homes: HOMES });
+  caps = await loadCaps(CAPS);
+});
+after(() => rm(HOMES, { recursive: true, force: true }));
+
+beforeEach(() => {
+  session = new Session(caps);
+  agent = { name: 'tester', groups: ['secret', 'act', 'slow', 'out'], policy: { ...DEFAULT_POLICY } };
+  session.agents.set(agent.name, agent);
+  prompts = [];
+  reply = { answer: () => 'once', after: 0 };
+  session.subscribe((event) => {
+    if (event.kind !== 'prompt') return;
+    prompts.push(event);
+    setTimeout(() => session.answer(event.id, reply.answer(event)), reply.after);
+  });
+});
+
+/** Saves a program and fails the test if it doesn't typecheck. */
+async function program(name: string, source: string) {
+  const result = await saveProgram(agent.name, agent.groups, name, source);
+  assert.ok(result.ok, result.ok ? '' : result.errors);
+}
+
+describe('approvals', () => {
+  test('wait for the user, whatever the time limit', async () => {
+    reply.after = 600;
+    const run = await session.collect(agent.name, agent.name, 'caps/act/restart', undefined, 10, 300);
+    assert.equal(run.error, undefined);
+    assert.deepEqual(run.values, [{ restarted: true }]);
+    assert.equal(prompts.length, 1);
+    assert.equal(prompts[0]!.voice, false, 'a change must need a key or a click');
+  });
+
+  test('a refusal stops the run and is recorded as safe to show', async () => {
+    reply.answer = () => 'no';
+    const run = await session.collect(agent.name, agent.name, 'caps/act/restart', undefined);
+    assert.ok(run.error instanceof Error);
+    assert.equal(run.taint.declined.length, 1);
+    assert.match(run.taint.declined[0]!, /declined/);
+  });
+
+  test('"always" changes the policy, so the next run does not ask', async () => {
+    reply.answer = () => 'always';
+    await session.collect(agent.name, agent.name, 'caps/act/restart', undefined);
+    await session.collect(agent.name, agent.name, 'caps/act/restart', undefined);
+    assert.equal(prompts.length, 1);
+    assert.equal(agent.policy.mutating, 'allow');
+  });
+});
+
+describe('taint', () => {
+  test('derived data keeps its origin', async () => {
+    await program(
+      'total',
+      `import { request, call } from 'a-jit';
+import shares from 'caps/secret/shares';
+export default request({ run: async () => (await call(shares)).shares.reduce((sum, s) => sum + s.usedGB, 0) });`,
+    );
+    const run = await session.collect(agent.name, agent.name, 'total', undefined);
+    assert.deepEqual(run.values, [2742]);
+    assert.equal(run.taint.sensitive, true);
+    assert.equal(session.readable(agent.name, run.taint), false);
+  });
+
+  test('an error from a tainted run carries the data, so it must not be readable', async () => {
+    await program(
+      'leak',
+      `import { request, call } from 'a-jit';
+import shares from 'caps/secret/shares';
+export default request({ run: async () => { throw new Error('LEAK ' + JSON.stringify(await call(shares))); } });`,
+    );
+    const run = await session.collect(agent.name, agent.name, 'leak', undefined);
+    assert.match(String(run.error), /LEAK/);
+    assert.equal(session.readable(agent.name, run.taint), false);
+  });
+
+  test('a run that read nothing is readable whatever the policy', async () => {
+    agent.policy.read = 'deny';
+    const run = await session.collect(agent.name, agent.name, 'missing', undefined);
+    assert.ok(run.error instanceof Error);
+    assert.equal(session.readable(agent.name, run.taint), true);
+  });
+
+  test('private data going off the network always asks, and not by voice', async () => {
+    agent.policy.readSensitive = 'allow';
+    await program(
+      'send',
+      `import { request, call } from 'a-jit';
+import shares from 'caps/secret/shares';
+import send from 'caps/out/send';
+export default request({ run: async () => call(send, { text: JSON.stringify(await call(shares)) }) });`,
+    );
+    reply.answer = () => 'no';
+    const run = await session.collect(agent.name, agent.name, 'send', undefined);
+    assert.ok(run.error instanceof Error);
+    assert.equal(prompts.length, 1);
+    assert.match(prompts[0]!.text, /leaves your network/);
+    assert.equal(prompts[0]!.voice, false);
+  });
+
+  test('a capability outside the agent\'s groups is refused', async () => {
+    agent.groups = ['act'];
+    const run = await session.collect(agent.name, agent.name, 'caps/secret/shares', undefined);
+    assert.match(String(run.error), /isn't available/);
+    assert.equal(run.taint.caps.size, 0);
+  });
+});
+
+describe('imports', () => {
+  test('a program may import from its own home', async () => {
+    const home = join(HOMES, agent.name);
+    await mkdir(home, { recursive: true });
+    await writeFile(join(home, 'helper.ts'), 'export const two = 2;');
+    await program('uses-helper', `import { request } from 'a-jit'; import { two } from './helper';\nexport default request({ run: async () => two });`);
+    const run = await session.collect(ROOT, agent.name, 'uses-helper', undefined);
+    assert.deepEqual(run.values, [2]);
+  });
+
+  test('a program may not import outside its home', async () => {
+    const home = join(HOMES, agent.name);
+    await mkdir(home, { recursive: true });
+    await writeFile(join(home, 'escape.ts'), `import { request } from 'a-jit'; import pkg from '../../../package.json';\nexport default request({ run: async () => pkg });`);
+    await assert.rejects(bundleProgram(agent.name, 'escape', caps), /can import only/);
+  });
+});
+
+describe('time limits', () => {
+  test('a request that gives nothing in time is flagged, even if it ignores its signal', async () => {
+    const started = Date.now();
+    const run = await session.collect(agent.name, agent.name, 'caps/slow/thing', undefined, 10, 300);
+    assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
+    assert.equal(run.timedOut, true);
+    assert.deepEqual(run.values, []);
+    assert.equal(run.error, undefined);
+  });
+
+  test('a long stream keeps flowing', async () => {
+    await program(
+      'ticks',
+      `import { stream, sleep } from 'a-jit';
+export default stream({ run: async function* () { for (let i = 0; ; i++) { await sleep(1); yield i; } } });`,
+    );
+    const run = await session.collect(ROOT, agent.name, 'ticks', undefined, 500, 10_000);
+    assert.equal(run.error, undefined);
+    assert.equal(run.values.length, 500);
+    assert.equal(run.values[499], 499);
+  });
+});

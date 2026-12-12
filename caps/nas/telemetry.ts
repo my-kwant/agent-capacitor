@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { stream } from '../../define.ts';
+import { stream } from '@ajit/core/define';
 import { mock } from '../_mock.ts';
 
 const cpu = mock.walk(35, { chance: 0.4, step: 6, min: 0, max: 100 });

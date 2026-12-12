@@ -3,9 +3,10 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import OpenAI from 'openai';
 import { systemPrompt, TOOLS, type Listing } from '../../src/agent.ts';
-import { CAPS_DIR } from '../../src/programs.ts';
-import { loadCaps, type Capability } from '../../src/registry.ts';
-import { DEFAULT_POLICY, Session } from '../../src/session.ts';
+import { loadCaps, type Capability } from '@ajit/core';
+import { DEFAULT_POLICY, Session } from '@ajit/core';
+
+const CAPS_DIR = join(import.meta.dirname, '..', '..', 'caps');
 import { fakeCaps } from './catalog.ts';
 import { QUESTIONS, type Question } from './questions.ts';
 

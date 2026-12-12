@@ -1,6 +1,5 @@
 import { z } from 'zod';
-import type { Capability } from '../../src/registry.ts';
-import type { Effect } from '../../src/define.ts';
+import type { Capability, Effect } from '@ajit/core';
 
 // Distractor capabilities: plausible ones an agent might be granted alongside
 // the real ones in src/caps. Several are deliberate look-alikes (weather/daily

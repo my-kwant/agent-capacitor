@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import * as si from "systeminformation";
 import { z } from "zod";
-import { stream } from "../../define.ts";
+import { stream } from '@ajit/core/define';
 
 const GIB = 1024 ** 3;
 const round1 = (n: number) => Math.round(n * 10) / 10;

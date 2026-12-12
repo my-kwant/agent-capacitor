@@ -2,10 +2,11 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { openaiModel } from '../../src/models.ts';
-import { CAPS_DIR } from '../../src/programs.ts';
-import { loadCaps } from '../../src/registry.ts';
+import { loadCaps } from '@ajit/core';
 import { route } from '../../src/router.ts';
-import { DEFAULT_POLICY, Session } from '../../src/session.ts';
+import { DEFAULT_POLICY, Session } from '@ajit/core';
+
+const CAPS_DIR = join(import.meta.dirname, '..', '..', 'caps');
 import { fakeCaps } from '../selection/catalog.ts';
 import { QUESTIONS } from '../selection/questions.ts';
 

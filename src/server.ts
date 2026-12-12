@@ -3,9 +3,8 @@ import { createServer, type IncomingMessage } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { converse, describeCap, type Message, type Model } from './agent.ts';
-import { HOMES, PROGRAM_NAME, programPath } from './programs.ts';
+import { DEFAULT_POLICY, PROGRAM_NAME, ROOT, dirs, programPath, type Rule, type Session } from '@ajit/core';
 import { route } from './router.ts';
-import { DEFAULT_POLICY, ROOT, type Rule, type Session } from './session.ts';
 
 const PAGE = join(dirname(fileURLToPath(import.meta.url)), 'page.html');
 const VOICE = join(dirname(fileURLToPath(import.meta.url)), 'voice.js');
@@ -187,7 +186,7 @@ export function startServer(session: Session, model: Model, port: number) {
         }
         if (path === '/home') return say([...session.agents.keys()].map((a) => `${a}/`).join('\n') || '(empty)');
         if (path.startsWith('/home/')) {
-          const files = await readdir(join(HOMES, path.slice(6))).catch(() => []);
+          const files = await readdir(join(dirs().homes, path.slice(6))).catch(() => []);
           return say(files.filter((f) => f.endsWith('.ts')).join('\n') || '(empty)');
         }
         return say(`ls: ${path}: not found`);
@@ -296,7 +295,8 @@ export function startServer(session: Session, model: Model, port: number) {
       if (!res.headersSent) res.writeHead(500).end();
     }
   });
-  server.listen(port, '127.0.0.1');
+  // Said only once the port is bound; a port in use fails the start instead.
+  server.listen(port, '127.0.0.1', () => console.log(`a-jit on http://127.0.0.1:${port}`));
   return server;
 }
 

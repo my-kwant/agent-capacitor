@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import * as esbuild from 'esbuild';
@@ -10,25 +11,36 @@ import { capModule, type Capability } from './registry.ts';
 // request/stream/event as capabilities. They import "a-jit", "zod", and
 // capabilities as "caps/<group>/<name>".
 
-const PROTO = dirname(fileURLToPath(import.meta.url));
-export const CAPS_DIR = join(PROTO, 'caps');
-const RUNTIME = join(PROTO, 'sandbox', 'runtime.ts');
-const ROOT = join(PROTO, '..');
-const TSC = join(ROOT, 'node_modules', '.bin', 'tsc');
+const HERE = dirname(fileURLToPath(import.meta.url));
+const RUNTIME = join(HERE, 'sandbox', 'runtime.ts');
+const require = createRequire(import.meta.url);
+const TSC = join(dirname(require.resolve('typescript/package.json')), 'bin', 'tsc');
+/** The node_modules that holds zod, for bundling programs. */
+const MODULES = dirname(dirname(require.resolve('zod/package.json')));
 
 export const PROGRAM_NAME = /^[a-z][a-z0-9-]{0,40}$/;
 
-/** Where programs live. Ephemeral for now: one directory per run of the server. */
-export const HOMES = join(ROOT, '.proto-home');
+/** Where capabilities are loaded from and where agent homes are written. The app sets both before anything runs. */
+export type Dirs = { caps: string; homes: string };
+let current: Dirs | undefined;
 
-export const programPath = (agent: string, name: string) => join(HOMES, agent, `${name}.ts`);
+export function configure(next: Dirs) {
+  current = next;
+}
+
+export function dirs(): Dirs {
+  if (!current) throw new Error('@ajit/core: call configure({ caps, homes }) first.');
+  return current;
+}
+
+export const programPath = (agent: string, name: string) => join(dirs().homes, agent, `${name}.ts`);
 
 /** The tsconfig for one agent's home: real types for "a-jit" and only its own groups. */
 async function writeTsconfig(agent: string, groups: readonly string[], name: string, files: string[], options: object = {}) {
-  const home = join(HOMES, agent);
+  const home = join(dirs().homes, agent);
   const rel = (path: string) => relative(home, path);
-  const paths: Record<string, string[]> = { 'a-jit': [rel(join(PROTO, 'define.ts'))] };
-  for (const group of groups) paths[`caps/${group}/*`] = [rel(join(CAPS_DIR, group, '*'))];
+  const paths: Record<string, string[]> = { 'a-jit': [rel(join(HERE, 'define.ts'))] };
+  for (const group of groups) paths[`caps/${group}/*`] = [rel(join(dirs().caps, group, '*'))];
   const config = {
     compilerOptions: {
       target: 'ES2022',
@@ -59,7 +71,7 @@ export const isBroken = (agent: string, name: string) => broken.has(`${agent}/${
 
 /** Saves a program and typechecks the agent's home. */
 export async function saveProgram(agent: string, groups: readonly string[], name: string, source: string): Promise<CheckResult> {
-  const home = join(HOMES, agent);
+  const home = join(dirs().homes, agent);
   await mkdir(home, { recursive: true });
   await writeTsconfig(agent, groups, name, [`${name}.ts`]);
   await writeFile(programPath(agent, name), source);
@@ -74,7 +86,7 @@ export async function saveProgram(agent: string, groups: readonly string[], name
  * from the program's or capability's real output type.
  */
 export async function checkView(agent: string, groups: readonly string[], target: string, source: string): Promise<CheckResult> {
-  const home = join(HOMES, agent);
+  const home = join(dirs().homes, agent);
   await mkdir(home, { recursive: true });
   const name = `view.${target.replace(/\//g, '-')}`;
   const from = target.startsWith('caps/') ? target : `./${target}.ts`;
@@ -108,13 +120,13 @@ export {};
 
 async function typecheck(home: string, name: string): Promise<CheckResult> {
   try {
-    await promisify(execFile)(TSC, ['-p', join(home, `tsconfig.${name}.json`)], { cwd: ROOT, timeout: 60_000 });
+    // Run from the home, so errors name the program's own file.
+    await promisify(execFile)(TSC, ['-p', `tsconfig.${name}.json`], { cwd: home, timeout: 60_000 });
     return { ok: true };
   } catch (err) {
     const { stdout = '', stderr = '' } = err as { stdout?: string; stderr?: string };
     const errors = `${stdout}${stderr}`
       .split('\n')
-      .map((line) => line.replace(/^\S*\.proto-home\/[\w-]+\//, ''))
       // TypeScript prints whole zod types; the start of the line says what is wrong.
       .map((line) => (line.length > 320 ? `${line.slice(0, 320)} …` : line))
       .slice(0, 12)
@@ -146,12 +158,12 @@ export async function bundleProgram(agent: string, name: string, caps: ReadonlyM
       build.onLoad({ filter: /.*/, namespace: 'cap' }, (args) => {
         const cap = caps.get(args.path);
         // An unknown or ungranted capability still loads; the host refuses it when the program calls it.
-        return { contents: capModule(args.path, cap?.schemas ?? { declarations: [] }), resolveDir: PROTO, loader: 'js' };
+        return { contents: capModule(args.path, cap?.schemas ?? { declarations: [] }), resolveDir: HERE, loader: 'js' };
       });
       // Anything else a program imports must be zod or a file in its own home. Without this, a
       // relative path could bundle another agent's program, a capability's code, or any file on
       // disk, and its contents would reach the agent with no policy check and no taint.
-      const home = join(HOMES, agent) + sep;
+      const home = join(dirs().homes, agent) + sep;
       build.onResolve({ filter: /.*/ }, (args) => {
         if (!args.importer.startsWith(home)) return undefined; // zod's and the runtime's own imports
         if (/^zod(\/|$)/.test(args.path)) return undefined;
@@ -164,7 +176,7 @@ export async function bundleProgram(agent: string, name: string, caps: ReadonlyM
     stdin: {
       // The exports are what the host gets back from evaluating the bundle.
       contents: `export { start } from 'a-jit'; export { default as program } from ${JSON.stringify(entry)};`,
-      resolveDir: ROOT,
+      resolveDir: HERE,
       loader: 'ts',
     },
     bundle: true,
@@ -174,7 +186,7 @@ export async function bundleProgram(agent: string, name: string, caps: ReadonlyM
     platform: 'neutral',
     mainFields: ['module', 'main'],
     target: 'es2020',
-    nodePaths: [join(ROOT, 'node_modules')],
+    nodePaths: [MODULES],
     plugins: [plugin],
     logLevel: 'silent',
   });

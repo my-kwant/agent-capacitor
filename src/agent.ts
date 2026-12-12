@@ -1,8 +1,4 @@
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { PROGRAM_NAME, CAPS_DIR, checkView, saveProgram } from './programs.ts';
-import type { Capability } from './registry.ts';
-import type { Agent, Session } from './session.ts';
+import { PROGRAM_NAME, checkView, saveProgram, type Agent, type Capability, type Session } from '@ajit/core';
 import { compileView } from './views.ts';
 
 // One agent's conversation: a model, four tools, and a prompt that says what
@@ -296,6 +292,5 @@ export async function describeCap(session: Session, name: string): Promise<strin
   const cap = session.caps.get(name);
   if (!cap) return undefined;
   const { type, effect, sensitive, external, description } = cap.invokable;
-  await readFile(join(CAPS_DIR, `${name}.ts`));
   return `${description}\n${type} · effect ${effect} · ${sensitive ? 'sensitive' : 'not sensitive'} · ${external ? 'external' : 'local'}\n\n${cap.schemaSource}`;
 }

@@ -1,5 +1,5 @@
 import type { Message, Model, ToolSpec } from './agent.ts';
-import { DEFAULT_POLICY, type Agent, type Session } from './session.ts';
+import { DEFAULT_POLICY, type Agent, type Session } from '@ajit/core';
 
 // Picks which agent a message without "@" goes to. The router sees only the
 // user's words and what each agent can do: never data, so it needs no policy.
