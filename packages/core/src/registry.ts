@@ -48,14 +48,15 @@ const joinSchemas = ({ declarations, input, output }: Schemas) =>
 
 /**
  * The module a program gets for `import x from "caps/<group>/<name>"` inside
- * the sandbox: a stub that calls the host, carrying the capability's real zod
- * schemas so a program can reuse them (`output: x.output`, `z.array(x.output)`).
+ * the sandbox: a function that calls the host (async for a request, an async
+ * generator for a stream or event), carrying the capability's real zod schemas
+ * so a program can reuse them (`x.output`, `z.array(x.output)`).
  */
-export const capModule = (name: string, { declarations, input, output }: Schemas) =>
+export const capModule = (name: string, { declarations, input, output }: Schemas, type: 'request' | 'stream' | 'event') =>
   `import { z } from 'zod';
 import { __cap } from 'a-jit';
 ${declarations.join('\n')}
-export default __cap(${JSON.stringify(name)}, { ${input ? `input: ${input}, ` : ''}output: ${output ?? 'z.unknown()'} });`;
+export default __cap(${JSON.stringify(name)}, ${JSON.stringify(type)}, { ${input ? `input: ${input}, ` : ''}output: ${output ?? 'z.unknown()'} });`;
 
 function schemaParts(source: string): Schemas {
   const start = source.indexOf('export default');

@@ -248,6 +248,7 @@ Qwen4 35B A3B, 18 tasks × 3, one change at a time:
 |---|---|---|---|---|
 | Baseline (`d11092f`) | 43/54 | 39% / 76% / 91% | 52 of 107 | 13.9k |
 | Standard `strict` tsconfig | 44/54 | 44% / 88% / 97% | 37 of 87 | 11.2k |
+| Plain-function capabilities and programs | 48/54 | 66% / 94% / 97% | 23 of 80 | 9.6k |
 
 - The baseline's refusals mostly came from a-jit's own surface: the
   `request()` factory's overloads (10), `call`/`values` and their imports (9),
@@ -255,7 +256,11 @@ Qwen4 35B A3B, 18 tasks × 3, one change at a time:
 - `strict` removed every `never` refusal and nearly all overload errors (10 to
   1), which followed from them. Passing didn't move: it was a retry problem,
   not a correctness one.
-- What remains is led by `Cannot find name 'call'` (8) and `'values'` (3).
+- After `strict`, what remained was led by `Cannot find name 'call'` (8) and
+  `'values'` (3). Plain functions removed both. Programs went from 0% to 63%
+  accepted on the first try, and no refusal named a-jit's own API; what is
+  left is ordinary TypeScript (syntax, a wrong field, `latest` undefined).
+  None of the 26 programs written used `request()` or `call`.
 
 ## Changes on 2026-12-11
 

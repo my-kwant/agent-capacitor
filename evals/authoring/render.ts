@@ -43,7 +43,8 @@ export async function render(viewHtml: string, values: unknown[]): Promise<Rende
     const viewError = /View error: ([^<]*)/.exec(root)?.[1];
     return { text, html: root, ...(error || viewError ? { error: decode(error ?? viewError!) } : {}) };
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    // Chrome can still be writing its profile as it exits: retry, and never fail a run over a temp folder.
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
   }
 }
 

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -40,7 +40,10 @@ async function writeTsconfig(agent: string, groups: readonly string[], name: str
   const home = join(dirs().homes, agent);
   const rel = (path: string) => relative(home, path);
   const paths: Record<string, string[]> = { 'a-jit': [rel(join(HERE, 'define.ts'))] };
-  for (const group of groups) paths[`caps/${group}/*`] = [rel(join(dirs().caps, group, '*'))];
+  for (const group of groups) {
+    await writeCapStubs(home, group);
+    paths[`caps/${group}/*`] = [`./.caps/${group}/*`];
+  }
   const config = {
     compilerOptions: {
       target: 'ES2022',
@@ -60,6 +63,28 @@ async function writeTsconfig(agent: string, groups: readonly string[], name: str
     files,
   };
   await writeFile(join(home, `tsconfig.${name}.json`), JSON.stringify(config, null, 2));
+}
+
+/**
+ * What `import x from "caps/<group>/<name>"` is to the typecheck: the
+ * capability as a function (CapFn), typed from its real schemas. Written for
+ * each granted group into `<home>/.caps/`.
+ */
+async function writeCapStubs(home: string, group: string) {
+  const dir = join(home, '.caps', group);
+  await mkdir(dir, { recursive: true });
+  const files = (await readdir(join(dirs().caps, group)).catch(() => [])).filter((f) => /^[a-z][\w-]*\.ts$/.test(f));
+  for (const file of files) {
+    const real = relative(dir, join(dirs().caps, group, file));
+    await writeFile(
+      join(dir, file.replace(/\.ts$/, '.d.ts')),
+      `import type cap from ${JSON.stringify(real.startsWith('.') ? real : `./${real}`)};
+import type { CapFn } from 'a-jit';
+declare const fn: CapFn<typeof cap>;
+export default fn;
+`,
+    );
+  }
 }
 
 export type CheckResult = { ok: true } | { ok: false; errors: string };
@@ -138,7 +163,7 @@ async function typecheck(home: string, name: string): Promise<CheckResult> {
 /** Adds a plain-words fix after errors models often make. */
 function hint(errors: string): string {
   const hints = new Set<string>();
-  if (/to parameter of type '(undefined|Record<string, never>)'|to type 'never'/.test(errors)) hints.add('That capability takes no input: call it with none, e.g. values(x).');
+  if (/to parameter of type '(undefined|Record<string, never>)'|to type 'never'/.test(errors)) hints.add('That capability takes no input: call it with no argument, e.g. telemetry().');
   if (/Cannot find module 'caps\//.test(errors)) hints.add("You can only import the capabilities listed in your prompt, as 'caps/<group>/<name>'.");
   if (/does not exist on type 'Value'|possibly 'undefined'/.test(errors) && /view\./.test(errors)) hints.add('latest is undefined until the first value arrives: check it first, e.g. if (!latest) return <div>loading…</div>.');
   if (/Cannot find module 'react'/.test(errors)) hints.add('Views use Preact: import from "preact" and "preact/hooks", never "react".');
@@ -157,7 +182,7 @@ export async function bundleProgram(agent: string, name: string, caps: ReadonlyM
       build.onLoad({ filter: /.*/, namespace: 'cap' }, (args) => {
         const cap = caps.get(args.path);
         // An unknown or ungranted capability still loads; the host refuses it when the program calls it.
-        return { contents: capModule(args.path, cap?.schemas ?? { declarations: [] }), resolveDir: HERE, loader: 'js' };
+        return { contents: capModule(args.path, cap?.schemas ?? { declarations: [] }, cap?.invokable.type ?? 'request'), resolveDir: HERE, loader: 'js' };
       });
       // Anything else a program imports must be zod or a file in its own home. Without this, a
       // relative path could bundle another agent's program, a capability's code, or any file on
@@ -174,7 +199,8 @@ export async function bundleProgram(agent: string, name: string, caps: ReadonlyM
   const result = await esbuild.build({
     stdin: {
       // The exports are what the host gets back from evaluating the bundle.
-      contents: `export { start } from 'a-jit'; export { default as program } from ${JSON.stringify(entry)};`,
+      // The whole module, so the runtime sees `default` and an optional `input` schema.
+      contents: `export { start } from 'a-jit'; import * as program from ${JSON.stringify(entry)}; export { program };`,
       resolveDir: HERE,
       loader: 'ts',
     },

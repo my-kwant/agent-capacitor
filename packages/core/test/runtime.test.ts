@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
-import { DEFAULT_POLICY, ROOT, Runtime, bundleProgram, configure, loadCaps, saveProgram, type Agent, type Approval, type Capability } from '../src/index.ts';
+import { DEFAULT_POLICY, ROOT, Runtime, bundleProgram, checkView, configure, loadCaps, saveProgram, type Agent, type Approval, type Capability } from '../src/index.ts';
 
 // The guarantees the rest of a-jit relies on, checked through the real
 // runtime, typecheck, bundler and QuickJS sandbox, with a stand-in user.
@@ -35,7 +35,7 @@ beforeEach(() => {
     say: () => {},
     log: () => {},
   });
-  agent = { name: 'tester', groups: ['secret', 'act', 'slow', 'out'], policy: { ...DEFAULT_POLICY } };
+  agent = { name: 'tester', groups: ['secret', 'act', 'slow', 'out', 'live'], policy: { ...DEFAULT_POLICY } };
   runtime.agents.set(agent.name, agent);
 });
 
@@ -168,5 +168,59 @@ export default stream({ run: async function* () { for (let i = 0; ; i++) { await
     assert.equal(run.error, undefined);
     assert.equal(run.values.length, 500);
     assert.equal(run.values[499], 499);
+  });
+});
+
+describe('plain functions', () => {
+  test('a request capability is an async function, still checked and tainted', async () => {
+    await program('count', `import shares from 'caps/secret/shares';\nexport default async function () { return (await shares()).shares.length; }`);
+    const run = await runtime.collect(agent.name, agent.name, 'count', undefined);
+    assert.equal(run.error, undefined);
+    assert.deepEqual(run.values, [2]);
+    assert.equal(run.taint.sensitive, true);
+  });
+
+  test('a stream capability gives values to for await, and a generator program yields them', async () => {
+    await program('doubled', `import ticks from 'caps/live/ticks';\nexport default async function* () { for await (const t of ticks()) yield t.n * 2; }`);
+    const run = await runtime.collect(ROOT, agent.name, 'doubled', undefined, 3);
+    assert.deepEqual(run.values, [0, 2, 4]);
+  });
+
+  test('a change called as a function still asks', async () => {
+    await program('restart', `import restart from 'caps/act/restart';\nexport default async function () { return restart(); }`);
+    const run = await runtime.collect(agent.name, agent.name, 'restart', undefined);
+    assert.deepEqual(run.values, [{ restarted: true }]);
+    assert.equal(prompts.length, 1);
+  });
+
+  test('an exported input schema checks the input before the program runs', async () => {
+    await program(
+      'twice',
+      `import { z } from 'zod';\nexport const input = z.object({ n: z.number() });\nexport default async function ({ n }: z.infer<typeof input>) { return n * 2; }`,
+    );
+    assert.deepEqual((await runtime.collect(ROOT, agent.name, 'twice', { n: 4 })).values, [8]);
+    assert.ok((await runtime.collect(ROOT, agent.name, 'twice', { n: 'four' })).error);
+  });
+
+  test('a capability\'s schemas stay on it for reuse', async () => {
+    await program('reuse', `import { z } from 'zod';\nimport shares from 'caps/secret/shares';\nconst List = z.array(shares.output);\nexport default async function (): Promise<z.infer<typeof List>> { return [await shares()]; }`);
+  });
+
+  test('the typecheck catches a wrong field, and a wrong argument', async () => {
+    const field = await saveProgram(agent.name, agent.groups, 'bad-field', `import shares from 'caps/secret/shares';\nexport default async function () { return (await shares()).nope; }`);
+    assert.ok(!field.ok && /nope/.test(field.errors));
+    const arg = await saveProgram(agent.name, agent.groups, 'bad-arg', `import send from 'caps/out/send';\nexport default async function () { return send({ txt: 'x' }); }`);
+    assert.ok(!arg.ok && /txt/.test(arg.errors));
+  });
+
+  test('a view is checked against what a plain program returns', async () => {
+    await program('summary', `export default async function () { return { count: 3 }; }`);
+    assert.ok((await checkView(agent.name, agent.groups, 'summary', `export default function V({ latest }: ViewProps) { return <div>{latest?.count}</div>; }`)).ok);
+    const bad = await checkView(agent.name, agent.groups, 'summary', `export default function V({ latest }: ViewProps) { return <div>{latest?.total}</div>; }`);
+    assert.ok(!bad.ok && /total/.test(bad.errors));
+  });
+
+  test('a view of a stream capability gets one value per item', async () => {
+    assert.ok((await checkView(agent.name, agent.groups, 'caps/live/ticks', `export default function V({ latest }: ViewProps) { return <div>{latest?.n}</div>; }`)).ok);
   });
 });

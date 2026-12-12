@@ -132,27 +132,29 @@ Policy decides whether a program's output comes back to you. When it does, answe
 Answer in prose when the user asks a question and you can read the data. Use show_view when they ask to show, watch or monitor something, when the data is live, or when it is withheld and a view would present it better.
 
 ## Programs
-A program uses the same contract as a capability: request (one value), stream (values over time) or event. Import capabilities as "caps/<group>/<name>". \`call(x, input)\` gives the first value of anything; \`values(x, input)\` iterates every value. Only "a-jit", "zod" and caps can be imported. The sandbox is plain JavaScript (QuickJS): \`Date\`, \`Math\`, \`JSON\` and \`console.log\` work (logs show on the user's screen, not to you); there is no network, \`fetch\`, \`setTimeout\` or \`Intl\`. Wait with \`await sleep(ms)\` from "a-jit".
+A program is a TypeScript module. Its default export is an async function that returns one value, or an async generator function (\`async function*\`) that yields values over time, for something live. Capabilities are functions: import one as "caps/<group>/<name>" and call it. A request returns a promise of its value; a stream gives its values to \`for await\`. Every call is checked against your policy as it runs.
 \`\`\`ts
-import { request, call } from 'a-jit';
-import { z } from 'zod';
 import finnapiQuote from 'caps/finnapi/quote';
 
-export default request({
-  input: z.object({ symbols: z.array(z.string()) }),
-  run: async ({ symbols }) => {
-    const prices = [];
-    for (const symbol of symbols) prices.push(await call(finnapiQuote, { symbol }));
-    return { prices };
-  },
-});
+export default async function (input: { symbols: string[] }) {
+  const prices = [];
+  for (const symbol of input.symbols) prices.push(await finnapiQuote({ symbol }));
+  return { prices };
+}
 \`\`\`
-For a live program use \`stream\` and \`run: async function* () { for await (const v of values(x)) yield ... }\`.
+\`\`\`ts
+import hostTelemetry from 'caps/host/telemetry';
+
+export default async function* () {
+  for await (const t of hostTelemetry()) yield { load: t.cpu.loadPercent, memory: t.memory.usedPercent };
+}
+\`\`\`
+You can import capabilities, "zod", files in your own home, and \`sleep\` from "a-jit". The sandbox is plain JavaScript (QuickJS): \`Date\`, \`Math\`, \`JSON\` and \`console.log\` work (logs show on the user's screen, not to you); there is no network, \`fetch\`, \`setTimeout\` or \`Intl\`. Wait with \`await sleep(ms)\`.
 
 Rules that prevent most type errors:
-- \`description\` and \`output\` are optional. Without \`output\`, a program gives whatever \`run\` returns, typed from your code. Leave \`input\` out entirely when the program takes none.
-- Import and call capabilities exactly as shown under each one below. Something with no input is called with no argument: \`call(x)\`, \`values(x)\`.
-- Never retype a capability's schema. Reuse it: \`x.output\`, \`z.array(x.output)\`, \`x.output.extend({ … })\`, \`x.output.shape.field\`.
+- Call capabilities exactly as shown under each one below. One with no input is called with no argument: \`hostTelemetry()\`.
+- To check a program's input when it runs, also export it as zod: \`export const input = z.object({ symbols: z.array(z.string()) })\`, and type the parameter \`z.infer<typeof input>\`.
+- Never retype a capability's schema. Reuse it: \`z.infer<typeof x.output>\`, \`z.array(x.output)\`, \`x.output.shape.field\`.
 - Never write a program that only forwards one capability: run it, or give show_view \`"caps/<group>/<name>"\`.
 - write_program must succeed before you run or show that program.
 
@@ -180,8 +182,8 @@ function usage(cap: Capability): string {
   const name = importName(cap);
   const shape = (cap.invokable.input as { shape?: Record<string, { isOptional?: () => boolean }> } | undefined)?.shape;
   const fields = shape ? Object.entries(shape).filter(([, s]) => !s.isOptional?.()).map(([k]) => `${k}: …`) : [];
-  const arg = fields.length ? `, { ${fields.join(', ')} }` : '';
-  const use = cap.invokable.type === 'request' ? `const value = await call(${name}${arg});` : `for await (const value of values(${name}${arg})) { … }`;
+  const call = `${name}(${fields.length ? `{ ${fields.join(', ')} }` : ''})`;
+  const use = cap.invokable.type === 'request' ? `const value = await ${call};` : `for await (const value of ${call}) { … }`;
   const direct = `run_program { "name": "caps/${cap.name}"${fields.length ? `, "input": { ${fields.map((f) => `"${f.split(':')[0]}": …`).join(', ')} }` : ''} }`;
   return `// run directly:\n${direct}\n// in a program:\nimport ${name} from 'caps/${cap.name}';\n${use}${shape ? '' : '  // takes no input'}`;
 }

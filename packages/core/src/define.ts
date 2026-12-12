@@ -27,12 +27,9 @@ type Common<I extends Schema, O extends Schema> = {
  */
 export type Invokable<I extends Schema = Schema, O extends Schema = Schema> = Common<I, O> &
   (
-    | { type: 'request'; run: (input: z.output<I>, opts: RunOptions) => Promise<z.input<O>> }
-    | { type: 'stream'; run: (input: z.output<I>, opts: RunOptions) => AsyncIterable<z.input<O>> }
-    | {
-        type: 'event';
-        run: (input: z.output<I>, opts: RunOptions & { emit: (value: z.input<O>) => void }) => Promise<Teardown>;
-      }
+    | { type: 'request'; run: RequestRun<I, O> }
+    | { type: 'stream'; run: StreamRun<I, O> }
+    | { type: 'event'; run: EventRun<I, O> }
   );
 
 type Config<I extends Schema, O extends Schema, Run> = {
@@ -52,8 +49,8 @@ type Config<I extends Schema, O extends Schema, Run> = {
 const UNCHECKED = { parse: (value: unknown) => value };
 
 const common = <I extends Schema, O extends Schema>(config: Config<I, O, unknown>): Common<I, O> => ({
-  description: config.description ?? '',
   ...(config.input ? { input: config.input } : {}),
+  description: config.description ?? '',
   output: config.output ?? (UNCHECKED as unknown as O),
   effect: config.effect ?? 'none',
   sensitive: config.sensitive ?? false,
@@ -112,15 +109,34 @@ type Args<T> = T extends { input?: infer I extends Schema }
       ? [input?: z.input<I>]
       : [input: z.input<I>]
   : [input?: Record<string, never>];
-/** What a program or capability gives: one value of `call`, or each of `values`. */
-export type OutputOf<T> = T extends { output: infer O extends Schema } ? z.output<O> : never;
+/**
+ * What a capability or program gives: per value for a stream. A program
+ * that is a plain function gives what it returns, or what it yields.
+ */
+export type OutputOf<T> = T extends { output: infer O extends Schema }
+  ? z.output<O>
+  : T extends (...args: any[]) => AsyncIterable<infer R>
+    ? R
+    : T extends (...args: any[]) => infer R
+      ? Awaited<R>
+      : never;
+
+/**
+ * A capability as a program calls it: a request is an async function, and a
+ * stream or event gives values to `for await`. Its schemas stay on it for
+ * reuse (`quote.output`, `z.array(quote.output)`). Every call goes through
+ * the host, which checks policy and records what the program touched.
+ */
+export type CapFn<T extends Callable> = (T extends { type: 'request' }
+  ? (...input: Args<T>) => Promise<OutputOf<T>>
+  : (...input: Args<T>) => AsyncGenerator<OutputOf<T>, void, undefined>) & { input: T['input']; output: T['output'] };
 
 // Declared here for types; programs get the implementations from sandbox/runtime.ts.
 
 /** Waits `ms` milliseconds (at most 60 s). There is no setTimeout. */
 export declare function sleep(ms: number): Promise<void>;
 
-/** Runs an invokable and gives its first value. */
+/** Runs an invokable and gives its first value. Kept for programs written with request(); capabilities can now be called directly. */
 export declare function call<T extends Callable>(invokable: T, ...input: Args<T>): Promise<OutputOf<T>>;
 
 /** Runs an invokable and gives every value as it arrives. */

@@ -380,11 +380,18 @@ the model.
   prompt's own worked example (`const prices = []`, then `push`) failed its
   typecheck. Measured: attempts refused fell from 52 to 37 and tokens by 19%,
   with no implicit-any refusal at all (see ARCHITECTURE.md, Authoring).
-- **proposed:** Capabilities are imported as plain typed functions: a request
-  is `await quote({ symbol })`, a stream is `for await (const t of
-  telemetry())`. This removes `call`, `values`, their argument quirks and the
-  choice between them, while every call still goes through the host gate and
-  the run's abort still ends it.
+- Capabilities are imported as plain typed functions: a request is `await
+  quote({ symbol })`, a stream is `for await (const t of telemetry())`. This
+  removes `call`, `values`, their argument quirks and the choice between them,
+  while every call still goes through the host gate and the run's abort still
+  ends it. Programs are plain exported functions too: `async function` for one
+  value, `async function*` for many, with an optional `export const input =
+  z.object(…)` to check input at run time. `request()`/`stream()` and
+  `call`/`values` still work but are no longer taught. Measured: first-try
+  acceptance 44% → 66% (programs 0% → 63%), passed 44 → 48 of 54, and no
+  refusal about a-jit's own API was left. A capability's prompt heading still
+  says `(request)` or `(stream)`; if models start writing the factories from
+  it, label it by how it is called instead (`async function`).
 - **proposed:** Runtime errors name the agent's own line (`digest.ts:12`),
   mapped back through an esbuild source map. Today an error is a name and a
   message with no place.

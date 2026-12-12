@@ -58,7 +58,7 @@ export default stream({
 
 const HEALTH_VIEW = `import { h } from 'preact';
 
-const Bar = ({ label, value, warn = 80, suffix = '%' }) => (
+const Bar = ({ label, value, warn = 80, suffix = '%' }: { label: string; value: number; warn?: number; suffix?: string }) => (
   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', margin: '3px 0' }}>
     <span style={{ width: '64px', color: '#7d8a93' }}>{label}</span>
     <div style={{ flex: 1, height: '8px', background: '#1d2328', borderRadius: '2px' }}>
@@ -68,13 +68,13 @@ const Bar = ({ label, value, warn = 80, suffix = '%' }) => (
   </div>
 );
 
-const Spark = ({ points }) => {
+const Spark = ({ points }: { points: number[] }) => {
   if (points.length < 2) return null;
   const d = points.map((p, i) => \`\${(i / (points.length - 1)) * 200},\${30 - (p / 100) * 30}\`).join(' ');
   return <svg width="200" height="30" style={{ display: 'block', marginTop: '4px' }}><polyline points={d} fill="none" stroke="#6cb6ff" stroke-width="1.5" /></svg>;
 };
 
-export default function Health({ values, latest, status, error }) {
+export default function Health({ values, latest, status, error }: ViewProps) {
   if (status === 'error') return <div style={{ color: '#e5534b' }}>{error}</div>;
   if (!latest) return <div style={{ color: '#7d8a93' }}>connecting…</div>;
   const recent = values.slice(-40);
