@@ -61,19 +61,25 @@ export async function* runInSandbox(bundle: string, input: unknown, host: Host, 
   const promise = (work: () => Promise<QuickJSHandle | undefined>) => {
     const deferred = ctx.newPromise();
     deferreds.add(deferred);
+    // Disposed once settled: a live view pulls forever, and each pull makes one.
+    const settle = () => {
+      deferreds.delete(deferred);
+      deferred.dispose();
+      pump();
+    };
     work().then(
       (value) => {
-        if (!deferred.alive) return;
+        if (!deferred.alive) return value?.dispose();
         deferred.resolve(value);
         value?.dispose();
-        pump();
+        settle();
       },
       (err: unknown) => {
         if (!deferred.alive) return;
         const error = ctx.newError(err instanceof Error ? err.message : String(err));
         deferred.reject(error);
         error.dispose();
-        pump();
+        settle();
       },
     );
     return deferred.handle.dup();
@@ -119,8 +125,9 @@ export async function* runInSandbox(bundle: string, input: unknown, host: Host, 
     return promise(
       () =>
         new Promise<undefined>((resolve) => {
-          const timer = setTimeout(() => resolve(undefined), ms);
-          signal.addEventListener('abort', () => (clearTimeout(timer), resolve(undefined)), { once: true });
+          const onAbort = () => (clearTimeout(timer), resolve(undefined));
+          const timer = setTimeout(() => (signal.removeEventListener('abort', onAbort), resolve(undefined)), ms);
+          signal.addEventListener('abort', onAbort, { once: true });
         }),
     );
   });
@@ -146,13 +153,18 @@ export async function* runInSandbox(bundle: string, input: unknown, host: Host, 
     return unwrap(ctx.callFunction(fn, self, ...args));
   };
 
+  // One listener for the whole run, not one per pull.
+  const aborted = new Promise<'aborted'>((resolve) => {
+    if (signal.aborted) resolve('aborted');
+    else signal.addEventListener('abort', () => resolve('aborted'), { once: true });
+  });
+
   /** Calls an async function handle and waits for it, pumping jobs as host promises settle. */
   const awaitCall = async (fn: QuickJSHandle, self: QuickJSHandle): Promise<string | null> => {
     const handle = callIn(fn, self);
     const settled = ctx.resolvePromise(handle);
     handle.dispose();
     pump();
-    const aborted = new Promise<'aborted'>((resolve) => signal.addEventListener('abort', () => resolve('aborted'), { once: true }));
     const result = await Promise.race([settled, aborted]);
     if (failure) throw failure;
     if (result === 'aborted') return null;

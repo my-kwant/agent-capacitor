@@ -64,10 +64,11 @@ export default request({
   }),
   run: async () => {
     const { movers: top } = await call(movers, { count: 5 });
-    const rows = [];
+    const rows: { symbol: string; changePercent: number; price: number; headline: string; source: string }[] = [];
     for (const m of top) {
-      const { articles } = await call(news, { query: m.symbol, count: 3 });
-      rows.push({ ...m, headline: articles[0]?.title ?? '', source: articles[0]?.source ?? '' });
+      const { grounding } = await call(news, { query: m.symbol, count: 3 });
+      const top1 = grounding.generic[0];
+      rows.push({ ...m, headline: top1?.title ?? '', source: top1 ? top1.url.replace(/^https?:\\/\\/(www\\.)?/, '').split('/')[0]! : '' });
     }
     return { movers: rows };
   },

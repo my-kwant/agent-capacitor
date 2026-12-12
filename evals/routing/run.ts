@@ -60,6 +60,8 @@ const CASES: Case[] = [
   // A new topic right after another agent answered: the last agent is the wrong one.
   { id: 'switch-topic', text: 'Turn off the kitchen lights.', last: 'finance', expect: ['home'] },
   { id: 'switch-topic-2', text: "What's on my calendar tomorrow?", last: 'sysadmin', expect: ['assistant'] },
+  // An opinion that needs the data: finance has the news and the market, so it isn't "none" (seen live, 2026-12-12).
+  { id: 'switch-analysis', text: 'Is the government staying open bullish or bearish, is this a catalyst?', last: 'weather', expect: ['finance'] },
   // Distractor agents.
   { id: 'lights', text: 'Is the porch light on?', expect: ['home'] },
   { id: 'thermostat', text: 'Set the heat to 21.', expect: ['home'] },

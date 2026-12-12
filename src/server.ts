@@ -215,12 +215,11 @@ export function startServer(session: Session, model: Model, port: number) {
         } catch {
           return say('The input is not valid JSON.');
         }
-        try {
-          const { values } = await session.collect(ROOT, owner, name, input);
-          session.emit({ kind: 'json', id: `r${Date.now()}`, title: `${owner}/${name}`, value: values.length === 1 ? values[0] : values });
-        } catch (err) {
-          say(`run: ${err instanceof Error ? err.message : String(err)}`);
-        }
+        // The user is root: they see the error whatever it carries.
+        const { values, timedOut, error } = await session.collect(ROOT, owner, name, input);
+        if (error !== undefined) return say(`run: ${error instanceof Error ? error.message : String(error)}`);
+        if (timedOut && values.length === 0) return say(`run: ${owner}/${name} gave nothing within 4 s.`);
+        session.emit({ kind: 'json', id: `r${Date.now()}`, title: `${owner}/${name}`, value: values.length === 1 ? values[0] : values });
         return;
       }
 

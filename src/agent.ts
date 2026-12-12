@@ -262,12 +262,27 @@ async function runTool(session: Session, agent: Agent, call: ToolCall): Promise<
 }
 
 /** Runs a program or capability and returns its output, or its schema if policy withholds it. */
-async function runTarget(session: Session, agent: Agent, name: string, input: unknown, note: (text: string) => void) {
+async function runTarget(session: Session, agent: Agent, name: string, input: unknown, note: (text: string, detail?: string) => void) {
   note(`running ${label(name)}`);
-  const { values, taint } = await session.collect(agent.name, agent.name, name, input);
+  const { values, taint, timedOut, error } = await session.collect(agent.name, agent.name, name, input);
+  if (error !== undefined) {
+    const message = error instanceof Error ? error.message : String(error);
+    // Errors must not carry values: a program can build one from data this agent may not read.
+    if (session.readable(agent.name, taint)) throw error;
+    note(`${label(name)} failed`, message);
+    return {
+      error: 'It failed after reading data you cannot read, so the message was shown only to the user.',
+      ...(taint.declined.length ? { declined: taint.declined } : {}),
+    };
+  }
+  if (timedOut && values.length === 0) {
+    return { timedOut: true, error: `No value arrived within 4 s. It may be slow or stuck; nothing was read.` };
+  }
   const output = values.length === 1 ? values[0] : values;
-  if (await session.mayRead(agent.name, output, taint, label(name))) return { output };
+  const cut = timedOut ? { timedOut: true, note: 'Stopped after 4 s: these are the values so far.' } : {};
+  if (await session.mayRead(agent.name, output, taint, label(name))) return { output, ...cut };
   return {
+    ...cut,
     withheld: true,
     reason: taint.sensitive ? 'It derives from sensitive data.' : 'Your policy withholds it.',
     shownToUser: true,

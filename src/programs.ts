@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import * as esbuild from 'esbuild';
@@ -147,6 +147,16 @@ export async function bundleProgram(agent: string, name: string, caps: ReadonlyM
         const cap = caps.get(args.path);
         // An unknown or ungranted capability still loads; the host refuses it when the program calls it.
         return { contents: capModule(args.path, cap?.schemas ?? { declarations: [] }), resolveDir: PROTO, loader: 'js' };
+      });
+      // Anything else a program imports must be zod or a file in its own home. Without this, a
+      // relative path could bundle another agent's program, a capability's code, or any file on
+      // disk, and its contents would reach the agent with no policy check and no taint.
+      const home = join(HOMES, agent) + sep;
+      build.onResolve({ filter: /.*/ }, (args) => {
+        if (!args.importer.startsWith(home)) return undefined; // zod's and the runtime's own imports
+        if (/^zod(\/|$)/.test(args.path)) return undefined;
+        if (args.path.startsWith('.') && resolve(dirname(args.importer), args.path).startsWith(home)) return undefined;
+        return { errors: [{ text: `A program can import only "a-jit", "zod", "caps/<group>/<name>" and files in its own home, not "${args.path}".` }] };
       });
     },
   };

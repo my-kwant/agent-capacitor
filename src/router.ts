@@ -60,13 +60,17 @@ export async function route(session: Session, model: Model, text: string, last: 
   if (call) {
     try {
       const args = JSON.parse(call.arguments || '{}') as { agent?: string; reason?: string };
-      picked = args.agent;
+      picked = args.agent?.trim().toLowerCase();
       reason = args.reason ?? '';
     } catch {}
   } else {
     // A model that answers in text: take the first agent it names.
-    picked = names.find((n) => new RegExp(`\\b${n}\\b`).test(reply.content ?? ''));
+    picked = names.find((n) => new RegExp(`\\b${n}\\b`, 'i').test(reply.content ?? ''));
   }
-  if (picked && names.includes(picked)) return { agent: picked };
-  return { none: true, reason: reason || 'nothing matched' };
+  const agent = names.find((n) => n.toLowerCase() === picked);
+  if (agent) return { agent };
+  // Say which way it failed, so a wrong "none" can be told from a reply that couldn't be read.
+  if (picked === 'none') return { none: true, reason: reason || 'the router said none, without a reason' };
+  const said = (call ? call.arguments : reply.content ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  return { none: true, reason: said ? `the router's reply named no agent: ${said}` : 'the router gave no reply' };
 }

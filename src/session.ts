@@ -31,8 +31,14 @@ export type PageEvent =
 
 type Live = { id: string; who: string; title: string; stop: () => void };
 
-/** What a run touched, for deciding where its output may go. */
-export type Taint = { sensitive: boolean; caps: Set<string> };
+/** What a run touched, for deciding where its output may go. `declined`: refusals the runtime wrote, safe to show any agent. */
+export type Taint = { sensitive: boolean; caps: Set<string>; declined: string[] };
+
+export const newTaint = (): Taint => ({ sensitive: false, caps: new Set(), declined: [] });
+
+/** Wraps a wait on the user, so a run's time limit stops counting meanwhile. */
+export type Hold = <T>(waiting: Promise<T>) => Promise<T>;
+const noHold: Hold = (waiting) => waiting;
 
 let ids = 0;
 const nextId = (prefix: string) => `${prefix}${++ids}`;
@@ -49,7 +55,8 @@ export class Session {
   // ─── Page ──────────────────────────────────────────────────────────────────
 
   subscribe(listener: (event: PageEvent) => void) {
-    for (const event of this.history) listener(event);
+    // A view whose program has ended would come back empty: its values aren't replayed.
+    for (const event of this.history) if (event.kind !== 'view' || this.live.has(event.id)) listener(event);
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
@@ -69,13 +76,16 @@ export class Session {
     const id = nextId('p');
     this.emit({ kind: 'prompt', id, from, text, options, voice, ...(detail ? { detail } : {}) });
     return new Promise((resolve) => {
+      const onAbort = () => done('no');
       const done = (answer: string) => {
         if (!this.prompts.delete(id)) return;
+        signal?.removeEventListener('abort', onAbort);
         this.emit({ kind: 'prompt-done', id, answer });
         resolve(answer);
       };
       this.prompts.set(id, { done, voice });
-      signal?.addEventListener('abort', () => done('no'), { once: true });
+      if (signal?.aborted) return done('no');
+      signal?.addEventListener('abort', onAbort, { once: true });
     });
   }
 
@@ -99,13 +109,13 @@ export class Session {
   /**
    * Runs one of `who`'s programs. Capabilities it starts are checked against
    * `who`'s groups and policy; mutating ones ask first. `taint` collects what
-   * the output is derived from.
+   * the output is derived from. `hold` wraps every wait on the user.
    */
-  async *run(who: string, owner: string, name: string, input: unknown, signal: AbortSignal, taint: Taint): AsyncGenerator<unknown> {
+  async *run(who: string, owner: string, name: string, input: unknown, signal: AbortSignal, taint: Taint, hold: Hold = noHold): AsyncGenerator<unknown> {
     const open = async (capName: string, capInput: unknown) => {
       const cap = this.capsFor(who).find((c) => c.name === capName);
       if (!cap) throw new Error(`"caps/${capName}" isn't available to ${who}.`);
-      await this.clear(who, cap, capInput, taint, signal);
+      await this.clear(who, cap, capInput, taint, signal, hold);
       taint.caps.add(cap.name);
       if (cap.invokable.sensitive) taint.sensitive = true;
       return invoke(cap.invokable, capInput, signal);
@@ -124,12 +134,16 @@ export class Session {
   }
 
   /** Asks the user where policy says to, before a capability starts. Throws if refused. */
-  private async clear(who: string, cap: Capability, input: unknown, taint: Taint, signal: AbortSignal) {
+  private async clear(who: string, cap: Capability, input: unknown, taint: Taint, signal: AbortSignal, hold: Hold) {
+    const decline = (message: string) => {
+      taint.declined.push(message);
+      return new Error(message);
+    };
     const { effect, external, description } = cap.invokable;
     const shown = input === undefined || input === null ? undefined : JSON.stringify(input, null, 2);
 
     if (external && taint.sensitive && cap.invokable.input) {
-      const answer = await this.prompt(
+      const answer = await hold(this.prompt(
         'system',
         `${who} wants to send data that may come from private data to ${cap.name}, which leaves your network.`,
         [
@@ -139,8 +153,8 @@ export class Session {
         shown,
         signal,
         false,
-      );
-      if (answer !== 'once') throw new Error(`The user declined sending private data to ${cap.name}.`);
+      ));
+      if (answer !== 'once') throw decline(`The user declined sending private data to ${cap.name}.`);
     }
 
     if (effect === 'none') return;
@@ -160,12 +174,19 @@ export class Session {
           ];
     const verb = effect === 'destructive' ? 'wants to do something that may lose data' : 'wants to';
     // Changes need a key or a click: a misheard "yes" mustn't restart anything.
-    const answer = await this.prompt('system', `${who} ${verb}: ${description.toLowerCase()} (${cap.name})`, options, shown, signal, false);
+    const answer = await hold(this.prompt('system', `${who} ${verb}: ${description.toLowerCase()} (${cap.name})`, options, shown, signal, false));
     if (answer === 'always' && agent) {
       agent.policy.mutating = 'allow';
       this.say('system', `${who} may now make changes without asking. Undo with: policy ${who} mutating ask`);
     }
-    if (answer === 'no') throw new Error(`The user declined: ${description}.`);
+    if (answer === 'no') throw decline(`The user declined: ${description}.`);
+  }
+
+  /** Whether `who` may read what `taint` describes without being asked. A run that read nothing is always readable. */
+  readable(who: string, taint: Taint): boolean {
+    const agent = this.agents.get(who);
+    if (!agent || taint.caps.size === 0) return true;
+    return agent.policy[taint.sensitive ? 'readSensitive' : 'read'] === 'allow';
   }
 
   /**
@@ -197,22 +218,61 @@ export class Session {
     return answer !== 'no';
   }
 
-  /** Runs a program until it has given `max` values or `ms` have passed. */
+  /**
+   * Runs a program until it has given `max` values or `ms` have passed. Time
+   * spent waiting on the user doesn't count. Never throws: a failure comes back
+   * as `error`, with the taint, so the caller can decide who may see it.
+   */
   async collect(who: string, owner: string, name: string, input: unknown, max = 10, ms = 4000) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), ms);
-    const taint: Taint = { sensitive: false, caps: new Set() };
+    const taint = newTaint();
     const values: unknown[] = [];
-    try {
-      for await (const value of this.run(who, owner, name, input, controller.signal, taint)) {
-        values.push(value);
-        if (values.length >= max) break;
+    let timedOut = false;
+    let error: unknown;
+
+    let left = ms;
+    let since = Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      if (controller.signal.aborted) return;
+      since = Date.now();
+      timer = setTimeout(() => ((timedOut = true), controller.abort()), Math.max(0, left));
+    };
+    let held = 0;
+    const hold: Hold = async (waiting) => {
+      if (held++ === 0) {
+        clearTimeout(timer);
+        left -= Date.now() - since;
       }
+      try {
+        return await waiting;
+      } finally {
+        if (--held === 0) arm();
+      }
+    };
+
+    // Raced against the abort, so a capability that ignores its signal can't hold the turn past the limit.
+    const stopped = new Promise<'stopped'>((resolve) => controller.signal.addEventListener('abort', () => resolve('stopped'), { once: true }));
+    const iterator = this.run(who, owner, name, input, controller.signal, taint, hold);
+    arm();
+    try {
+      while (values.length < max) {
+        const pending = iterator.next();
+        pending.catch(() => {}); // If it loses the race, its later failure is nobody's to handle.
+        const next = await Promise.race([pending, stopped]);
+        if (next === 'stopped' || next.done) break;
+        values.push(next.value);
+      }
+    } catch (err) {
+      // A run stopped by its time limit isn't a failure: it gave what it had.
+      if (!timedOut) error = err;
     } finally {
       clearTimeout(timer);
       controller.abort();
+      // Not awaited: it may be stuck in a capability. The abort tells that capability to stop.
+      iterator.return(undefined).catch(() => {});
     }
-    return { values, taint };
+    return { values, taint, timedOut, error };
   }
 
   /** Shows a view and keeps its program running until it ends or is killed. */
@@ -221,7 +281,7 @@ export class Session {
     const controller = new AbortController();
     this.emit({ kind: 'view', id, who, title, html });
     this.live.set(id, { id, who, title, stop: () => controller.abort() });
-    const taint: Taint = { sensitive: false, caps: new Set() };
+    const taint = newTaint();
     void (async () => {
       try {
         for await (const value of this.run(who, owner, program, input, controller.signal, taint)) {
