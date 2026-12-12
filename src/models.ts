@@ -1,16 +1,41 @@
 import OpenAI from 'openai';
-import type { Message, Model, Reply } from './agent.ts';
+import type { CallOptions, Message, Model, Reply } from './agent.ts';
+import { ROUTER } from './router.ts';
 
-/** Any OpenAI-compatible endpoint: LM Studio, OpenRouter, Together, Groq. */
+/** a-jit's messages in the OpenAI shape, which strict endpoints (Claude's among them) require. */
+function toOpenAI(messages: Message[]): OpenAI.Chat.ChatCompletionMessageParam[] {
+  return messages.map((m) =>
+    m.role === 'assistant' && m.tool_calls?.length
+      ? {
+          role: 'assistant',
+          content: m.content,
+          tool_calls: m.tool_calls.map(
+            (c) => (c.raw as OpenAI.Chat.ChatCompletionMessageToolCall | undefined) ?? { id: c.id, type: 'function' as const, function: { name: c.name, arguments: c.arguments || '{}' } },
+          ),
+        }
+      : m.role === 'assistant'
+        ? { role: 'assistant', content: m.content ?? '' }
+        : m,
+  );
+}
+
+/** Any OpenAI-compatible endpoint: Strata, LM Studio, OpenRouter, Claude's API. */
 export function openaiModel(baseURL: string, apiKey: string, model: string): Model {
   const client = new OpenAI({ baseURL, apiKey });
   return {
-    async complete(_agent, messages, specs) {
+    async complete(_agent, messages, specs, options: CallOptions = {}) {
       const tools = specs.map((t) => ({ type: 'function' as const, function: t }));
-      const response = await client.chat.completions.create({ model, messages: messages as any, tools, max_tokens: 4096 });
+      const response = await client.chat.completions.create({
+        model,
+        messages: toOpenAI(messages),
+        tools,
+        max_tokens: options.maxTokens ?? 4096,
+        ...(options.reasoning ? { reasoning_effort: options.reasoning as any } : {}),
+        ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
+      });
       const reply = response.choices[0]?.message;
       if (!reply) throw new Error('The model sent no reply.');
-      const calls = (reply.tool_calls ?? []).flatMap((c) => (c.type === 'function' ? [{ id: c.id, name: c.function.name, arguments: c.function.arguments }] : []));
+      const calls = (reply.tool_calls ?? []).flatMap((c) => (c.type === 'function' ? [{ id: c.id, name: c.function.name, arguments: c.function.arguments, raw: c }] : []));
       return { content: reply.content ?? null, ...(calls.length ? { tool_calls: calls } : {}) };
     },
   };
@@ -231,6 +256,7 @@ export function scriptedModel(): Model {
     async complete(agent, messages: Message[]) {
       await new Promise((r) => setTimeout(r, 350));
       const last = messages[messages.length - 1]!;
+      if (agent.name === ROUTER) return scriptedRoute(messages);
       if (last.role === 'user') {
         const script = SCRIPTS.find((s) => s.match.test(last.content) && (!s.agent || s.agent.test(agent.name)));
         if (!script) {
@@ -248,4 +274,23 @@ export function scriptedModel(): Model {
       return { content: reply.content, ...(reply.tool_calls ? { tool_calls: reply.tool_calls } : {}) };
     },
   };
+}
+
+/** Routes by shared words between the message and each agent's capabilities; a follow-up stays put. */
+function scriptedRoute(messages: Message[]): Reply {
+  const system = messages[0]!.content ?? '';
+  const user = messages[messages.length - 1]!.content ?? '';
+  const last = user.match(/answered last: ([\w-]+)/)?.[1];
+  const words = (text: string) => new Set(text.toLowerCase().match(/[a-z]{4,}/g) ?? []);
+  const asked = words(user.replace(/^\(.*\)\n/, ''));
+  const synonyms: Record<string, string> = { computer: 'machine', load: 'load', forecast: 'weather', price: 'quote', stock: 'stocks', market: 'stocks', headlines: 'news' };
+  for (const w of [...asked]) if (synonyms[w]) asked.add(synonyms[w]!);
+  let best = { agent: last ?? 'none', score: 0 };
+  for (const line of system.split('\n')) {
+    const m = line.match(/^- ([\w-]+): (.*)$/);
+    if (!m) continue;
+    const score = [...words(`${m[1]} ${m[2]}`)].filter((w) => asked.has(w)).length;
+    if (score > best.score) best = { agent: m[1]!, score };
+  }
+  return tool('route', { agent: best.agent });
 }

@@ -4,13 +4,21 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { converse, describeCap, type Message, type Model } from './agent.ts';
 import { HOMES, PROGRAM_NAME, programPath } from './programs.ts';
+import { route } from './router.ts';
 import { DEFAULT_POLICY, ROOT, type Rule, type Session } from './session.ts';
 
 const PAGE = join(dirname(fileURLToPath(import.meta.url)), 'page.html');
+const VOICE = join(dirname(fileURLToPath(import.meta.url)), 'voice.js');
+
+/** Any Whisper server: whisper.cpp's /inference, or an OpenAI-compatible /v1/audio/transcriptions. */
+const STT_URL = process.env.AJIT_STT_URL || 'http://127.0.0.1:8178/inference';
+const STT_MODEL = process.env.AJIT_STT_MODEL || 'whisper-1';
+const STT_LANGUAGE = process.env.AJIT_STT_LANGUAGE;
 
 const HELP = `commands
   create agent <name> <group,group>   make an agent that can use those capability groups
-  @<agent> <message>                  talk to an agent
+  <message>                           the right agent picks it up
+  @<agent> <message>                  talk to one agent
   agents                              list agents and their policies
   policy <agent> <rule> <value>       rules: read, read-sensitive (allow|ask|deny), mutating (allow|ask)
   ls [path]                           /caps, /caps/<group>, /home/<agent>
@@ -21,8 +29,66 @@ const HELP = `commands
 
 export function startServer(session: Session, model: Model, port: number) {
   const histories = new Map<string, Message[]>();
-  const busy = new Set<string>();
+  /** Each agent works through its messages in order; different agents work at once. */
+  const queues = new Map<string, Promise<void>>();
+  const waiting = new Map<string, number>();
+  /** The agent that answered last, for follow-ups. */
+  let last: string | undefined;
   const say = (text: string) => session.say('system', text);
+
+  function send(name: string, text: string) {
+    const agent = session.agents.get(name)!;
+    last = name;
+    if (!histories.has(name)) histories.set(name, [{ role: 'system', content: '' }]);
+    const ahead = waiting.get(name) ?? 0;
+    if (ahead) say(`${name} is busy; this is queued behind ${ahead === 1 ? 'one message' : `${ahead} messages`}.`);
+    waiting.set(name, ahead + 1);
+    const next = (queues.get(name) ?? Promise.resolve())
+      .then(() => converse(session, model, agent, histories.get(name)!, text))
+      .catch((err) => say(`${name} failed: ${err instanceof Error ? err.message : String(err)}`))
+      .finally(() => waiting.set(name, (waiting.get(name) ?? 1) - 1));
+    queues.set(name, next);
+  }
+
+  // Messages are routed in the order they were typed, so a follow-up sees who answered the one before it.
+  let routing = Promise.resolve();
+  function routeMessage(text: string) {
+    routing = routing.then(() => routeOne(text));
+    return routing;
+  }
+
+  async function routeOne(text: string) {
+    if (!session.agents.size) return say('No agents yet. Make one first, e.g.: create agent finance brave,finnapi');
+    let picked;
+    try {
+      picked = await route(session, model, text, last);
+    } catch (err) {
+      return say(`Routing failed: ${err instanceof Error ? err.message : String(err)}. Address an agent with @<name>.`);
+    }
+    if ('none' in picked) {
+      const groups = [...new Set([...session.caps.values()].map((c) => c.group))].join(', ');
+      return say(`No agent fits this (${picked.reason}). Agents: ${[...session.agents.keys()].join(', ')}. Groups you could give one: ${groups}.`);
+    }
+    session.emit({ kind: 'line', who: 'system', text: `→ ${picked.agent}` });
+    send(picked.agent, text);
+  }
+
+  /**
+   * A spoken line is always a message, never a command: a misheard phrase
+   * mustn't change a policy or kill a view. "at finance …" addresses finance.
+   */
+  async function spoken(line: string) {
+    const text = line.trim();
+    if (!text) return;
+    const addressed = text.match(/^(?:at|@)\s*([a-z][a-z0-9-]*)[,.:]?\s+(.+)$/i);
+    const name = addressed?.[1]!.toLowerCase();
+    if (addressed && name && session.agents.has(name)) {
+      session.emit({ kind: 'line', who: 'user', text: `🎙 @${name} ${addressed[2]}` });
+      return send(name, addressed[2]!);
+    }
+    session.emit({ kind: 'line', who: 'user', text: `🎙 ${text}` });
+    return routeMessage(text);
+  }
 
   async function command(line: string) {
     session.emit({ kind: 'line', who: 'user', text: line });
@@ -32,14 +98,20 @@ export function startServer(session: Session, model: Model, port: number) {
       const name = word.slice(1);
       const agent = session.agents.get(name);
       if (!agent) return say(`No agent "${name}". Make one with: create agent ${name || '<name>'} <groups>`);
-      if (busy.has(name)) return say(`${name} is still working.`);
       const text = line.trim().slice(word.length).trim();
       if (!text) return;
-      busy.add(name);
-      if (!histories.has(name)) histories.set(name, [{ role: 'system', content: '' }]);
-      void converse(session, model, agent, histories.get(name)!, text).finally(() => busy.delete(name));
+      send(name, text);
       return;
     }
+
+    // Anything that isn't a command is a message for whichever agent fits.
+    const isCommand =
+      (word === 'help' && !rest.length) ||
+      (word === 'create' && rest[0] === 'agent') ||
+      ['agents', 'policy', 'ps', 'kill', 'clear', ''].includes(word) ||
+      (['ls', 'cat'].includes(word) && (!rest.length || rest[0]!.startsWith('/'))) ||
+      (word === 'run' && /^[\w-]+\/[\w-]+/.test(rest[0] ?? ''));
+    if (!isCommand) return routeMessage(line.trim());
 
     switch (word) {
       case 'help':
@@ -169,7 +241,7 @@ export function startServer(session: Session, model: Model, port: number) {
         return;
 
       default:
-        return say(`Unknown command "${word}". Type help.`);
+        return routeMessage(line.trim());
     }
   }
 
@@ -179,6 +251,29 @@ export function startServer(session: Session, model: Model, port: number) {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         return res.end(await readFile(PAGE));
       }
+      if (req.method === 'GET' && req.url === '/voice.js') {
+        res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
+        return res.end(await readFile(VOICE));
+      }
+      if (req.method === 'POST' && req.url === '/transcribe') {
+        const audio = await bytes(req, 10_000_000);
+        const form = new FormData();
+        form.append('file', new Blob([new Uint8Array(audio)], { type: 'audio/wav' }), 'speech.wav');
+        form.append('model', STT_MODEL);
+        form.append('response_format', 'json');
+        form.append('temperature', '0');
+        if (STT_LANGUAGE) form.append('language', STT_LANGUAGE);
+        try {
+          const reply = await fetch(STT_URL, { method: 'POST', body: form, signal: AbortSignal.timeout(30_000) });
+          if (!reply.ok) throw new Error(`${reply.status} ${(await reply.text()).slice(0, 200)}`);
+          const { text = '' } = (await reply.json()) as { text?: string };
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ text: text.replace(/\s*\n\s*/g, ' ').trim() }));
+        } catch (err) {
+          res.writeHead(502, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: `No speech server at ${STT_URL} (${err instanceof Error ? err.message : String(err)}). Set AJIT_STT_URL.` }));
+        }
+      }
       if (req.method === 'GET' && req.url === '/events') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
         const unsubscribe = session.subscribe((event) => res.write(`data: ${JSON.stringify(event)}\n\n`));
@@ -186,15 +281,15 @@ export function startServer(session: Session, model: Model, port: number) {
         return;
       }
       if (req.method === 'POST' && req.url === '/input') {
-        const { line } = JSON.parse(await body(req)) as { line: string };
+        const { line, spoken: isSpoken } = JSON.parse(await body(req)) as { line: string; spoken?: boolean };
         res.writeHead(204).end();
-        await command(String(line ?? ''));
+        await (isSpoken ? spoken(String(line ?? '')) : command(String(line ?? '')));
         return;
       }
       if (req.method === 'POST' && req.url === '/answer') {
-        const { id, answer } = JSON.parse(await body(req)) as { id: string; answer: string };
-        session.answer(String(id), String(answer));
-        return res.writeHead(204).end();
+        const { id, answer, spoken: isSpoken } = JSON.parse(await body(req)) as { id: string; answer: string; spoken?: boolean };
+        const settled = session.answer(String(id), String(answer), Boolean(isSpoken));
+        return res.writeHead(settled ? 204 : 409).end();
       }
       res.writeHead(404).end();
     } catch (err) {
@@ -204,6 +299,17 @@ export function startServer(session: Session, model: Model, port: number) {
   });
   server.listen(port, '127.0.0.1');
   return server;
+}
+
+async function bytes(req: IncomingMessage, limit: number): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    if (size > limit) throw new Error('Too large.');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
 }
 
 async function body(req: IncomingMessage): Promise<string> {

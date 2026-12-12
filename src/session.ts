@@ -25,7 +25,8 @@ export type PageEvent =
   | { kind: 'view'; id: string; who: string; title: string; html: string }
   | { kind: 'view-value'; id: string; value: unknown }
   | { kind: 'view-status'; id: string; status: 'done' | 'error'; error?: string }
-  | { kind: 'prompt'; id: string; from: 'system' | string; text: string; detail?: string; options: Option[] }
+  /** `voice`: whether a spoken answer may settle it. Destructive actions and data leaving the network need a key or a click. */
+  | { kind: 'prompt'; id: string; from: 'system' | string; text: string; detail?: string; options: Option[]; voice: boolean }
   | { kind: 'prompt-done'; id: string; answer: string };
 
 type Live = { id: string; who: string; title: string; stop: () => void };
@@ -41,7 +42,7 @@ export class Session {
   readonly live = new Map<string, Live>();
   private readonly listeners = new Set<(event: PageEvent) => void>();
   private readonly history: PageEvent[] = [];
-  private readonly prompts = new Map<string, (answer: string) => void>();
+  private readonly prompts = new Map<string, { done: (answer: string) => void; voice: boolean }>();
 
   constructor(readonly caps: Map<string, Capability>) {}
 
@@ -64,22 +65,26 @@ export class Session {
   }
 
   /** Shows a prompt and waits for the user's answer, the id of one option. */
-  prompt(from: string, text: string, options: Option[], detail?: string, signal?: AbortSignal): Promise<string> {
+  prompt(from: string, text: string, options: Option[], detail?: string, signal?: AbortSignal, voice = true): Promise<string> {
     const id = nextId('p');
-    this.emit({ kind: 'prompt', id, from, text, options, ...(detail ? { detail } : {}) });
+    this.emit({ kind: 'prompt', id, from, text, options, voice, ...(detail ? { detail } : {}) });
     return new Promise((resolve) => {
       const done = (answer: string) => {
         if (!this.prompts.delete(id)) return;
         this.emit({ kind: 'prompt-done', id, answer });
         resolve(answer);
       };
-      this.prompts.set(id, done);
+      this.prompts.set(id, { done, voice });
       signal?.addEventListener('abort', () => done('no'), { once: true });
     });
   }
 
-  answer(id: string, answer: string) {
-    this.prompts.get(id)?.(answer);
+  /** Settles a prompt. A spoken answer is ignored where the prompt needs a key or a click. */
+  answer(id: string, answer: string, spoken = false): boolean {
+    const prompt = this.prompts.get(id);
+    if (!prompt || (spoken && !prompt.voice)) return false;
+    prompt.done(answer);
+    return true;
   }
 
   // ─── Agents ────────────────────────────────────────────────────────────────
@@ -133,6 +138,7 @@ export class Session {
         ],
         shown,
         signal,
+        false,
       );
       if (answer !== 'once') throw new Error(`The user declined sending private data to ${cap.name}.`);
     }
@@ -153,7 +159,8 @@ export class Session {
             { id: 'no', label: 'no' },
           ];
     const verb = effect === 'destructive' ? 'wants to do something that may lose data' : 'wants to';
-    const answer = await this.prompt('system', `${who} ${verb}: ${description.toLowerCase()} (${cap.name})`, options, shown, signal);
+    // Changes need a key or a click: a misheard "yes" mustn't restart anything.
+    const answer = await this.prompt('system', `${who} ${verb}: ${description.toLowerCase()} (${cap.name})`, options, shown, signal, false);
     if (answer === 'always' && agent) {
       agent.policy.mutating = 'allow';
       this.say('system', `${who} may now make changes without asking. Undo with: policy ${who} mutating ask`);

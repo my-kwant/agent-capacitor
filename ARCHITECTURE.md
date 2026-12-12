@@ -1,215 +1,276 @@
 # ajit architecture
 
-`ajit/` started as a fork of `a-jit/proto` and is now a working slice of
-`a-jit/docs/design.md` in its own right. This file records what is built, as of
-2026-12-11, and a review of where it diverges from the design.
+What is built, as of 2026-12-11. The agreed direction is in
+[design.md](design.md); this file records where the code has ended up, how
+it was measured, and what is still open.
 
 ## The idea in one paragraph
 
 A developer writes **capabilities**: typed functions with zod input and output
-that reach the real world. **Agents** never call them directly. An agent writes
-a small TypeScript **program** that composes capabilities. The program is
-typechecked against the real zod types, then run in a QuickJS sandbox. Each
-capability call is checked against the agent's **policy**, and the run records
-whether it touched sensitive data (its **taint**). That taint decides whether
-the program's output goes back into the agent's context or only to the user's
-screen. The screen can show it as a JSON tree or as a Preact **view** the agent
-wrote but never sees the contents of.
+that reach the real world. The user talks to **agents**, each scoped to a few
+capability groups. An agent answers by running capabilities directly, by
+writing a small TypeScript **program** that composes them, or by showing a
+Preact **view** fed by either. Programs are typechecked against the real zod
+types and run in a QuickJS sandbox. Every capability call is checked against
+the agent's **policy**, and each run records whether it touched sensitive data
+(its **taint**). The taint decides whether the output goes back into the
+agent's context or only to the user's screen. An agent can present data it
+never reads.
 
 ## Request flow
 
 ```
-page.html ──POST /input──▶ server.ts (command parser)
-    ▲                          │ @agent text
-    │ SSE /events              ▼
-    │                     agent.ts  converse(): model ⇄ tools, ≤16 steps
-    │                          │
-    │      write_program ──────┼──▶ programs.ts  save → tsc -p tsconfig.<name>.json
-    │      run_program  ───────┼──▶ session.collect ─┐
-    │      show_view    ───────┼──▶ views.compileView + session.startView ─┐
-    │      ask          ───────┘──▶ session.prompt   │                     │
-    │                                                ▼                     ▼
-    │                                session.run(who, owner, name)
-    │                                  ├─ "caps/x/y" → invoke(cap) directly
-    │                                  └─ program   → programs.bundleProgram (esbuild)
-    │                                                 → sandbox/quickjs.runInSandbox
-    │                                                     __open/__next/__close
-    │                                                         ▼
-    │                                  open(): capsFor(who) · clear() policy prompts
-    │                                          · taint · invoke(cap.invokable)
-    │                                                ▼
-    │                                session.mayRead(taint, policy) → output | schema
-    └──────────── Session.emit(PageEvent) ◀──────────┘
+page.html ──POST /input──▶ server.ts
+    ▲                        ├─ a command (create agent, ls, run, …) → handled here
+    │ SSE /events            ├─ @agent text                          → that agent's queue
+    │                        └─ anything else → router.ts route() ──→ "→ agent" + its queue
+    │                                              (no reasoning, ≤128 tokens, temp 0)
+    │                                                   ▼
+    │                     agent.ts  converse(): model ⇄ tools, ≤16 steps;
+    │                               the calls in one reply run together
+    │      run_program  ─── "caps/x/y" or a program ──▶ session.collect ─┐
+    │      write_program ───────────▶ programs.ts  save → tsc            │
+    │      show_view    ─── checkView (tsc) → views.compileView          │
+    │                        → session.startView ───────────────────────┤
+    │      ask          ───────────▶ session.prompt                     │
+    │                                                                    ▼
+    │                            session.run(who, owner, name)
+    │                              ├─ "caps/x/y" → invoke(cap) directly
+    │                              └─ program   → bundleProgram (esbuild)
+    │                                             → sandbox/quickjs.runInSandbox
+    │                                                 host: open · next · close · sleep · log
+    │                                                     ▼
+    │                            open(): capsFor(who) · clear() policy prompts
+    │                                    · taint · invoke(cap.invokable)
+    │                                                     ▼
+    │                            session.mayRead(taint, policy) → output | schema
+    └──────────── Session.emit(PageEvent) ◀───────────────┘
 ```
 
 ## Modules
 
 | File | Role |
 |---|---|
-| `define.ts` | The one contract: `request` / `stream` / `event` → `Invokable`. It also declares (types only) `call` and `values`, which programs use. |
+| `define.ts` | The one contract: `request` / `stream` / `event` → `Invokable`. `description` and `output` are optional for programs; without `output`, the type comes from `run`. It also declares (types only) `call`, `values`, `sleep` and `OutputOf<T>`. |
 | `invoke.ts` | Host side: turns any invokable into an `AsyncGenerator`. It parses input before `run` and each value after. |
-| `registry.ts` | Loads `caps/<group>/<name>.ts`. A text scan slices out the zod source of `input`/`output`, plus the `const X = z…` declarations they use. `capModule` builds the stub a program imports in the sandbox. |
-| `programs.ts` | Writes a program to `.proto-home/<agent>/`. Writes a per-program tsconfig whose `paths` map only granted groups, runs `tsc`, and records broken programs. Bundles with esbuild, redirecting `a-jit` to the sandbox runtime and `caps/*` to stubs. |
-| `sandbox/quickjs.ts` | QuickJS runtime: 128 MiB memory, a 2 s CPU slice per entry, no `Date`, no `Math.random`. Three host functions bridge async iterators. Values cross as JSON. |
-| `sandbox/runtime.ts` | `a-jit` as seen inside QuickJS: the same factories, `call`/`values`, and `__start`/`__pull`, which the host drives. |
+| `registry.ts` | Loads `caps/<group>/<name>.ts`. A text scan slices out the zod source of `input`/`output`, plus the declarations they use. `capModule` builds the stub a program imports in the sandbox, carrying the capability's real schemas. |
+| `programs.ts` | Writes a program to `.proto-home/<agent>/`, writes a per-program tsconfig whose `paths` map only granted groups, runs `tsc` (about 130 ms), adds hints to common errors, and records broken programs. `checkView` typechecks a view against the real output type of what feeds it. Bundles programs with esbuild. |
+| `sandbox/quickjs.ts` | QuickJS: 128 MiB of memory, a 2 s CPU slice per entry. `Date` and `Math.random` work. Host functions (`open`, `next`, `close`, `sleep` up to 60 s, `log`) are passed in as one object, never put on `globalThis`. |
+| `sandbox/runtime.ts` | `a-jit` as seen inside QuickJS: the same factories, `call` / `values` / `sleep`, `console.log` forwarded to the user, and `start()`, which the host drives through the bundle's CJS exports. |
 | `session.ts` | All state and policy: agents, the event log, prompts, `run`, `clear` (effect and exfiltration prompts), `mayRead` (read policy), `collect`, `startView`. |
-| `agent.ts` | The system prompt (capability listing with copyable usage snippets), the 4 tool schemas, the conversation loop, and tool dispatch. |
-| `views.ts` | Bundles agent TSX with Preact into a CSP-locked `srcdoc` iframe (`default-src 'none'`). Values arrive by `postMessage`. |
-| `server.ts` | HTTP: `/`, `/events` (SSE), `/input`, `/answer`. Also the shell command parser (`create agent`, `policy`, `ls`, `cat`, `run`, `ps`, `kill`). |
-| `models.ts` | An OpenAI-compatible client, and a scripted model that plays 5 canned flows. |
-| `page.html` | The terminal UI: log, JSON tree, prompts (digit keys answer them), views. |
+| `agent.ts` | The system prompt (capabilities with copyable usage lines and zod source, and an "How to answer" order: direct runs, then `show_view`, then programs), the four tools, the conversation loop, and tool dispatch. `CallOptions` lets a side request set reasoning, a token cap and temperature. |
+| `router.ts` | Picks the agent for a message without `@`. Its prompt lists each agent and what it can do. It never sees data. |
+| `views.ts` | Bundles agent TSX with Preact 11 into a CSP-locked `srcdoc` iframe (`default-src 'none'`). Values arrive by `postMessage`. |
+| `server.ts` | HTTP (`/`, `/events` SSE, `/input`, `/answer`), the shell commands, routing, and one message queue per agent. |
+| `models.ts` | An OpenAI-compatible client (passes `reasoning_effort`, `max_tokens`, `temperature` when asked), and a scripted model with canned flows and a word-matching router. |
+| `page.html` | The terminal page: log, JSON tree, prompts (digit keys answer the oldest open one; the rest are marked waiting), views, and the microphone. |
+| `voice.js` | Spoken input with no DOM: the pause rules, matching a spoken answer to a prompt, WAV encoding. |
 
-## What the framework gives
+## How a message is answered
 
-**To capability authors**
-- One factory call per capability: a description, zod I/O, and three flags:
-  - `effect`: none, mutating or destructive
-  - `sensitive`: the output is private to the user
-  - `external`: the input leaves the local network; defaults to true, so a
-    forgotten flag fails safe
-- Input and output are validated at the host boundary on every call.
-- The zod they wrote is shown to agents verbatim. No JSON Schema is involved.
+1. **Routing.** A line that isn't a command and has no `@` goes to the router.
+   With one agent it is skipped. Otherwise the model makes one small call:
+   reasoning off, at most 128 tokens, temperature 0. On the local Qwen4 35B A3B
+   (Strata) that takes about 500 ms. The page prints `→ agent`, so a wrong
+   pick is visible and `@agent` overrides it.
+   - A follow-up goes to the agent that answered last. That name is sent in the
+     message, not the system prompt, so the router's prompt never changes and
+     stays cached.
+   - Messages are routed in the order they were typed.
+   - When no agent fits, the reply lists the agents and the groups one could be
+     given.
+2. **Queues.** Each agent works through its messages in order; different agents
+   work at the same time. With Strata, allow one slot per agent plus one for
+   the router's side requests, as its batching docs advise.
+3. **The agent's turn.** Its system prompt is built from its capabilities only,
+   so it is byte-identical every turn and stays cached. Its tools:
 
-**To agents**
-- Typed composition: the zod types flow into `call`/`values`. `x.output` can be
-  reused, extended or picked, so a type error teaches without showing data.
-- Plain-language hints after common type errors.
-- Capabilities can be run or viewed directly, with no wrapper program.
-- Views that can show data the agent may not read.
+   | Tool | Does |
+   |---|---|
+   | `run_program` | Runs `"caps/<group>/<name>"` directly, or one of its programs. Returns the output, or the schema and a hint if policy withholds it. |
+   | `write_program` | Saves and typechecks a program; returns the errors with hints. |
+   | `show_view` | Typechecks a TSX view against what feeds it, then shows it live. |
+   | `ask` | A question or a choice, answered in the page. |
 
-**To the user (root)**
-- Per-agent capability groups, and a policy covering three things: reading
-  non-sensitive output, reading sensitive output, and mutating calls.
-- Every prompt offers once, always for this agent, or no. "Always" is not
-  offered for destructive calls.
-- Sensitive data flowing into an external input always asks.
-- `create agent` warns when an agent can both read outside content and make
-  changes.
-- Output is always shown to the user, whether or not the agent may read it.
-- `ls`, `cat`, `run`, `ps` and `kill` over a virtual `/caps` and `/home`.
+   The calls in one reply run together. The prompt says to gather everything a
+   question needs (several runs are normal), to show a capability directly with
+   `show_view`, and to write a program only for a live combined view, for
+   withheld data that must still be combined, or for a loop. If none of its
+   capabilities fit, it says so in one line.
+4. **Approvals.** Reading sensitive output, mutating calls and sensitive data
+   going out all prompt as before. Several agents can prompt at once; keys
+   answer the oldest first.
 
-**Isolation**
-- Programs have no host access except the three bridge functions, no clock and
-  no randomness.
-- They run under CPU and memory limits.
-- Views have no network.
+## Speaking
 
-## Review
+Ctrl+Space (or the `○ mic` button) turns listening on and off. Audio is
+recorded in the page, encoded as 16 kHz WAV, and sent to `/transcribe`, which
+forwards it to a local Whisper server: `AJIT_STT_URL`, default whisper.cpp's
+`http://127.0.0.1:8178/inference`. Any OpenAI-compatible
+`/v1/audio/transcriptions` works too. Audio never goes further.
 
-### Direction
+The pause rules (`voice.js` `RULES`):
 
-The direction is right, and the fork has simplified the design in good ways.
-Keep these choices and write them back into `design.md`:
+| Rule | Value |
+|---|---|
+| Speech shorter than this is dropped (a cough, a click) | 250 ms |
+| A pause this long ends a phrase: the words so far are transcribed and shown | 400 ms |
+| A pause this long sends the message | 1.2 s |
+| ...if the words end mid-thought ("and", "compare NVDA with", a comma) | 2.4 s |
+| Speech this long is sent regardless | 30 s |
 
-- **Gate every capability call, and don't infer a program's effect.** The design
-  says a program's `effect`/`sensitive`/`external` are taken from what it calls.
-  The code doesn't need that: `clear()` checks each call as it happens, and
-  taint accumulates per run. That is simpler and more precise.
-- **Running a capability directly replaces most pipes.** `run_program("caps/x/y")`
-  plus programs for everything else covers what `a | b` was for. I'd drop pipes
-  from the design rather than build them.
-- **tsc per save, no language service.** One typecheck takes about 150 ms with
-  TypeScript 7, which removes design risk #3.
-- **Optional `output`/`description` for programs**, plus usage snippets and
-  error hints, makes it much easier for a model to get a program to typecheck.
-  This is the most valuable recent change.
-- **A separate `write_program` tool** (four tools, where the design has three).
-  It gives typecheck feedback before anything runs, and that is worth the extra
-  tool.
+- **Any key or click during an utterance holds it.** The words stay on the
+  command line for editing; Enter sends them as typed, Esc drops them.
+- **Spoken lines are never commands.** They always go to the router, so a
+  misheard phrase can't change a policy or kill a view. "At finance, …"
+  addresses finance.
+- **A short spoken reply answers the current prompt.** "Yes" / "once",
+  "always", "no", an option's label or "option two". It answers only the
+  oldest open prompt, and only if it is four words or fewer; anything longer is
+  a message.
+- **Changes need a key or a click.** Speech can approve reading data and
+  answer an agent's questions. A spoken answer to any mutating or destructive
+  action, or to private data leaving the network, is refused by the page and
+  by the server (`/answer` returns 409).
+- **What Whisper invents in silence** ("Thank you.", `[BLANK_AUDIO]`) is
+  dropped.
 
-### Bugs found (1–3 reproduced with a probe script; 4–5 from reading the code)
+## Evals
+
+Both run against any OpenAI-compatible endpoint (default `localhost:8080`).
+Results are written to `evals/results/`.
+
+### Selection: `npm run eval:selection`
+
+Does an agent pick the right capabilities as its catalog grows? Each of 20
+questions is asked of an agent holding exactly 5, 15 or 40 capabilities: the
+right ones plus distractors from `evals/selection/catalog.ts` (34, several
+deliberate look-alikes such as `weather/daily` next to `weather/hourly`). Only
+the first reply is scored; nothing runs.
+
+Qwen4 35B A3B, one run per cell:
+
+| Capabilities | Listing | Correct | Prompt tokens | Latency |
+|---|---|---|---|---|
+| 5 | full | 95% | 2,450 | 2.1 s |
+| 5 | slim | 90% | 1,900 | 1.7 s |
+| 15 | full | 90% | 3,700 | 2.5 s |
+| 15 | slim | 85% | 2,300 | 1.7 s |
+| 40 | full | 90% | 7,000 | 4.3 s |
+| 40 | slim | 80% | 3,300 | 2.3 s |
+
+- In 120 replies it never wrote a program, never answered without calling
+  anything, and every input it gave parsed.
+- Selection holds up at 40; the cost of a large catalog is prompt size and
+  latency. So the full listing stays, and agents stay narrow.
+- The slim listing (`systemPrompt(…, 'slim')`: one line per capability, no zod)
+  saves half the tokens and loses about 10 points, mostly to look-alikes.
+- Known scoring faults: "How is my computer doing, and is the NAS OK?" counts
+  reasonable extra calls (`nas/disks`) as wrong, and "Display my NAS shares as
+  a chart" is scored on its first step only.
+
+### Routing: `npm run eval:routing`
+
+Does a message without `@` reach the right agent? 36 cases across six agents
+(three over the real capabilities, three over distractors): the 20 selection
+questions, follow-ups, a change of topic right after another agent answered,
+questions spanning two agents, look-alikes (indoor vs outdoor temperature), and
+requests nobody can do.
+
+| Router settings | Correct | Per call |
+|---|---|---|
+| default reasoning, first prompt | 103/108 (95%) | 1.3 s |
+| default reasoning, prompt says agents can draw views | 108/108 | 1.1 s |
+| `reasoning_effort: none`, final prompt (shipped) | 35/36 (97%) | 0.5 s |
+| `reasoning_effort: low` | 34/36 (94%) | 0.7 s |
+
+- The remaining miss: "Book me a flight" goes to finance, which in the eval
+  holds a web-search distractor. Finance's prompt tells it to say what it
+  can't do, so it fails cheaply.
+- What Strata honours: `reasoning_effort: "none"` and
+  `chat_template_kwargs.enable_thinking: false` both turn reasoning off;
+  `reasoning.enabled` and `think` are ignored.
+- At temperature 0 a case gives the same answer every run, so `--runs` adds
+  nothing for routing.
+
+## Changes on 2026-12-11
+
+In the order they were made:
+
+1. **Real schemas in the sandbox.** Capability stubs carry the developer's zod
+   schemas, so programs reuse them (`x.output`, `.pick`, `.shape.field`)
+   instead of retyping. Copyable usage lines and group-prefixed import names
+   (`nasTelemetry`) in the prompt; hints on common tsc errors; broken programs
+   refused at run time.
+2. **No `globalThis` plumbing.** The bundle is CJS; the host calls its exported
+   `start()` with a host object. Only `console` is installed globally.
+3. **A fuller sandbox.** `Date` and `Math.random` enabled, `sleep(ms)` and
+   `console.log` added, `noImplicitAny` off. Programs without `output` take
+   their type from `run`.
+4. **Views typechecked before they show.** `ViewProps` is declared from the real
+   output type of the program or capability feeding the view, so a wrong field
+   or a missing `latest` check is caught in one step.
+5. **Direct runs first.** The prompt puts running capabilities directly ahead of
+   programs, and the calls in one reply run together. `create agent` refuses an
+   agent with no groups.
+6. **Evals** for capability selection and routing, and a `slim` listing to
+   compare against.
+7. **Routing and parallel agents.** Messages without `@` go to the router;
+   follow-ups stay with the last agent; one queue per agent; prompts answered
+   oldest first. Agents also say when a request isn't theirs.
+8. **Cheap side requests.** `CallOptions` on `Model.complete`; the router uses
+   no reasoning, 128 tokens, temperature 0.
+
+## Open issues
+
+Checked against the code on 2026-12-11; all still present.
+
+### Bugs
 
 1. **Approvals auto-decline after 4 s.** `collect()` starts its 4 s abort timer
-   before the program runs. A mutating or exfiltration prompt raised mid-run is
-   tied to that signal, so if the user takes more than 4 s to click, the action
-   becomes "The user declined". `@sysadmin restart the NAS` hits this. Fix:
-   pause the timer while a prompt is open, or apply the timeout only to
-   collecting stream values.
-2. **Errors leak withheld data.** A program can
-   `throw new Error(JSON.stringify(await call(shares)))`. The message reaches the
-   agent through `runTool`'s `{ error }`, whatever `readSensitive` says. This
-   breaks the design rule "Errors must not carry values". Fix: when the run's
-   taint is sensitive and `mayRead` would refuse, replace the message with a
-   generic one, plus a location or type if that's useful.
-3. **Programs can import outside their home.** esbuild resolves relative
-   imports freely. A program can import `../../src/caps/nas/shares.ts`, an
-   ungranted group's file (this was verified bundling and running), or
-   `../<other-agent>/x.ts`. Real capabilities usually fail in QuickJS because
-   they need `fetch` or `process`. But pure ones run inside the sandbox with no
-   policy check and no taint, and cross-agent imports break "agents are
-   isolated". Fix: an esbuild `onResolve` that allows only `a-jit`, `zod`,
-   `caps/*` and `./` inside the owner's home, and the same restriction in the
-   generated tsconfig.
+   before the program runs, and a prompt raised mid-run is tied to that signal.
+   A user slower than 4 s to answer declines by default (`restart the NAS`).
+   Fix: pause the timer while a prompt is open, or time only stream collection.
+2. **Errors can leak withheld data.** A program can throw a message built from
+   sensitive output, and `runTool` returns it to the agent as `{ error }`. This
+   breaks "errors must not carry values". Fix: when the run's taint is sensitive
+   and `mayRead` would refuse, replace the message with a generic one.
+3. **Programs can import outside their home.** esbuild resolves relative imports
+   freely, so a program can import an ungranted capability's file or another
+   agent's program. Pure code then runs with no policy check and no taint. Fix:
+   an `onResolve` that allows only `a-jit`, `zod`, `caps/*` and `./` within the
+   owner's home.
 4. **A slow request looks like empty data.** When `collect()` times out on a
-   `request` program, `runInSandbox` returns quietly, `values` is `[]`, and the
-   agent receives `output: []` as if it were real. Throw or flag `timedOut`
-   instead.
-5. **Long-running views leak memory.** In `quickjs.ts`, every `__next` adds a
-   `QuickJSDeferredPromise` to `deferreds`, and they are disposed only when the
-   run ends. Dispose each one, and remove it from the set, once it settles.
+   request, the agent gets `output: []`. Flag `timedOut` instead.
+5. **Long-running views leak memory.** Each `next` adds a deferred promise that
+   is disposed only when the run ends. Dispose each once it settles.
 
 Smaller:
-- A stream program that calls a mutating or external capability in a loop
-  prompts on every iteration. This is open question #2 in the design and is
-  worth deciding soon.
-- `Session.history` grows without bound. A reloaded page re-mounts every past
-  view, including views whose program has ended; they show "loading" forever.
-- `schemaParts` takes the first `\n input:` after `export default`. If `output`
-  comes first and contains a field named `input`, it slices the wrong thing.
-  Cheap guard: at load, evaluate the extracted source with zod and compare it to
-  the real schema. If they differ, skip the capability, or fall back.
+- A stream that calls a mutating or external capability in a loop prompts every
+  time (design open question #2).
+- `Session.history` grows without bound, and a reloaded page re-mounts views
+  whose programs have ended.
+- `schemaParts` takes the first `input:` after `export default`, which an
+  `output` containing a field named `input` would confuse.
+- The scripted morning digest still expects `articles` from `brave/news`, whose
+  output is now `grounding.generic[]`.
 
-### Redundancies and simplifications
+### Tidying
 
-- **The two ways to turn an invokable into a stream.** `invoke.ts` and
-  `sandbox/runtime.ts#local` implement the same request/stream/event
-  normalization and the event queue twice. The defaults are also repeated, in
-  `define.ts#common` and `runtime.ts#definer`. Fix: move both into one
-  dependency-free `contract.ts`, imported by `define.ts`/`invoke.ts` and bundled
-  into the runtime.
-- **`runtime.ts` `__stop`** is never called. Remove it, or call it on abort
-  before disposing.
-- **`Capability.schemaSource`** can always be derived from `schemas`; keep one.
-- **`describeCap`** calls `await readFile(...)` and ignores the result. Remove
-  it, along with the `CAPS_DIR` import.
-- **Three names called `ROOT`.** `session.ROOT` is the user;
-  `programs.ROOT` and `views.ROOT` are directories. Rename the directory ones
-  `PROJECT_DIR`. `PROTO`, `.proto-home` and `AJIT_PROTO_PORT` are leftovers from
-  the fork.
-- **`TARGET` in `agent.ts`** restates `PROGRAM_NAME`; build it from that.
-- **The server makes its own ids** (`r${Date.now()}`); use the session's
-  `nextId`.
-- **Duplicate tsconfig.** `src/tsconfig.json` is identical to the root one. The
-  root one includes `examples/` and `.proto-home/`, so `tsc -p .` fails (the
-  examples import `"ajit"`, which doesn't resolve). Its exclude path
-  `sandbox/runtime.ts` is also wrong from the root. Keep one, with
-  `include: ["src"]`.
-- **Duplicate examples.** `examples/host/telemetry.ts` is a near copy of
-  `caps/host/telemetry.ts`. `examples/brave/news.ts` is a better real
-  implementation (POST, `freshness`, `breaking`) of `caps/brave/news.ts`. Fold
-  it into the capability and keep the mock as the no-key fallback. Then delete
-  `examples/`, or make it resolve.
-- **package.json:**
-  - `inquirer`, `dotenv` and `@modelcontextprotocol/server` are unused
-    (`loadEnvFile` replaced dotenv).
-  - `systeminformation` is used at runtime but listed under `devDependencies`.
-  - `main`/`types`/`exports`/`bin` point at a `dist/` that nothing builds.
-  - The script named `run` makes the command `npm run run`; call it `dev` or
-    `start`.
-  - `test` is a stub.
-- **README** still says it "shares nothing with `src/`" and links
-  `../docs/design.md`, which doesn't exist here.
+- `invoke.ts` and `sandbox/runtime.ts` both normalize request/stream/event;
+  share one dependency-free module.
+- `describeCap` reads the capability's file and ignores it.
+- Three names called `ROOT` (the user, and two directories).
+- `package.json`: `inquirer`, `dotenv` and `@modelcontextprotocol/server` are
+  unused; `systeminformation` is runtime but listed as dev; `main`/`types`/`bin`
+  point at a `dist/` nothing builds; `test` is a stub.
 
-### Worth adding next
+## Next
 
-- **A headless test** that drives `Session` with `scriptedModel` and a stub
-  that answers prompts. Those two pieces already make an end-to-end harness;
-  cover each of the bugs above with it.
-- **Split `server.ts`** into the HTTP transport and `commands.ts`, so the
-  command set (open question #4) can change without touching transport code.
-- **Design features not built yet:**
-  - `useData(key)` and named actions in views (each view is fed by one program
-    today)
-  - the `suggest` ask
-  - the "25m" approval scope
-  - suggesting a policy change after the same answer is given repeatedly
+- Tuning the pause rules on real speech; spoken replies (text-to-speech), and what may be read aloud.
+- `@` autocomplete of agent names in the page.
+- Splitting a question that spans agents, instead of picking one.
+- Adapters for model servers that turn reasoning off differently.
+- A frontier-model baseline on both evals (set `ANTHROPIC_API_KEY`).
+- Agents created at launch from flags (`--caps`), one process per agent.
+- Matching requests to saved programs, once programs persist.

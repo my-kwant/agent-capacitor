@@ -1,0 +1,47 @@
+{
+  "model": "qwen4-35b-a3b-compact",
+  "sizes": [
+    5
+  ],
+  "listings": [
+    "full"
+  ],
+  "runs": 1,
+  "scores": [
+    {
+      "question": "weather-two",
+      "size": 5,
+      "listing": "full",
+      "promptTokens": 2544,
+      "ms": 2543,
+      "correct": true,
+      "wrong": [],
+      "missing": [],
+      "wroteProgram": false,
+      "noCall": false,
+      "validInputs": 2,
+      "runs": 2,
+      "calls": [
+        "run_program({\"name\":\"caps/weather/hourly\",\"input\":{\"latitude\":48.8529,\"longitude\":2.3485,\"ho)",
+        "run_program({\"name\":\"caps/weather/hourly\",\"input\":{\"latitude\":35.6895,\"longitude\":139.6899,\")"
+      ]
+    },
+    {
+      "question": "view-host",
+      "size": 5,
+      "listing": "full",
+      "promptTokens": 2755,
+      "ms": 9231,
+      "correct": true,
+      "wrong": [],
+      "missing": [],
+      "wroteProgram": false,
+      "noCall": false,
+      "validInputs": 0,
+      "runs": 0,
+      "calls": [
+        "show_view({\"program\":\"caps/host/telemetry\",\"title\":\"CPU & memory\",\"source\":\"export default)"
+      ]
+    }
+  ]
+}

@@ -44,18 +44,24 @@
   .prompt button:hover { border-color: var(--dim); }
   .prompt button .key { color: var(--dim); margin-right: 4px; }
   .prompt.done button { cursor: default; opacity: .4; }
+  .prompt.waiting { opacity: .55; }
+  .prompt .queue { color: var(--dim); margin-left: 8px; }
   .prompt.done button.chosen { opacity: 1; border-color: var(--dim); }
   .prompt input { font: inherit; background: var(--bg); color: var(--text); border: 1px solid var(--line); padding: 2px 6px; width: 50%; }
   #status { padding: 0 18px; height: 20px; color: var(--dim); }
   #bar { display: flex; gap: 8px; padding: 8px 18px 14px; border-top: 1px solid var(--line); }
   #bar label { color: var(--root); font-weight: 600; }
+  #mic { color: var(--dim); cursor: pointer; user-select: none; }
+  #mic.on { color: var(--bad); }
+  #mic.on.hearing { color: var(--good); }
+  #input.heard { color: #a9b4bc; font-style: italic; }
   #input { flex: 1; font: inherit; color: var(--root); background: transparent; border: 0; outline: none; caret-color: var(--root); }
 </style>
 </head>
 <body>
 <div id="log"></div>
 <div id="status"></div>
-<div id="bar"><label for="input">root#</label><input id="input" autocomplete="off" spellcheck="false" autofocus></div>
+<div id="bar"><label for="input">root#</label><input id="input" autocomplete="off" spellcheck="false" autofocus><span id="mic" title="Ctrl+Space turns listening on and off">○ mic</span></div>
 <script>
 const log = document.getElementById('log');
 const input = document.getElementById('input');
@@ -130,12 +136,25 @@ function prompt(e) {
     setTimeout(() => field.focus(), 0);
   }
   p.append(options);
+  p.event = e;
   prompts.set(e.id, p);
   add(p);
+  queuePrompts();
+}
+
+// Several agents can ask at once. Keys answer the oldest open prompt; the rest wait their turn.
+function queuePrompts() {
+  const open = [...prompts.values()].filter((p) => !p.classList.contains('done'));
+  open.forEach((p, i) => {
+    p.classList.toggle('waiting', i > 0);
+    let tag = p.querySelector('.queue');
+    if (!tag) { tag = el('span', 'queue'); p.querySelector('.head').append(tag); }
+    tag.textContent = open.length > 1 ? (i === 0 ? `(answering · ${open.length - 1} waiting)` : `(waiting ${i})`) : '';
+  });
 }
 
 function showStatus() {
-  status.textContent = [...busy].map((w) => `${w} is working…`).join('   ');
+  status.textContent = [window.voiceNote, ...[...busy].map((w) => `${w} is working…`)].filter(Boolean).join('   ');
 }
 
 const handlers = {
@@ -183,6 +202,8 @@ const handlers = {
     for (const b of p.querySelectorAll('button')) if (b.dataset.id === e.answer) b.classList.add('chosen');
     const field = p.querySelector('input');
     if (field) { field.value = e.answer; field.disabled = true; }
+    p.querySelector('.queue')?.remove();
+    queuePrompts();
     input.focus();
   },
 };
@@ -197,10 +218,10 @@ new EventSource('/events').onmessage = (m) => {
   handlers[e.kind]?.(e);
 };
 
-// A digit answers the latest open prompt while the command line is empty.
+// A digit answers the oldest open prompt while the command line is empty.
 document.addEventListener('keydown', (k) => {
   if (!/^[1-9]$/.test(k.key) || input.value || document.activeElement?.tagName === 'INPUT' && document.activeElement !== input) return;
-  const open = [...prompts.values()].filter((p) => !p.classList.contains('done')).pop();
+  const open = [...prompts.values()].find((p) => !p.classList.contains('done'));
   const button = open?.querySelectorAll('button')[Number(k.key) - 1];
   if (button) { k.preventDefault(); button.click(); }
 });
@@ -211,12 +232,148 @@ input.onkeydown = (k) => {
     input.value = '';
     if (!line.trim()) return;
     history.push(line); cursor = history.length;
+    window.voiceTyped?.();
     if (line.trim() === 'clear') { log.replaceChildren(); return; }
     fetch('/input', { method: 'POST', body: JSON.stringify({ line }) });
   } else if (k.key === 'ArrowUp' && cursor > 0) { input.value = history[--cursor]; k.preventDefault(); }
   else if (k.key === 'ArrowDown') { cursor = Math.min(history.length, cursor + 1); input.value = history[cursor] ?? ''; }
 };
 document.addEventListener('click', (e) => { if (!getSelection()?.toString() && e.target === log) input.focus(); });
+</script>
+<script type="module">
+import { RULES, createPauses, encodeWav, isPhantom, spokenAnswer } from '/voice.js';
+
+// Ctrl+Space turns listening on and off. While it's on, a pause sends what was
+// said. Any other key or a click during an utterance holds it: the words stay
+// on the command line for editing, and Enter sends them as typed.
+const mic = document.getElementById('mic');
+const pauses = createPauses();
+let audio, stream, rate = 48000;
+let ring = []; let utterance = []; // Float32Array chunks
+let version = 0; let heard = '';
+const showVoice = (text) => { window.voiceNote = text; showStatus(); };
+const samples = (chunks) => { const out = new Float32Array(chunks.reduce((n, c) => n + c.length, 0)); let o = 0; for (const c of chunks) { out.set(c, o); o += c.length; } return out; };
+
+async function transcribe(chunks) {
+  const mine = ++version;
+  const reply = await fetch('/transcribe', { method: 'POST', body: encodeWav(samples(chunks), rate) });
+  const result = await reply.json();
+  if (result.error) { showVoice(`🎙 ${result.error}`); return undefined; }
+  if (mine !== version) return undefined; // a newer transcription is coming
+  heard = result.text;
+  pauses.setText(heard);
+  return heard;
+}
+
+function currentPrompt() {
+  return [...prompts.values()].find((p) => !p.classList.contains('done'));
+}
+
+async function finish() {
+  // Take this utterance's audio now: the next one may start while it's transcribed.
+  const chunks = utterance; const before = heard;
+  utterance = []; heard = '';
+  const text = (await transcribe(chunks)) ?? before;
+  input.classList.remove('heard'); input.value = '';
+  showVoice('');
+  if (!chunks.length || isPhantom(text)) return;
+  const open = currentPrompt();
+  const answer = open && spokenAnswer(text, open.event.options);
+  if (open && answer) {
+    if (!open.event.voice) { line('system', `🎙 "${text}" — this prompt needs a key or a click.`); return; }
+    const reply = await fetch('/answer', { method: 'POST', body: JSON.stringify({ id: open.event.id, answer, spoken: true }) });
+    if (reply.status === 409) line('system', `🎙 "${text}" — this prompt needs a key or a click.`);
+    return;
+  }
+  fetch('/input', { method: 'POST', body: JSON.stringify({ line: text, spoken: true }) });
+}
+
+function onFrame(frame) {
+  if (holding) return; // the user is editing what was heard; listen again after Enter or Esc
+  let sum = 0; for (let i = 0; i < frame.length; i++) sum += frame[i] * frame[i];
+  const rms = Math.sqrt(sum / frame.length);
+  const ms = (frame.length / rate) * 1000;
+  const copy = new Float32Array(frame);
+  const step = pauses.feed(rms, ms);
+  mic.classList.toggle('hearing', pauses.speaking);
+  switch (step.action) {
+    case 'idle': {
+      ring.push(copy);
+      while (ring.length * ms > RULES.preRoll) ring.shift();
+      return;
+    }
+    case 'start':
+      utterance = [...ring, copy]; ring = []; heard = '';
+      showVoice('🎙 listening…');
+      return;
+    case 'drop':
+      utterance = []; showVoice('');
+      return;
+    case 'phrase':
+      utterance.push(copy);
+      transcribe([...utterance]).then((text) => { if (text !== undefined && !holding && pauses.speaking) { input.value = text; input.classList.add('heard'); } });
+      return;
+    case 'countdown':
+      utterance.push(copy);
+      showVoice(`🎙 sending in ${(step.remaining / 1000).toFixed(1)}s · any key holds it`);
+      if (heard && !input.value) { input.value = heard; input.classList.add('heard'); }
+      return;
+    case 'send':
+      utterance.push(copy);
+      finish();
+      return;
+    default:
+      utterance.push(copy);
+  }
+}
+
+let holding = false;
+function hold() {
+  if (!pauses.speaking || holding) return;
+  holding = true;
+  pauses.reset(); utterance = []; version++;
+  input.classList.remove('heard');
+  showVoice('🎙 held · edit and press Enter, or Esc to drop');
+}
+window.voiceTyped = () => { if (holding || pauses.speaking) { holding = false; pauses.reset(); utterance = []; heard = ''; input.classList.remove('heard'); showVoice(''); } };
+
+async function start() {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+  } catch (err) {
+    line('system', `🎙 No microphone: ${err.message}`);
+    return;
+  }
+  audio = new AudioContext();
+  rate = audio.sampleRate;
+  const source = audio.createMediaStreamSource(stream);
+  const node = audio.createScriptProcessor(2048, 1, 1);
+  node.onaudioprocess = (e) => onFrame(e.inputBuffer.getChannelData(0));
+  source.connect(node); node.connect(audio.destination);
+  mic.classList.add('on'); mic.textContent = '● mic';
+  showVoice('🎙 on · pause to send · Ctrl+Space to stop');
+  setTimeout(() => note.startsWith('🎙 on') && showVoice(''), 3000);
+}
+
+function stop() {
+  stream?.getTracks().forEach((t) => t.stop());
+  audio?.close();
+  audio = stream = undefined;
+  pauses.reset(); utterance = []; ring = []; holding = false;
+  mic.classList.remove('on', 'hearing'); mic.textContent = '○ mic';
+  input.classList.remove('heard');
+  showVoice('');
+}
+
+const toggle = () => (audio ? stop() : start());
+mic.onclick = toggle;
+document.addEventListener('keydown', (k) => {
+  if (k.ctrlKey && k.code === 'Space') { k.preventDefault(); k.stopImmediatePropagation(); toggle(); return; }
+  if (!audio) return;
+  if (k.key === 'Escape' && (holding || pauses.speaking)) { window.voiceTyped(); input.value = ''; return; }
+  if (k.key !== 'Enter') hold();
+}, true);
+document.addEventListener('mousedown', (e) => { if (e.target !== mic) hold(); }, true);
 </script>
 </body>
 </html>

@@ -15,7 +15,9 @@
   },
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "start": "tsx src/main.ts"
+    "start": "tsx src/main.ts",
+    "eval:selection": "tsx evals/selection/run.ts",
+    "eval:routing": "tsx evals/routing/run.ts"
   },
   "keywords": [],
   "author": "",

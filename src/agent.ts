@@ -8,7 +8,11 @@ import { compileView } from './views.ts';
 // One agent's conversation: a model, four tools, and a prompt that says what
 // it can reach. Its output can only reach it through run_program.
 
-export type ToolCall = { id: string; name: string; arguments: string };
+/**
+ * `raw` is the provider's own tool call, kept untouched and sent back as it
+ * came: providers attach fields a-jit doesn't know (Gemini's thought_signature).
+ */
+export type ToolCall = { id: string; name: string; arguments: string; raw?: unknown };
 export type Message =
   | { role: 'system' | 'user'; content: string }
   | { role: 'assistant'; content: string | null; tool_calls?: ToolCall[] }
@@ -16,7 +20,9 @@ export type Message =
 
 export type Reply = { content: string | null; tool_calls?: ToolCall[] };
 export type ToolSpec = { name: string; description: string; parameters: Record<string, unknown> };
-export type Model = { complete(agent: Agent, messages: Message[], tools: ToolSpec[]): Promise<Reply> };
+/** Per-call settings, for small side requests such as routing. Agents' own turns use the defaults. */
+export type CallOptions = { reasoning?: 'none' | 'low' | 'medium' | 'high'; maxTokens?: number; temperature?: number };
+export type Model = { complete(agent: Agent, messages: Message[], tools: ToolSpec[], options?: CallOptions): Promise<Reply> };
 
 const MAX_STEPS = 16;
 
@@ -76,12 +82,19 @@ export const TOOLS: ToolSpec[] = [
   },
 ];
 
-export async function systemPrompt(session: Session, agent: Agent): Promise<string> {
+/**
+ * How capabilities are listed: `full` gives each one's usage and zod source;
+ * `slim` gives only its description and how to run it directly.
+ */
+export type Listing = 'full' | 'slim';
+
+export async function systemPrompt(session: Session, agent: Agent, listingStyle: Listing = 'full'): Promise<string> {
   const caps = session.capsFor(agent.name);
   const listing = caps
     .map((cap) => {
       const { type, effect, sensitive, external, description } = cap.invokable;
       const flags = [type, effect !== 'none' ? effect : '', sensitive ? 'sensitive' : '', external ? 'external' : ''].filter(Boolean).join(', ');
+      if (listingStyle === 'slim') return `- caps/${cap.name} (${flags}): ${description}. ${usage(cap).split('\n')[1]}`;
       return `### caps/${cap.name} (${flags})\n${description}\n\`\`\`ts\n${usage(cap)}\n\n${cap.schemaSource}\n\`\`\``;
     })
     .join('\n\n');
@@ -98,6 +111,9 @@ You reach the world through capabilities, listed at the end. Run one directly wi
    - output withheld from you that still has to be combined, filtered or summarised;
    - a loop over many items.
    Before writing one, check: could direct runs do this? If yes, use them.
+
+## When it isn't yours
+If none of your capabilities can do what the user asks, say so in one line, naming what is missing. Don't improvise an answer.
 
 ## Reading data
 Policy decides whether a program's output comes back to you. When it does, answer in plain prose. When it is withheld you get only its schema; the user already sees the data. Then either show it better with show_view, or say in one line that you can't read it. Never guess at data you didn't receive.

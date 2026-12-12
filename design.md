@@ -1,8 +1,9 @@
 # a-jit design
 
-Status: agreed direction, 2026-12-11. Nothing here is built yet unless the
-[code map](#code-map) says it stays. Items marked **proposed** were suggested
-in discussion and not yet confirmed.
+Status: agreed direction, 2026-12-11. A working slice is built in `src/`;
+[ARCHITECTURE.md](ARCHITECTURE.md) says what, and how it measured. Where the
+two differ, [Decisions since](#decisions-since) records which way it went.
+Items marked **proposed** were suggested in discussion and not yet confirmed.
 
 ## Product
 
@@ -179,7 +180,7 @@ Something the host renders to get an answer from the user.
 
 ## A turn
 
-The agent has three tools:
+The agent has three tools (four as built, plus direct capability runs; see [Decisions since](#decisions-since)):
 
 | Tool | Returns |
 |---|---|
@@ -293,8 +294,46 @@ a-jit.
 3. Does the MCP host stay?
 4. The command set and its syntax.
 
+## Decisions since
+
+Made while building and testing the slice, 2026-12-11.
+
+- **Agents run capabilities directly.** `run_program("caps/<group>/<name>")`
+  runs one without a program around it, under the same policy and taint.
+  Programs are for live combined views, withheld data that must still be
+  combined, and loops. This replaces pipes; they won't be built.
+- **Four tools, not three:** `run_program`, `write_program`, `show_view`, `ask`.
+  A separate `write_program` gives typecheck errors before anything runs.
+- **Every call is checked as it happens.** A program's effect isn't inferred
+  from what it imports; `clear()` gates each capability call, and taint
+  accumulates per run.
+- **tsc, not a language service.** One typecheck takes about 130 ms, so every
+  program and every view is checked on save. Views are checked against the real
+  output type of what feeds them. (Risk #3 is retired.)
+- **Zod is sliced with a text scan,** not the compiler API, and capability stubs
+  in the sandbox carry the real schemas so programs reuse them. JSON Schema
+  appears in one place only: tool parameters, because function-calling APIs
+  require it.
+- **Typing without `@`.** A message that isn't a command goes to a small router
+  call that picks the agent; follow-ups stay with the agent that answered last,
+  and `@agent` always overrides. The router sees the user's words and the
+  agents' capability descriptions, never data, so it needs no policy.
+- **Agents work in parallel, one queue each.** Approval prompts from several
+  agents are answered oldest first.
+- **Stable prompts.** An agent's system prompt depends only on its capabilities,
+  so a local model server keeps it cached; anything that changes per turn goes
+  in a message.
+- **Narrow agents over slim listings.** Measured on Qwen4 35B A3B, picking the
+  right capability holds at about 90% up to 40 capabilities; the cost of a big
+  catalog is tokens and latency. Agents stay scoped to a few groups, and each
+  capability is listed with its full zod.
+- **Side requests are cheap.** A model call can set reasoning, a token cap and
+  temperature; routing uses no reasoning, 128 tokens and temperature 0.
+
 ## Later
 
 - Persistence.
-- Agents sharing data.
+- Agents sharing data. Until then only the user's own words pass between them.
+- `@` autocomplete of agent names; splitting a question across agents.
+- Matching requests to saved programs, once programs persist.
 - A user-facing editor for programs.
