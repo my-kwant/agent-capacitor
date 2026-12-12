@@ -1,0 +1,202 @@
+import variant from '@jitl/quickjs-wasmfile-release-sync';
+import {
+  DefaultIntrinsics,
+  newQuickJSWASMModuleFromVariant,
+  type QuickJSContext,
+  type QuickJSDeferredPromise,
+  type QuickJSHandle,
+  type QuickJSSyncVariant,
+  type QuickJSWASMModule,
+} from 'quickjs-emscripten-core';
+
+// Runs a bundled program in QuickJS. The bundle's exports come back as a
+// handle; the host passes its three functions (open a capability, take its
+// next value, close it) to the runtime's `start` as an argument. Nothing is
+// put on globalThis. All values cross as JSON strings.
+
+const SYNC = variant as unknown as QuickJSSyncVariant;
+let loaded: Promise<QuickJSWASMModule> | undefined;
+const quickjs = () => (loaded ??= newQuickJSWASMModuleFromVariant(SYNC));
+
+/** CPU time per entry into the sandbox, not wall time: live programs wait a lot. */
+const SLICE_MS = 2_000;
+const MEMORY_BYTES = 128 * 1024 * 1024;
+
+export type Host = {
+  /** Starts a capability for the program. Throws to refuse it. */
+  open(name: string, input: unknown): Promise<AsyncIterator<unknown>>;
+  /** Where the program's console output goes: the user's screen, never the agent. */
+  log(text: string): void;
+};
+
+/** The longest a program may sleep in one call. */
+const MAX_SLEEP_MS = 60_000;
+
+/** Runs `bundle` with `input` and gives the program's values until it ends or `signal` aborts. */
+export async function* runInSandbox(bundle: string, input: unknown, host: Host, signal: AbortSignal): AsyncGenerator<unknown> {
+  const module = await quickjs();
+  const runtime = module.newRuntime();
+  runtime.setMemoryLimit(MEMORY_BYTES);
+  runtime.setMaxStackSize(1024 * 1024);
+  let deadline = 0;
+  runtime.setInterruptHandler(() => Date.now() > deadline);
+  const ctx = runtime.newContext({ intrinsics: DefaultIntrinsics });
+
+  const iterators = new Map<number, AsyncIterator<unknown>>();
+  const deferreds = new Set<QuickJSDeferredPromise>();
+  let nextId = 1;
+  let failure: unknown;
+
+  const pump = () => {
+    if (!runtime.alive) return;
+    deadline = Date.now() + SLICE_MS;
+    const result = runtime.executePendingJobs();
+    if (result.error) {
+      failure ??= new Error(describe(ctx, result.error));
+      result.error.dispose();
+    }
+  };
+
+  /** A QuickJS promise settled by a host promise. */
+  const promise = (work: () => Promise<QuickJSHandle | undefined>) => {
+    const deferred = ctx.newPromise();
+    deferreds.add(deferred);
+    work().then(
+      (value) => {
+        if (!deferred.alive) return;
+        deferred.resolve(value);
+        value?.dispose();
+        pump();
+      },
+      (err: unknown) => {
+        if (!deferred.alive) return;
+        const error = ctx.newError(err instanceof Error ? err.message : String(err));
+        deferred.reject(error);
+        error.dispose();
+        pump();
+      },
+    );
+    return deferred.handle.dup();
+  };
+
+  /** Handles to dispose before the context. */
+  const owned: QuickJSHandle[] = [];
+  const keep = (handle: QuickJSHandle) => (owned.push(handle), handle);
+
+  const hostObject = keep(ctx.newObject());
+  const define = (name: string, fn: (...args: QuickJSHandle[]) => QuickJSHandle | undefined) => {
+    const handle = ctx.newFunction(name, fn);
+    ctx.setProp(hostObject, name, handle);
+    handle.dispose();
+  };
+
+  define('open', (nameH, inputH) => {
+    const name = ctx.getString(nameH);
+    const input = JSON.parse(ctx.getString(inputH));
+    return promise(async () => {
+      const iterator = await host.open(name, input);
+      const id = nextId++;
+      iterators.set(id, iterator);
+      return ctx.newNumber(id);
+    });
+  });
+  define('next', (idH) => {
+    const iterator = iterators.get(ctx.getNumber(idH));
+    return promise(async () => {
+      if (!iterator) throw new Error('That capability is closed.');
+      const result = await iterator.next();
+      return result.done ? ctx.null : ctx.newString(JSON.stringify(result.value ?? null));
+    });
+  });
+  define('close', (idH) => {
+    const id = ctx.getNumber(idH);
+    void iterators.get(id)?.return?.();
+    iterators.delete(id);
+    return undefined;
+  });
+  define('sleep', (msH) => {
+    const ms = Math.max(0, Math.min(MAX_SLEEP_MS, ctx.getNumber(msH) || 0));
+    return promise(
+      () =>
+        new Promise<undefined>((resolve) => {
+          const timer = setTimeout(() => resolve(undefined), ms);
+          signal.addEventListener('abort', () => (clearTimeout(timer), resolve(undefined)), { once: true });
+        }),
+    );
+  });
+  define('log', (textH) => {
+    host.log(ctx.getString(textH));
+    return undefined;
+  });
+
+  const unwrap = (result: ReturnType<QuickJSContext['evalCode']>): QuickJSHandle => {
+    if (result.error) {
+      const message = describe(ctx, result.error);
+      result.error.dispose();
+      throw new Error(message);
+    }
+    return result.value;
+  };
+  const evaluate = (code: string, filename: string) => {
+    deadline = Date.now() + SLICE_MS;
+    return unwrap(ctx.evalCode(code, filename, { type: 'global' }));
+  };
+  const callIn = (fn: QuickJSHandle, self: QuickJSHandle, ...args: QuickJSHandle[]) => {
+    deadline = Date.now() + SLICE_MS;
+    return unwrap(ctx.callFunction(fn, self, ...args));
+  };
+
+  /** Calls an async function handle and waits for it, pumping jobs as host promises settle. */
+  const awaitCall = async (fn: QuickJSHandle, self: QuickJSHandle): Promise<string | null> => {
+    const handle = callIn(fn, self);
+    const settled = ctx.resolvePromise(handle);
+    handle.dispose();
+    pump();
+    const aborted = new Promise<'aborted'>((resolve) => signal.addEventListener('abort', () => resolve('aborted'), { once: true }));
+    const result = await Promise.race([settled, aborted]);
+    if (failure) throw failure;
+    if (result === 'aborted') return null;
+    if (result.error) {
+      const message = describe(ctx, result.error);
+      result.error.dispose();
+      throw new Error(message);
+    }
+    const value = ctx.typeof(result.value) === 'string' ? ctx.getString(result.value) : null;
+    result.value.dispose();
+    return value;
+  };
+
+  try {
+    // Wrapped in a function, the CommonJS bundle evaluates to its exports and declares nothing global.
+    const exports = keep(evaluate(`(function (module, exports) {\n${bundle}\nreturn module.exports;\n})({ exports: {} }, {})`, 'program.js'));
+    const start = keep(ctx.getProp(exports, 'start'));
+    const program = keep(ctx.getProp(exports, 'program'));
+    const inputJson = keep(ctx.newString(JSON.stringify(input ?? null)));
+    const puller = keep(callIn(start, ctx.undefined, program, hostObject, inputJson));
+    const pull = keep(ctx.getProp(puller, 'pull'));
+    while (!signal.aborted) {
+      const json = await awaitCall(pull, puller);
+      if (json === null) return;
+      yield JSON.parse(json);
+    }
+  } finally {
+    for (const handle of owned) if (handle.alive) handle.dispose();
+    for (const iterator of iterators.values()) void iterator.return?.();
+    iterators.clear();
+    for (const deferred of deferreds) deferred.dispose();
+    try {
+      ctx.dispose();
+      runtime.dispose();
+    } catch {
+      // A runtime stopped mid-job can fail to free; drop the module so the next run gets a fresh one.
+      loaded = undefined;
+    }
+  }
+}
+
+function describe(ctx: QuickJSContext, handle: QuickJSHandle): string {
+  const error = ctx.dump(handle) as { name?: string; message?: string } | string;
+  if (typeof error !== 'object' || error === null) return String(error);
+  if (error.message === 'interrupted') return 'The program used too much CPU and was stopped.';
+  return error.name ? `${error.name}: ${error.message}` : String(error.message);
+}
