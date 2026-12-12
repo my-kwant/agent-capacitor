@@ -81,8 +81,14 @@ const brooklyn = (e: Episode) => {
   return Math.abs(latitude - 40.65) < 0.2 && Math.abs(longitude + 73.95) < 0.2 ? undefined : `asked for the weather at ${latitude}, ${longitude}`;
 };
 
-/** Shows `value` soon after a word matching `label`, with no other number between except in brackets: "peak: 30", "running average (3 readings) 20.0%". */
-const labelled = (label: RegExp, value: RegExp) => new RegExp(`(${label.source})(?:[^\\d\\n(]|\\([^)\\n]*\\)){0,30}?\\b${value.source}`, 'i');
+/**
+ * Shows `value` labelled by a word matching `label`, on one line: the label
+ * first with no other number between except in brackets ("peak: 30",
+ * "running average (3 readings) 20.0%", "avg ████···· 20.0%"), or the value
+ * right before it ("20.0% avg").
+ */
+const labelled = (label: RegExp, value: RegExp) =>
+  new RegExp(`(?:(${label.source})(?:[^\\d\\n(]|\\([^)\\n]*\\)){0,60}?\\b${value.source}|\\b${value.source}\\s*%?\\s*(${label.source}))`, 'i');
 
 /** The rows of markdown tables in the agent's replies, joined; empty if there are none. */
 const replyTable = (e: Episode) =>

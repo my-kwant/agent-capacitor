@@ -248,6 +248,17 @@ export class Runtime {
     return { values, taint, timedOut, error };
   }
 
+  /**
+   * Whether a capability or program gives one value or many. A program is
+   * read as many when its default export is an async generator or is made
+   * with stream() or event(). A text scan, like extractSchemas.
+   */
+  async gives(owner: string, name: string): Promise<'one' | 'many'> {
+    if (name.startsWith('caps/')) return this.caps.get(name.slice(5))?.invokable.type === 'request' ? 'one' : 'many';
+    const source = await readFile(programPath(owner, name), 'utf8').catch(() => '');
+    return /export\s+default\s+async\s+function\s*\*|export\s+default\s+(stream|event)\s*\(/.test(source) ? 'many' : 'one';
+  }
+
   /** The schemas a program or capability declares, as zod source. */
   async outputSchema(owner: string, name: string): Promise<string> {
     if (name.startsWith('caps/')) return this.caps.get(name.slice(5))?.schemaSource ?? '';

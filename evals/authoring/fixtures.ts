@@ -66,12 +66,15 @@ type Run = (input: any, opts: { signal: AbortSignal }) => unknown;
 
 const RUNS: Record<string, Run> = {
   'nas/shares': async () => ({ shares: SHARES }),
+  // Streams keep the real pace (the NAS about every second, the host at its
+  // pollIntervalMs), so a run's time limit bites here as it would in the app.
   'nas/telemetry': async function* (_input, { signal }) {
-    for (let i = 0; await pause(i === 0 ? 0 : 50, signal); i++) yield nas(i);
+    for (let i = 0; await pause(i === 0 ? 0 : 1000, signal); i++) yield nas(i);
   },
   'nas/restart': async () => ({ restarted: true }),
-  'host/telemetry': async function* (_input, { signal }) {
-    for (let i = 0; await pause(i === 0 ? 0 : 50, signal); i++) yield host(i);
+  'host/telemetry': async function* (input, { signal }) {
+    const pollIntervalMs = (input as { pollIntervalMs?: number } | undefined)?.pollIntervalMs ?? 2000;
+    for (let i = 0; await pause(i === 0 ? 0 : pollIntervalMs, signal); i++) yield host(i);
   },
   'finnapi/quote': async ({ symbol }) => {
     const quote = QUOTES[String(symbol).toUpperCase()];

@@ -59,7 +59,7 @@ The kernel, `@ajit/core` (`packages/core/src/`):
 | `programs.ts` | Writes a program to the agent's home, writes a per-program tsconfig whose `paths` map only granted groups, runs `tsc` (about 130 ms), adds hints to common errors, and records broken programs. `checkView` typechecks a view against the real output type of what feeds it. Bundles programs with esbuild, allowing imports only from `a-jit`, `zod`, `caps/*` and the home. |
 | `sandbox/quickjs.ts` | QuickJS: 128 MiB of memory, a 2 s CPU slice per entry. `Date` and `Math.random` work. Host functions (`open`, `next`, `close`, `sleep` up to 60 s, `log`) are passed in as one object, never put on `globalThis`. |
 | `sandbox/runtime.ts` | `a-jit` as seen inside QuickJS: the same factories, `call` / `values` / `sleep`, `console.log` forwarded to the user, and `start()`, which the host drives through the bundle's CJS exports. |
-| `runtime.ts` | `Runtime`: agents, policy and runs. `run`, `clear` (effect and exfiltration approvals), `mayRead` (read policy), `readable`, `collect` (time-limited, paused while the user is asked). It reaches the user only through `RuntimeUi`: `ask`, `show`, `say`, `log`. `HEADLESS` is a user who refuses everything, for evals. |
+| `runtime.ts` | `Runtime`: agents, policy and runs. `run`, `clear` (effect and exfiltration approvals), `mayRead` (read policy), `readable`, `collect` (time-limited, paused while the user is asked), `gives` (whether a capability or program gives one value or many, which sets its limit). It reaches the user only through `RuntimeUi`: `ask`, `show`, `say`, `log`. `HEADLESS` is a user who refuses everything, for evals. |
 
 Agents, `@ajit/agents` (`packages/agents/src/`):
 
@@ -306,6 +306,17 @@ here.
 - Reply tables count for the table tasks, and two checks were loosened that
   failed correct views (a note that AAPL was excluded; "average (3 readings)
   20.0%").
+- Fixture streams now keep real time: `nas/telemetry` gives a value a second,
+  `host/telemetry` one per `pollIntervalMs` (2 s by default), and a view gets
+  6 s to render. With instant readings, "the next 5 readings" was trivial; at
+  real pace it showed that every run had 4 s, so a program averaging 5
+  readings could never finish. Runs that give one value (a request, or a
+  program whose default export is a plain `async function`) now get 60 s;
+  streams still give a 4 s sample (`runtime.gives`, `LIMIT` in `agent.ts`).
+  The five stream tasks × 3: 14 of 15 (rescored) with the old limit, all three
+  `avg-load` episodes timing out into workarounds; 15 of 15 with the new one,
+  every first program accepted, `avg-load` answering 30% from one program.
+  Stream episodes are slower now, so earlier full runs aren't comparable.
 
 ## Changes on 2026-12-11
 

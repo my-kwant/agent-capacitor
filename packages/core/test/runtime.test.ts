@@ -247,6 +247,15 @@ describe('plain functions', () => {
     assert.deepEqual((await runtime.collect(ROOT, agent.name, 'sym', { symbols: ['A', 'B'] })).values, [2]);
   });
 
+  test('a run knows whether it gives one value or many', async () => {
+    await program('once', `export default async function () { return 1; }`);
+    await program('many', `export default async function* () { yield 1; yield 2; }`);
+    assert.equal(await runtime.gives(agent.name, 'once'), 'one');
+    assert.equal(await runtime.gives(agent.name, 'many'), 'many');
+    assert.equal(await runtime.gives(agent.name, 'caps/act/restart'), 'one');
+    assert.equal(await runtime.gives(agent.name, 'caps/live/ticks'), 'many');
+  });
+
   test('a view of a stream capability gets one value per item', async () => {
     assert.ok((await checkView(agent.name, agent.groups, 'caps/live/ticks', `export default function V({ latest }: ViewProps) { return <div>{latest?.n}</div>; }`)).ok);
   });

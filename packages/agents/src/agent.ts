@@ -275,10 +275,19 @@ async function runTool(runtime: Runtime, surface: Surface, agent: Agent, call: T
   }
 }
 
+/**
+ * How long a run may take. Something that gives one value is waited for, up
+ * to a minute (the most `sleep` allows), since its answer may take time, such
+ * as averaging the next five readings. A stream is sampled: what arrives in
+ * the first seconds.
+ */
+const LIMIT = { one: 60_000, many: 4_000 };
+
 /** Runs a program or capability and returns its output, or its schema if policy withholds it. */
 async function runTarget(runtime: Runtime, agent: Agent, name: string, input: unknown, note: (text: string, detail?: string) => void) {
   note(`running ${label(name)}`);
-  const { values, taint, timedOut, error } = await runtime.collect(agent.name, agent.name, name, input);
+  const ms = LIMIT[await runtime.gives(agent.name, name)];
+  const { values, taint, timedOut, error } = await runtime.collect(agent.name, agent.name, name, input, 10, ms);
   if (error !== undefined) {
     const message = error instanceof Error ? error.message : String(error);
     // Errors must not carry values: a program can build one from data this agent may not read.
@@ -290,10 +299,10 @@ async function runTarget(runtime: Runtime, agent: Agent, name: string, input: un
     };
   }
   if (timedOut && values.length === 0) {
-    return { timedOut: true, error: `No value arrived within 4 s. It may be slow or stuck; nothing was read.` };
+    return { timedOut: true, error: `No value arrived within ${ms / 1000} s. It may be slow or stuck; nothing was read.` };
   }
   const output = values.length === 1 ? values[0] : values;
-  const cut = timedOut ? { timedOut: true, note: 'Stopped after 4 s: these are the values so far.' } : {};
+  const cut = timedOut ? { timedOut: true, note: `Stopped after ${ms / 1000} s: these are the values so far.` } : {};
   if (await runtime.mayRead(agent.name, output, taint, label(name))) return { output, ...cut };
   return {
     ...cut,

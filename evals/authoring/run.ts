@@ -110,9 +110,10 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
     startView: (_who, _title, html, values) => {
       rendering.push(
         (async () => {
-          // A few values, as a user would see in the first seconds.
+          // A few values, as a user would see in the first seconds: live
+          // sources keep their real pace, so three readings take about 4 s.
           const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 2000);
+          const timer = setTimeout(() => controller.abort(), 6000);
           const got: unknown[] = [];
           try {
             for await (const value of values(controller.signal)) {
