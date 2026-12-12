@@ -1,9 +1,12 @@
 # a-jit design
 
-Status: agreed direction, 2026-12-11. A working slice is built in `src/`;
-[ARCHITECTURE.md](ARCHITECTURE.md) says what, and how it measured. Where the
-two differ, [Decisions since](#decisions-since) records which way it went.
+Status: agreed direction, 2026-12-11, revised 2026-12-12. A working slice is
+built in `packages/` and `src/`; [ARCHITECTURE.md](ARCHITECTURE.md) says what,
+and how it measured. Where the two differ, [Decisions since](#decisions-since)
+and [Decisions, 2026-12-12](#decisions-2026-12-12) record which way it went.
 Items marked **proposed** were suggested in discussion and not yet confirmed.
+[Where this came from](#where-this-came-from) says what the earlier system was
+and why it was left, so the same ground isn't covered twice.
 
 ## Product
 
@@ -154,6 +157,9 @@ A component the agent writes, rendered in a sandboxed iframe with no network.
 - It is fed by programs, not by capabilities directly. `useData(key)` stays,
   but each key names a program.
 - It can call named actions, each an invokable. Mutating actions ask `Y/n`.
+- **As built,** a view has exactly one feed, chosen by `show_view`, and calls
+  nothing: neither `useData` over several keys nor actions exist yet. See open
+  question 5.
 - It is self-contained. Nothing a user does in it, and nothing it shows,
   goes back to the agent.
 
@@ -235,55 +241,46 @@ The zod source of each capability's `input` and `output`, sliced from the
 binding with the TypeScript compiler API, with any declarations it refers to.
 No JSON Schema anywhere.
 
-## Code map
+## Where this came from
 
-Stays:
+a-jit was first built as a separate codebase (`~/Workspace/a-jit`), with a
+different model of execution:
 
-| Path | Notes |
-|---|---|
-| `src/programs/sandbox.ts` | The QuickJS runner. |
-| `src/sandbox/{sandbox,server,bridge,compile}.ts` | The page and its components. |
-| `src/sandbox/approvals.ts` | Asked as `Y/n` in the terminal. |
-| `src/page/*` | Restyled as a terminal; gains the prompt. |
-| `src/hosts/chat/openai.ts` | The model client. |
+| Piece | What it was | Reached capabilities? |
+|---|---|---|
+| Plans | JSON the runtime compiled and ran: `pipe`, `all`, `each`, `take`, time limits | Yes, declared |
+| Component contracts | Keys naming a capability, `start: mount \| demand`, `keep: latest \| all \| N`, a default input; read with `useData(key)`, started with `run()` | Yes, declared |
+| Programs | Pure glue, `function run(input)` with JSON Schemas, between plan steps | No |
+| `dispatch` / `authorize` | The one gate both plans and components went through: grants, input parsed once, approval, labels (`private`, `untrusted`), and one approval for N runs | — |
 
-Changes:
+The agent never controlled execution there: it declared, and the runtime ran.
+Its plan eval measured it: on Qwen4 35B A3B, 79% of plans compiled first try
+and 94% by the second; 96% of 140 episodes did what was asked.
 
-| Path | Becomes |
-|---|---|
-| `src/capabilities/define.ts` | `Invokable` and the three factories. |
-| `src/capabilities/catalog.ts` | Loads `/caps/<group>/<name>.ts`. |
-| `src/capabilities/dispatch.ts` | Checks the agent's policy and where data came from. |
-| `src/sandbox/contract.ts` | Keys name programs and actions. |
-| `src/programs/program.ts` | Invokables in agent homes, loaded like capabilities. |
-| `src/agent/{prompt,tools,programs}.ts` | Rewritten for the new model. |
-| `examples/bindings/` | Moved under `caps/<group>/`. |
+It was left because the plan language grew an operator at a time (`pipe`,
+`all`, `each`, `take`, then a `when` was being measured), and every new access
+pattern for invoked values was one more thing to maintain. Programs in
+TypeScript give loops, branches and fan-out for free, checked by tsc against
+the real zod types.
 
-Goes:
+`dispatch` did not disappear: its parts are `capsFor`, `clear()`, taint and
+`invoke` in `@ajit/core`, and every capability call from a program goes through
+them. What was lost with it:
 
-| Path | Why |
-|---|---|
-| `src/invokables/` | Plans, `fits.ts`, and the old invokable. The name survives. |
-| `src/agent/plans.ts`, `evals/plans/` | No plans. |
-| `src/capabilities/view.ts` | JSON Schema views. |
-| `src/hosts/chat/terminal.ts` | The conversation moves into the page. |
+- **Components on the same gate.** Views no longer read several sources or
+  call actions.
+- **The `untrusted` label.** An approval no longer says a change's input may
+  come from outside content.
+- **Batch approval.** `authorize` cleared N runs on one prompt; open question 2
+  is one the old code had answered.
+- **Parse, then approve.** What the user approved was exactly what ran; now the
+  raw input is shown and parsed afterwards.
+- **The attempts eval.** Nothing now measures how many tries a program or view
+  takes.
 
-New: the in-memory tree, agents and policies, the command parser, tracking which
-outputs are sensitive, the `run`, `render` and `ask` tools, the JSON view, zod source extraction, the language service, capability calls
-from inside the sandbox, pipes.
-
-Undecided: `src/hosts/mcp.ts`. Keep it only if other MCP clients should drive
-a-jit.
-
-## Risks to test first
-
-1. **Calling capabilities from QuickJS.** The runner today reaches nothing on
-   the host, and uses the synchronous build. Programs need async calls and
-   streams across that boundary.
-2. **Zod extraction.** Schemas that use helpers declared elsewhere in the file
-   or imported.
-3. **Typecheck speed.** A check should be fast enough to run on every program
-   and pipe.
+The three risks the slice set out to test are settled: capabilities are called
+from QuickJS through a host object; zod is extracted with a text scan; a tsc
+check takes about 130 ms.
 
 ## Open questions
 
@@ -293,6 +290,12 @@ a-jit.
    call, one per burst, or a recorded list approved before anything runs?
 3. Does the MCP host stay?
 4. The command set and its syntax.
+5. How a view reads more than one source and calls actions, through the same
+   gate as programs.
+6. Who owns a program's lifecycle. Today the program does (`call`, `values`,
+   `sleep` loops) and the runtime only stops it. Declaring sources, with hooks
+   in the shape of `useQuery`, was considered on 2026-12-12 and not adopted:
+   it would bring back a vocabulary of access patterns to maintain.
 
 ## Decisions since
 
@@ -329,6 +332,74 @@ Made while building and testing the slice, 2026-12-11.
   capability is listed with its full zod.
 - **Side requests are cheap.** A model call can set reasoning, a token cap and
   temperature; routing uses no reasoning, 128 tokens and temperature 0.
+
+## Decisions, 2026-12-12
+
+### Stay close to what models know
+
+The same reasoning that chose raw zod source over JSON Schema: an abstraction
+costs in proportion to how unfamiliar its syntax is, how many decisions a task
+needs, and how poor its feedback is. Being domain-specific is not the cost by
+itself; the old plan JSON was entirely domain-specific and compiled first try
+79% of the time, because its surface was small and its errors were written for
+the model.
+
+- **The test for any new abstraction:** does it add a rule to the agent's
+  prompt, or remove one? Each rule in "Rules that prevent most type errors" and
+  the view instructions marks a place where a-jit works against what models
+  were trained on.
+- **No operators, no new access patterns for invoked values.** Programs stay
+  plain TypeScript in the sandbox. Expressiveness comes from the language, not
+  from a-jit vocabulary. When a new need appears, the first answer is a
+  familiar library or a normal JavaScript global, not a new primitive.
+- **Every change is measured** before it is kept (below).
+
+### Views
+
+- **proposed:** Views get the stack models already write for generated UI:
+  React (aliased to `preact/compat` in esbuild and tsc), Tailwind (compiled
+  from the view's source when it is built and inlined, since there is no
+  network), a chart library, and `lucide-react` icons. Recharts is the
+  likelier fit (declarative JSX, common in generated React); Chart.js through
+  `react-chartjs-2` is the alternative. The eval decides.
+- **proposed:** Styling has two layers. A Tailwind theme the user owns
+  (colours, font, radius, spacing as `@theme` variables) applies to every view
+  without the agent seeing it, so changing it restyles views without
+  regenerating them; agents use semantic classes such as `bg-surface`. A
+  user-written style prompt ("compact, numbers right-aligned") adds taste. It
+  rarely changes, so it goes at the end of the system prompt and stays cached.
+
+### The sandbox
+
+- Programs stay imperative TypeScript, run in QuickJS. See open question 6.
+- **proposed:** The sandbox looks like an ordinary JavaScript runtime:
+  `setTimeout` and `setInterval` backed by the host's sleep, and polyfills for
+  common globals (`URL`, a subset of `Intl`).
+- **proposed:** Programs are checked with the standard `strict` tsconfig.
+  `noImplicitAny: false` was meant to save turns, but under it `[]` is
+  `never[]`, so the prompt's own worked example (`const prices = []`, then
+  `push`) fails its typecheck.
+- **proposed:** Capabilities are imported as plain typed functions: a request
+  is `await quote({ symbol })`, a stream is `for await (const t of
+  telemetry())`. This removes `call`, `values`, their argument quirks and the
+  choice between them, while every call still goes through the host gate and
+  the run's abort still ends it.
+
+### Measuring
+
+- An attempts eval for programs and views, rebuilt from the old plan eval:
+  about 20 tasks over the mocked capabilities (one capability shown, a combined
+  live view, a dependent fan-out like the digest, withheld data presented
+  through a view, "as a chart", "as a table", a follow-up that changes a view).
+  A view passes only if it renders without error on the fixture data and shows
+  what the task checks for. It reports first-try typecheck rate, attempts to
+  compile, the share that ran and did what was asked, tokens and time, by model
+  and kind of task, with transcripts.
+- Gemini 4 Hydrogen for iteration (cheap and fast); Qwen4 35B A3B locally as
+  the canary, at the baseline and after each batch of changes, since a small
+  model leans hardest on familiar patterns.
+- Changes are tried one at a time against the baseline: the strict tsconfig,
+  the React alias, Tailwind and a chart library, plain-function capabilities.
 
 ## Later
 
