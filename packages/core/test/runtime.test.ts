@@ -226,6 +226,14 @@ describe('plain functions', () => {
     assert.ok(ok.ok, ok.ok ? '' : ok.errors);
   });
 
+  test('ViewProps takes a type argument, but fields are still checked against the real output', async () => {
+    await program('pair', `export default async function () { return { count: 3 }; }`);
+    const given = await checkView(agent.name, agent.groups, 'pair', `type Row = { count: number };\nexport default function V({ latest }: ViewProps<Row>) { return <div>{latest?.count}</div>; }`);
+    assert.ok(given.ok, given.ok ? '' : given.errors);
+    const wrong = await checkView(agent.name, agent.groups, 'pair', `type Row = { total: number };\nexport default function V({ latest }: ViewProps<Row>) { return <div>{latest?.total}</div>; }`);
+    assert.ok(!wrong.ok && /total/.test(wrong.errors));
+  });
+
   test('a view of a stream capability gets one value per item', async () => {
     assert.ok((await checkView(agent.name, agent.groups, 'caps/live/ticks', `export default function V({ latest }: ViewProps) { return <div>{latest?.n}</div>; }`)).ok);
   });

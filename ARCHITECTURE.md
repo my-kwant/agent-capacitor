@@ -242,7 +242,11 @@ that change a view, and actions.
   design accepts as presenting it; the withheld tasks pass on that too. Runs
   before this was recorded (the two below) scored only views.
 
-Qwen4 35B A3B, 18 tasks × 3, one change at a time:
+Qwen4 35B A3B, 18 tasks × 3, one change at a time. Every run below used the
+same quant (Strata's `qwen4-35b-a3b-compact`, built for 12 GB cards, about
+89.3% of bf16 fidelity) at the server's sampling defaults (temperature 1.0,
+top_p 0.95, top_k 20). The server reports one model name whatever the quant,
+so name the quant with `--label`, and pin sampling with `--temperature`.
 
 | Run | Passed | Accepted 1st / 2nd / 3rd try | Attempts refused | Tokens |
 |---|---|---|---|---|
@@ -250,6 +254,7 @@ Qwen4 35B A3B, 18 tasks × 3, one change at a time:
 | Standard `strict` tsconfig | 44/54 | 44% / 88% / 97% | 37 of 87 | 11.2k |
 | Plain-function capabilities and programs | 48/54 | 66% / 94% / 97% | 23 of 80 | 9.6k |
 | React views (`preact/compat`) | 52/54 | 86% / 97% / 100% | 33 of 103 | 12.0k |
+| `ViewProps<T>` accepted | 43/54 | 72% / 91% / 97% | 24 of 77 | 10.5k |
 
 - The baseline's refusals mostly came from a-jit's own surface: the
   `request()` factory's overloads (10), `call`/`values` and their imports (9),
@@ -265,6 +270,11 @@ Qwen4 35B A3B, 18 tasks × 3, one change at a time:
 - With React, every view task passed 3/3. More attempts in all, mostly on
   three tasks: `ViewProps<T>` (5, React habit; ours took no type argument) and
   reading `latest` as one row when the program gives an array (6).
+- Accepting `ViewProps<T>` (ignored; props stay the real type) removed that
+  refusal. Passing fell 52 → 43, but mostly in tasks with no view (a rain
+  answer at 40.7, −59.73, a digest that searched 3 of 5 movers): the same
+  code differs by about 9 passes run to run on this quant at temperature 1.0.
+  Three trials can't separate changes smaller than that.
 
 ## Changes on 2026-12-11
 

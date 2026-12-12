@@ -16,6 +16,7 @@ import { TASKS, type Episode, type Kind, type Task } from './tasks.ts';
 //
 //   npm run eval:authoring -- --model <id> [--trials 3] [--tasks view,digest] [--concurrency 4]
 //   npm run eval:authoring -- --model scripted     # checks the harness, no model needed
+//   --temperature 0.7 pins sampling (default: the server's); --label names the run, e.g. the quant
 
 try {
   loadEnvFile();
@@ -30,6 +31,8 @@ const { values: args } = parseArgs({
     trials: { type: 'string', default: '1' },
     concurrency: { type: 'string', default: '1' },
     label: { type: 'string', default: '' },
+    /** Sampling temperature; left to the server when not given. Recorded in the results. */
+    temperature: { type: 'string', default: '' },
     out: { type: 'string', default: join(import.meta.dirname, '..', 'results') },
   },
 });
@@ -46,6 +49,8 @@ const wanted = args.tasks.split(',').map((s) => s.trim()).filter(Boolean);
 const tasks = wanted.length ? TASKS.filter((t) => wanted.includes(t.id) || wanted.includes(t.kind)) : TASKS;
 if (!tasks.length) throw new Error(`No task matches ${args.tasks}. Tasks: ${TASKS.map((t) => t.id).join(', ')}`);
 const trials = Math.max(1, Number(args.trials));
+const temperature = args.temperature === '' ? undefined : Number(args.temperature);
+if (temperature !== undefined && !Number.isFinite(temperature)) throw new Error(`--temperature must be a number, not ${args.temperature}.`);
 
 const CAPS = join(import.meta.dirname, '..', '..', 'caps');
 const HOMES = join(import.meta.dirname, '..', '..', '.proto-home', `eval-${process.pid}`);
@@ -129,7 +134,7 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
   const model: Model = {
     async complete(a, messages, tools, options) {
       steps++;
-      const reply = await baseModel.complete(a, messages, tools, options);
+      const reply = await baseModel.complete(a, messages, tools, temperature === undefined ? options : { ...options, temperature });
       tokens.prompt += reply.usage?.prompt ?? 0;
       tokens.completion += reply.usage?.completion ?? 0;
       return reply;
@@ -268,6 +273,6 @@ if (failures.length) {
 await mkdir(args.out, { recursive: true });
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const name = `authoring-${stamp}-${modelName.replace(/[^\w.-]+/g, '_')}${args.label ? `-${args.label}` : ''}`;
-await writeFile(join(args.out, `${name}.json`), JSON.stringify({ model: modelName, label: args.label, trials, results }, null, 2));
+await writeFile(join(args.out, `${name}.json`), JSON.stringify({ model: modelName, label: args.label, temperature: temperature ?? 'server default', trials, results }, null, 2));
 await writeFile(join(args.out, `${name}.txt`), lines.join('\n') + '\n');
 console.log(`\nTranscripts: ${join(args.out, `${name}.json`)}`);

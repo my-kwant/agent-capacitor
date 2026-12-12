@@ -120,8 +120,11 @@ export async function checkView(agent: string, groups: readonly string[], target
 import type Source from ${JSON.stringify(from)};
 type Value = OutputOf<typeof Source>;
 declare global {
-  /** What every view receives. */
-  type ViewProps = {
+  /**
+   * What every view receives. A type argument is accepted, as React code
+   * often writes one, and ignored: props are always the real output type.
+   */
+  type ViewProps<_Given = unknown> = {
     /** Every value so far, oldest first (the last 200). */
     values: Value[];
     /** The latest value; undefined until the first arrives. */
