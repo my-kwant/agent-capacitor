@@ -81,8 +81,22 @@ const brooklyn = (e: Episode) => {
   return Math.abs(latitude - 40.65) < 0.2 && Math.abs(longitude + 73.95) < 0.2 ? undefined : `asked for the weather at ${latitude}, ${longitude}`;
 };
 
-/** Shows `value` within a few characters after a word matching `label`, e.g. "peak: 30". */
-const labelled = (label: RegExp, value: RegExp) => new RegExp(`(${label.source})[^\\d\\n]{0,24}${value.source}`, 'i');
+/** Shows `value` soon after a word matching `label`, with no other number between except in brackets: "peak: 30", "running average (3 readings) 20.0%". */
+const labelled = (label: RegExp, value: RegExp) => new RegExp(`(${label.source})(?:[^\\d\\n(]|\\([^)\\n]*\\)){0,30}?\\b${value.source}`, 'i');
+
+/** The rows of markdown tables in the agent's replies, joined; empty if there are none. */
+const replyTable = (e: Episode) =>
+  e.replies
+    .flatMap((r) => r.split('\n'))
+    .filter((line) => /^\s*\|.*\|\s*$/.test(line) && !/^\s*\|[\s:|-]+\|\s*$/.test(line))
+    .join('\n');
+
+/** A table asked for is shown as a view, or written in the reply when the agent can read the data. */
+const tableShows = (e: Episode, ...wants: (string | RegExp)[]) => {
+  const table = replyTable(e);
+  if (table && wants.every((w) => (typeof w === 'string' ? table.includes(w) : w.test(table)))) return undefined;
+  return viewShows(e, ...wants);
+};
 
 const first = (...checks: (string | undefined)[]) => checks.find(Boolean);
 
@@ -145,7 +159,7 @@ export const TASKS: Task[] = [
     kind: 'program',
     groups: ['finnapi'],
     messages: ['Show me a table of AAPL, NVDA and MSFT with their prices.'],
-    check: (e) => viewShows(e, 'AAPL', 'NVDA', 'MSFT', '394.92', '181.27', /512\.6/),
+    check: (e) => tableShows(e, 'AAPL', 'NVDA', 'MSFT', '394.92', '181.27', /512\.6/),
   },
   {
     id: 'digest',
@@ -227,7 +241,13 @@ export const TASKS: Task[] = [
     kind: 'followup',
     groups: ['finnapi'],
     messages: ['Show me a table of AAPL, NVDA and MSFT with their prices.', 'Only the ones that are down today.'],
-    check: (e) => first(viewShows(e, 'NVDA', 'MSFT'), lastView(e)?.text.includes('AAPL') ? 'still shows AAPL, which is up' : undefined),
+    check: (e) => {
+      // The table in the last reply, when there is one; otherwise the last view.
+      const table = e.replies.length ? replyTable({ ...e, replies: [e.replies.at(-1)!] }) : '';
+      if (table) return /NVDA/.test(table) && /MSFT/.test(table) ? (/AAPL/.test(table) ? 'still shows AAPL, which is up' : undefined) : "the table doesn't show NVDA and MSFT";
+      // Saying AAPL was left out is fine; showing its price isn't.
+      return first(viewShows(e, 'NVDA', 'MSFT'), lastView(e)?.text.includes('394.92') ? 'still shows AAPL, which is up' : undefined);
+    },
   },
 
   // ─── Actions ─────────────────────────────────────────────────────────────

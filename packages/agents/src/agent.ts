@@ -136,9 +136,9 @@ A program is a TypeScript module. Its default export is an async function that r
 \`\`\`ts
 import finnapiQuote from 'caps/finnapi/quote';
 
-export default async function (input: { symbols: string[] }) {
+export default async function ({ symbols }: { symbols: string[] }) {
   const prices = [];
-  for (const symbol of input.symbols) prices.push(await finnapiQuote({ symbol }));
+  for (const symbol of symbols) prices.push(await finnapiQuote({ symbol }));
   return { prices };
 }
 \`\`\`
@@ -153,7 +153,7 @@ You can import capabilities, "zod", files in your own home, and \`sleep\` from "
 
 Rules that prevent most type errors:
 - Call capabilities exactly as shown under each one below. One with no input is called with no argument: \`hostTelemetry()\`.
-- To check a program's input when it runs, also export it as zod: \`export const input = z.object({ symbols: z.array(z.string()) })\`, and type the parameter \`z.infer<typeof input>\`.
+- To check a program's input when it runs, also export it as zod and destructure the parameter: \`export const input = z.object({ symbols: z.array(z.string()) });\` then \`export default async function ({ symbols }: z.infer<typeof input>)\`.
 - Never retype a capability's schema. Reuse it: \`z.infer<typeof x.output>\`, \`z.array(x.output)\`, \`x.output.shape.field\`.
 - Never write a program that only forwards one capability: run it, or give show_view \`"caps/<group>/<name>"\`.
 - write_program must succeed before you run or show that program.

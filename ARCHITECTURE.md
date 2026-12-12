@@ -296,6 +296,16 @@ here.
   `--resume <file>` keeps the finished episodes and runs the rest (crashed
   ones again). A render, check or harness error fails its episode, not the
   run.
+- The prompt's examples destructure their parameter, since models also named
+  it `input` when exporting an `input` schema (6 refusals), and `ViewProps`
+  can be imported from `react` as well. On the same quant, 25 × 5: accepted
+  first try 82% → 96%, attempts refused 23 → 9, passed 124 → 119 (rescored),
+  the difference in two tasks the change doesn't reach (`avg-load` averaged
+  the last of 10 instant fixture readings; `rain-answer` stopped at the first
+  12 hours).
+- Reply tables count for the table tasks, and two checks were loosened that
+  failed correct views (a note that AAPL was excluded; "average (3 readings)
+  20.0%").
 
 ## Changes on 2026-12-11
 

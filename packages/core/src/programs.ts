@@ -133,6 +133,11 @@ declare global {
     error?: string;
   };
 }
+// Models often import it from react; that works too, as the same type. The
+// build drops the import, since it is only a type.
+declare module 'react' {
+  export type ViewProps<_Given = unknown> = globalThis.ViewProps;
+}
 export {};
 `,
   );

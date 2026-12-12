@@ -234,6 +234,19 @@ describe('plain functions', () => {
     assert.ok(!wrong.ok && /total/.test(wrong.errors));
   });
 
+  test('ViewProps imported from react is the same type', async () => {
+    await program('one', `export default async function () { return { count: 3 }; }`);
+    const ok = await checkView(agent.name, agent.groups, 'one', `import { useState, type ViewProps } from 'react';\nexport default function V({ latest }: ViewProps) { const [n] = useState(0); return <div>{n + (latest?.count ?? 0)}</div>; }`);
+    assert.ok(ok.ok, ok.ok ? '' : ok.errors);
+    const wrong = await checkView(agent.name, agent.groups, 'one', `import type { ViewProps } from 'react';\nexport default function V({ latest }: ViewProps) { return <div>{latest?.total}</div>; }`);
+    assert.ok(!wrong.ok && /total/.test(wrong.errors));
+  });
+
+  test('a program exporting its input schema checks, destructured as the prompt shows', async () => {
+    await program('sym', `import { z } from 'zod';\nexport const input = z.object({ symbols: z.array(z.string()) });\nexport default async function ({ symbols }: z.infer<typeof input>) { return symbols.length; }`);
+    assert.deepEqual((await runtime.collect(ROOT, agent.name, 'sym', { symbols: ['A', 'B'] })).values, [2]);
+  });
+
   test('a view of a stream capability gets one value per item', async () => {
     assert.ok((await checkView(agent.name, agent.groups, 'caps/live/ticks', `export default function V({ latest }: ViewProps) { return <div>{latest?.n}</div>; }`)).ok);
   });

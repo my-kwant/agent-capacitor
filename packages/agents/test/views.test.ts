@@ -25,3 +25,10 @@ test('a view may import nothing but React', async () => {
   const built = await compileView(`import x from 'lodash';\nexport default () => <div>{String(x)}</div>;`);
   assert.ok(!built.ok && /only import "react"/.test(built.errors));
 });
+
+test('a view importing ViewProps from react builds: the import is only a type', async () => {
+  const built = await compileView(`import { useState, ViewProps } from 'react';\nexport default function V({ values }: ViewProps) { const [n] = useState(values.length); return <div>count {n}</div>; }`);
+  assert.ok(built.ok, built.ok ? '' : built.errors);
+  const page = await render(built.html, [1, 2]);
+  assert.equal(page.error, undefined);
+});
