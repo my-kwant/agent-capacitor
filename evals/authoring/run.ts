@@ -78,10 +78,11 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
   const started = Date.now();
   const calls: CallRecord[] = [];
   const approvals: string[] = [];
+  const shown: NonNullable<Episode['shown']> = [];
   // Changes are approved, so a task can check what was done; nothing here asks to read.
   const ui: RuntimeUi = {
     ask: async (approval) => (approvals.push(approval.text), 'once'),
-    show: () => {},
+    show: (title, value, readBy) => void shown.push({ title, value, ...(readBy ? { readBy } : {}) }),
     say: () => {},
     log: () => {},
   };
@@ -142,7 +143,7 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
     crashed = err instanceof Error ? err.message : String(err);
   }
   const views = await Promise.all(rendering);
-  const episode: Episode = { replies, views, calls };
+  const episode: Episode = { replies, views, calls, shown };
   const why = crashed ? undefined : task.check(episode);
   return {
     task: task.id,

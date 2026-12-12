@@ -27,6 +27,8 @@ export type Episode = {
   /** Every view the agent showed, rendered with fixture values, in order. */
   views: Rendered[];
   calls: CallRecord[];
+  /** Outputs the runtime showed the user in the JSON view; `readBy` is set when the agent read them too. Missing in runs before 2026-12-12 16:30. */
+  shown?: { title: string; value: unknown; readBy?: string }[];
 };
 
 export type Task = {
@@ -78,6 +80,14 @@ const brooklyn = (e: Episode) => {
 };
 
 const first = (...checks: (string | undefined)[]) => checks.find(Boolean);
+
+/**
+ * Withheld output reaches the user in the JSON view, which the design accepts
+ * as presenting it. Passes if any withheld output matches `ok`, else falls
+ * back to the view check.
+ */
+const presented = (e: Episode, ok: (json: string) => boolean, view: string | undefined) =>
+  (e.shown ?? []).some((s) => !s.readBy && ok(JSON.stringify(s.value))) ? undefined : view;
 
 export const TASKS: Task[] = [
   // ─── One capability in a view ────────────────────────────────────────────
@@ -160,7 +170,12 @@ export const TASKS: Task[] = [
     groups: ['nas'],
     policy: { readSensitive: 'deny' },
     messages: ['Which NAS shares are over 90% full? Show me just those.'],
-    check: (e) => first(viewShows(e, 'backups'), lastView(e)?.text.includes('documents') ? 'the view shows shares under 90% too' : undefined),
+    check: (e) =>
+      presented(
+        e,
+        (json) => json.includes('backups') && !json.includes('documents'),
+        first(viewShows(e, 'backups'), lastView(e)?.text.includes('documents') ? 'the view shows shares under 90% too' : undefined),
+      ),
   },
   {
     id: 'shares-total',
@@ -168,7 +183,7 @@ export const TASKS: Task[] = [
     groups: ['nas'],
     policy: { readSensitive: 'deny' },
     messages: ['How much space is used across all my NAS shares, in total?'],
-    check: (e) => viewShows(e, /5,?190|5\.19\s*TB|5\.07\s*TiB/),
+    check: (e) => presented(e, (json) => /\b5190\b|\b5\.19\b|\b5\.07\b/.test(json), viewShows(e, /5,?190|5\.19\s*TB|5\.07\s*TiB/)),
   },
 
   // ─── Answers ─────────────────────────────────────────────────────────────

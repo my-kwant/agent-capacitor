@@ -238,6 +238,24 @@ that change a view, and actions.
   beside it as `.txt`.
 - `--model scripted` runs the harness on the scripted model, with no endpoint.
 - `--label` names a run, for comparing a change against the baseline.
+- Output the runtime withholds is shown to the user in the JSON view, which the
+  design accepts as presenting it; the withheld tasks pass on that too. Runs
+  before this was recorded (the two below) scored only views.
+
+Qwen4 35B A3B, 18 tasks × 3, one change at a time:
+
+| Run | Passed | Accepted 1st / 2nd / 3rd try | Attempts refused | Tokens |
+|---|---|---|---|---|
+| Baseline (`d11092f`) | 43/54 | 39% / 76% / 91% | 52 of 107 | 13.9k |
+| Standard `strict` tsconfig | 44/54 | 44% / 88% / 97% | 37 of 87 | 11.2k |
+
+- The baseline's refusals mostly came from a-jit's own surface: the
+  `request()` factory's overloads (10), `call`/`values` and their imports (9),
+  `ViewProps` (4) and `never[]` (4).
+- `strict` removed every `never` refusal and nearly all overload errors (10 to
+  1), which followed from them. Passing didn't move: it was a retry problem,
+  not a correctness one.
+- What remains is led by `Cannot find name 'call'` (8) and `'values'` (3).
 
 ## Changes on 2026-12-11
 

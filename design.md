@@ -375,10 +375,11 @@ the model.
 - **proposed:** The sandbox looks like an ordinary JavaScript runtime:
   `setTimeout` and `setInterval` backed by the host's sleep, and polyfills for
   common globals (`URL`, a subset of `Intl`).
-- **proposed:** Programs are checked with the standard `strict` tsconfig.
-  `noImplicitAny: false` was meant to save turns, but under it `[]` is
-  `never[]`, so the prompt's own worked example (`const prices = []`, then
-  `push`) fails its typecheck.
+- Programs are checked with the standard `strict` tsconfig. `noImplicitAny:
+  false` was meant to save turns, but under it `[]` is `never[]`, so the
+  prompt's own worked example (`const prices = []`, then `push`) failed its
+  typecheck. Measured: attempts refused fell from 52 to 37 and tokens by 19%,
+  with no implicit-any refusal at all (see ARCHITECTURE.md, Authoring).
 - **proposed:** Capabilities are imported as plain typed functions: a request
   is `await quote({ symbol })`, a stream is `for await (const t of
   telemetry())`. This removes `call`, `values`, their argument quirks and the

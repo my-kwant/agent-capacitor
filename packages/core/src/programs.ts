@@ -46,9 +46,8 @@ async function writeTsconfig(agent: string, groups: readonly string[], name: str
       target: 'ES2022',
       module: 'preserve',
       moduleResolution: 'bundler',
+      // The standard strict setting. Turning noImplicitAny off made `[]` a never[], which cost more turns than untyped parameters did.
       strict: true,
-      // Models often leave helper parameters untyped; that isn't worth a turn.
-      noImplicitAny: false,
       noEmit: true,
       skipLibCheck: true,
       allowImportingTsExtensions: true,
