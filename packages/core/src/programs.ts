@@ -136,7 +136,9 @@ export {};
   await writeFile(join(home, `${name}.tsx`), source);
   await writeTsconfig(agent, groups, name, [`${name}.tsx`, `${name}.props.d.ts`], {
     jsx: 'react-jsx',
-    jsxImportSource: 'preact',
+    // Checked as React, the types models know; built as preact/compat (agents/src/views.ts).
+    jsxImportSource: 'react',
+    types: [],
     lib: ['es2022', 'dom'],
   });
   return typecheck(home, name);
@@ -166,7 +168,7 @@ function hint(errors: string): string {
   if (/to parameter of type '(undefined|Record<string, never>)'|to type 'never'/.test(errors)) hints.add('That capability takes no input: call it with no argument, e.g. telemetry().');
   if (/Cannot find module 'caps\//.test(errors)) hints.add("You can only import the capabilities listed in your prompt, as 'caps/<group>/<name>'.");
   if (/does not exist on type 'Value'|possibly 'undefined'/.test(errors) && /view\./.test(errors)) hints.add('latest is undefined until the first value arrives: check it first, e.g. if (!latest) return <div>loading…</div>.');
-  if (/Cannot find module 'react'/.test(errors)) hints.add('Views use Preact: import from "preact" and "preact/hooks", never "react".');
+  if (/Cannot find module '(?!caps\/)/.test(errors) && /view\./.test(errors)) hints.add('Views can import only "react".');
   if (/is not assignable to type 'ZodType/.test(errors)) hints.add('Schemas must be zod; reuse a capability\'s with x.output.');
   return [errors, ...[...hints].map((h) => `Hint: ${h}`)].join('\n');
 }

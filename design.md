@@ -362,6 +362,10 @@ the model.
   network), a chart library, and `lucide-react` icons. Recharts is the
   likelier fit (declarative JSX, common in generated React); Chart.js through
   `react-chartjs-2` is the alternative. The eval decides.
+  React is done: views are typechecked against `@types/react` and built with
+  `react` aliased to `preact/compat`, which also adds `px` to numeric styles,
+  so the prompt's Preact rule went. Measured against plain functions: passed
+  48 → 52 of 54, views accepted first try 80% → 87%, every view task 3/3.
 - **proposed:** Styling has two layers. A Tailwind theme the user owns
   (colours, font, radius, spacing as `@theme` variables) applies to every view
   without the agent seeing it, so changing it restyles views without

@@ -69,7 +69,7 @@ export const TOOLS: ToolSpec[] = [
   {
     name: 'show_view',
     description:
-      'Show the user a live view: a Preact component fed by one of your programs, or by a capability directly. It runs until that ends. You never see what it shows.',
+      'Show the user a live view: a React component fed by one of your programs, or by a capability directly. It runs until that ends. You never see what it shows.',
     parameters: {
       type: 'object',
       properties: {
@@ -159,14 +159,14 @@ Rules that prevent most type errors:
 - write_program must succeed before you run or show that program.
 
 ## Views
-A view is TSX with a default-exported Preact component, typechecked against what its program or capability gives. Always type its props as \`ViewProps\`, a global type already declared for you from the real output type: { values, latest, status, error } are every value so far, the latest one (undefined until the first), and "loading" | "open" | "done" | "error".
+A view is TSX with a default-exported React component, typechecked against what its program or capability gives. Always type its props as \`ViewProps\`, a global type already declared for you from the real output type: { values, latest, status, error } are every value so far, the latest one (undefined until the first), and "loading" | "open" | "done" | "error".
 \`\`\`tsx
 export default function View({ latest, values }: ViewProps) {
   if (!latest) return <div>loading…</div>;
   return <div>{/* use latest's real fields; the typecheck tells you if one is wrong */}</div>;
 }
 \`\`\`
-Import only "preact" and "preact/hooks", and don't import h: JSX works without it. No network. The page is dark and monospace; use inline styles, keep it compact. This is Preact 11: numeric style values get no unit, so write \`height: '8px'\`, not \`height: 8\`. Handle latest being undefined while loading.
+Import only from "react" (hooks such as useState, useMemo, useEffect); JSX needs no import. No network. The page is dark and monospace; use inline styles, keep it compact. Handle latest being undefined while loading.
 
 ## Your capabilities
 ${listing || '(none: ask root to add groups)'}

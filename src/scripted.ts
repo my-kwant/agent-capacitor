@@ -56,8 +56,7 @@ export default stream({
 });
 `;
 
-const HEALTH_VIEW = `import { h } from 'preact';
-
+const HEALTH_VIEW = `
 const Bar = ({ label, value, warn = 80, suffix = '%' }: { label: string; value: number; warn?: number; suffix?: string }) => (
   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', margin: '3px 0' }}>
     <span style={{ width: '64px', color: '#7d8a93' }}>{label}</span>

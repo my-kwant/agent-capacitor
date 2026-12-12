@@ -220,6 +220,12 @@ describe('plain functions', () => {
     assert.ok(!bad.ok && /total/.test(bad.errors));
   });
 
+  test('a view is checked as React, hooks included', async () => {
+    await program('items', `export default async function () { return { items: [1, 2, 3] }; }`);
+    const ok = await checkView(agent.name, agent.groups, 'items', `import { useState } from 'react';\nexport default function V({ latest }: ViewProps) { const [i, setI] = useState(0); return <div onClick={() => setI(i + 1)} style={{ height: 8 }}>{latest?.items[i]}</div>; }`);
+    assert.ok(ok.ok, ok.ok ? '' : ok.errors);
+  });
+
   test('a view of a stream capability gets one value per item', async () => {
     assert.ok((await checkView(agent.name, agent.groups, 'caps/live/ticks', `export default function V({ latest }: ViewProps) { return <div>{latest?.n}</div>; }`)).ok);
   });

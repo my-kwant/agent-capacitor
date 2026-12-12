@@ -2,9 +2,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 
-// A view is a Preact component the agent writes. It gets the values of one
+// A view is a React component the agent writes. It gets the values of one
 // program as props and renders inside a sandboxed iframe with no network.
-// Nothing in it reaches the agent.
+// Nothing in it reaches the agent. React is preact/compat: models write the
+// React they know, and the page stays small.
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -18,7 +19,7 @@ export type ViewProps = {
 };
 
 const MOUNT = `
-import { h, render } from 'preact';
+import { createElement as h, render } from 'preact/compat';
 import View from 'view';
 const state = { values: [], latest: undefined, status: 'loading' };
 const draw = () => render(h(View, { ...state }), document.getElementById('root'));
@@ -44,6 +45,9 @@ th { color: #7d8a93; font-weight: normal; }
 a { color: #6cb6ff; }
 `;
 
+/** Before and after the alias, and Preact itself for views written before React. */
+const ALLOWED = /^(react(\/jsx-runtime)?|react-dom(\/client)?|preact(\/hooks|\/jsx-runtime|\/compat(\/jsx-runtime|\/client)?)?)$/;
+
 export type CompileResult = { ok: true; html: string } | { ok: false; errors: string };
 
 export async function compileView(source: string): Promise<CompileResult> {
@@ -55,7 +59,8 @@ export async function compileView(source: string): Promise<CompileResult> {
       format: 'iife',
       target: 'es2020',
       jsx: 'automatic',
-      jsxImportSource: 'preact',
+      jsxImportSource: 'react',
+      alias: { react: 'preact/compat', 'react-dom': 'preact/compat' },
       logLevel: 'silent',
       plugins: [
         {
@@ -63,9 +68,9 @@ export async function compileView(source: string): Promise<CompileResult> {
           setup(build) {
             build.onResolve({ filter: /^view$/ }, () => ({ path: 'view', namespace: 'view' }));
             build.onLoad({ filter: /.*/, namespace: 'view' }, () => ({ contents: source, loader: 'tsx', resolveDir: ROOT }));
-            // Preact is the only library a view may import.
+            // React (as preact/compat) is the only library a view may import.
             build.onResolve({ filter: /^[^./]/ }, (args) =>
-              /^preact(\/hooks|\/jsx-runtime)?$/.test(args.path) ? undefined : { errors: [{ text: `Views may only import "preact" and "preact/hooks", not "${args.path}".` }] },
+              ALLOWED.test(args.path) ? undefined : { errors: [{ text: `Views may only import "react", not "${args.path}".` }] },
             );
           },
         },

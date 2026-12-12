@@ -249,6 +249,7 @@ Qwen4 35B A3B, 18 tasks × 3, one change at a time:
 | Baseline (`d11092f`) | 43/54 | 39% / 76% / 91% | 52 of 107 | 13.9k |
 | Standard `strict` tsconfig | 44/54 | 44% / 88% / 97% | 37 of 87 | 11.2k |
 | Plain-function capabilities and programs | 48/54 | 66% / 94% / 97% | 23 of 80 | 9.6k |
+| React views (`preact/compat`) | 52/54 | 86% / 97% / 100% | 33 of 103 | 12.0k |
 
 - The baseline's refusals mostly came from a-jit's own surface: the
   `request()` factory's overloads (10), `call`/`values` and their imports (9),
@@ -261,6 +262,9 @@ Qwen4 35B A3B, 18 tasks × 3, one change at a time:
   accepted on the first try, and no refusal named a-jit's own API; what is
   left is ordinary TypeScript (syntax, a wrong field, `latest` undefined).
   None of the 26 programs written used `request()` or `call`.
+- With React, every view task passed 3/3. More attempts in all, mostly on
+  three tasks: `ViewProps<T>` (5, React habit; ours took no type argument) and
+  reading `latest` as one row when the program gives an array (6).
 
 ## Changes on 2026-12-11
 
