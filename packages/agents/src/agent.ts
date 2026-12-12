@@ -1,8 +1,21 @@
-import { PROGRAM_NAME, checkView, saveProgram, type Agent, type Capability, type Session } from '@ajit/core';
+import { PROGRAM_NAME, checkView, newTaint, saveProgram, type Agent, type Capability, type Choice, type Runtime } from '@ajit/core';
 import { compileView } from './views.ts';
 
 // One agent's conversation: a model, four tools, and a prompt that says what
 // it can reach. Its output can only reach it through run_program.
+
+/** Where an agent's turn shows up for the user. The app decides how it looks. */
+export type Surface = {
+  /** A line the agent or the system says. */
+  say(who: string, text: string): void;
+  /** What the agent is doing, with optional detail. */
+  note(who: string, text: string, detail?: string): void;
+  busy(who: string, busy: boolean): void;
+  /** The agent's own question. Resolves with a choice's id, or the typed answer. */
+  ask(who: string, question: string, choices: Choice[]): Promise<string>;
+  /** Shows a compiled view fed by `values` until it ends or the user stops it. Returns the view's id. */
+  startView(who: string, title: string, html: string, values: (signal: AbortSignal) => AsyncIterable<unknown>): string;
+};
 
 /**
  * `raw` is the provider's own tool call, kept untouched and sent back as it
@@ -84,8 +97,8 @@ export const TOOLS: ToolSpec[] = [
  */
 export type Listing = 'full' | 'slim';
 
-export async function systemPrompt(session: Session, agent: Agent, listingStyle: Listing = 'full'): Promise<string> {
-  const caps = session.capsFor(agent.name);
+export async function systemPrompt(runtime: Runtime, agent: Agent, listingStyle: Listing = 'full'): Promise<string> {
+  const caps = runtime.capsFor(agent.name);
   const listing = caps
     .map((cap) => {
       const { type, effect, sensitive, external, description } = cap.invokable;
@@ -173,36 +186,36 @@ function usage(cap: Capability): string {
 }
 
 /** Runs one user message through the agent until it answers in text. */
-export async function converse(session: Session, model: Model, agent: Agent, history: Message[], text: string) {
-  history[0] = { role: 'system', content: await systemPrompt(session, agent) };
+export async function converse(runtime: Runtime, surface: Surface, model: Model, agent: Agent, history: Message[], text: string) {
+  history[0] = { role: 'system', content: await systemPrompt(runtime, agent) };
   history.push({ role: 'user', content: text });
-  session.emit({ kind: 'busy', who: agent.name, busy: true });
+  surface.busy(agent.name, true);
   try {
     for (let step = 0; step < MAX_STEPS; step++) {
       const reply = await model.complete(agent, history, TOOLS);
       history.push({ role: 'assistant', content: reply.content, ...(reply.tool_calls?.length ? { tool_calls: reply.tool_calls } : {}) });
-      if (reply.content?.trim()) session.say(agent.name, reply.content.trim());
+      if (reply.content?.trim()) surface.say(agent.name, reply.content.trim());
       if (!reply.tool_calls?.length) return;
       // Calls in one reply run together, like independent tool calls anywhere.
-      const results = await Promise.all(reply.tool_calls.map((call) => runTool(session, agent, call)));
+      const results = await Promise.all(reply.tool_calls.map((call) => runTool(runtime, surface, agent, call)));
       reply.tool_calls.forEach((call, i) => history.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(results[i]) }));
     }
-    session.say('system', `${agent.name} stopped after ${MAX_STEPS} steps.`);
+    surface.say('system', `${agent.name} stopped after ${MAX_STEPS} steps.`);
   } catch (err) {
-    session.say('system', `${agent.name} failed: ${err instanceof Error ? err.message : String(err)}`);
+    surface.say('system', `${agent.name} failed: ${err instanceof Error ? err.message : String(err)}`);
   } finally {
-    session.emit({ kind: 'busy', who: agent.name, busy: false });
+    surface.busy(agent.name, false);
   }
 }
 
-async function runTool(session: Session, agent: Agent, call: ToolCall): Promise<unknown> {
+async function runTool(runtime: Runtime, surface: Surface, agent: Agent, call: ToolCall): Promise<unknown> {
   let args: Record<string, any>;
   try {
     args = call.arguments.trim() ? JSON.parse(call.arguments) : {};
   } catch {
     return { error: 'Arguments are not valid JSON.' };
   }
-  const note = (text: string, detail?: string) => session.emit({ kind: 'note', who: agent.name, text, ...(detail ? { detail } : {}) });
+  const note = (text: string, detail?: string) => surface.note(agent.name, text, detail);
 
   try {
     switch (call.name) {
@@ -216,7 +229,7 @@ async function runTool(session: Session, agent: Agent, call: ToolCall): Promise<
       case 'run_program': {
         const name = String(args.name ?? '');
         if (!TARGET.test(name)) return { error: 'Invalid name: give a program name or "caps/<group>/<name>".' };
-        return await runTarget(session, agent, name, args.input, note);
+        return await runTarget(runtime, agent, name, args.input, note);
       }
 
       case 'show_view': {
@@ -233,13 +246,15 @@ async function runTool(session: Session, agent: Agent, call: ToolCall): Promise<
           note('view failed to compile', compiled.errors);
           return compiled;
         }
-        const id = session.startView(agent.name, agent.name, program, args.input, String(args.title ?? program), compiled.html);
+        // The view runs the program itself, with its own taint: nothing it shows comes back here.
+        const input = args.input;
+        const id = surface.startView(agent.name, String(args.title ?? program), compiled.html, (signal) => runtime.run(agent.name, agent.name, program, input, signal, newTaint()));
         return { ok: true, id };
       }
 
       case 'ask': {
         const choices: string[] = Array.isArray(args.choices) ? args.choices.map(String) : [];
-        const answer = await session.prompt(
+        const answer = await surface.ask(
           agent.name,
           String(args.question ?? ''),
           choices.map((label, i) => ({ id: `c${i}`, label })),
@@ -258,13 +273,13 @@ async function runTool(session: Session, agent: Agent, call: ToolCall): Promise<
 }
 
 /** Runs a program or capability and returns its output, or its schema if policy withholds it. */
-async function runTarget(session: Session, agent: Agent, name: string, input: unknown, note: (text: string, detail?: string) => void) {
+async function runTarget(runtime: Runtime, agent: Agent, name: string, input: unknown, note: (text: string, detail?: string) => void) {
   note(`running ${label(name)}`);
-  const { values, taint, timedOut, error } = await session.collect(agent.name, agent.name, name, input);
+  const { values, taint, timedOut, error } = await runtime.collect(agent.name, agent.name, name, input);
   if (error !== undefined) {
     const message = error instanceof Error ? error.message : String(error);
     // Errors must not carry values: a program can build one from data this agent may not read.
-    if (session.readable(agent.name, taint)) throw error;
+    if (runtime.readable(agent.name, taint)) throw error;
     note(`${label(name)} failed`, message);
     return {
       error: 'It failed after reading data you cannot read, so the message was shown only to the user.',
@@ -276,21 +291,13 @@ async function runTarget(session: Session, agent: Agent, name: string, input: un
   }
   const output = values.length === 1 ? values[0] : values;
   const cut = timedOut ? { timedOut: true, note: 'Stopped after 4 s: these are the values so far.' } : {};
-  if (await session.mayRead(agent.name, output, taint, label(name))) return { output, ...cut };
+  if (await runtime.mayRead(agent.name, output, taint, label(name))) return { output, ...cut };
   return {
     ...cut,
     withheld: true,
     reason: taint.sensitive ? 'It derives from sensitive data.' : 'Your policy withholds it.',
     shownToUser: true,
-    schema: await session.outputSchema(agent.name, name),
+    schema: await runtime.outputSchema(agent.name, name),
     next: 'You cannot read this. To combine or reshape it anyway, write a program; to present it, use show_view.',
   };
-}
-
-/** For `cat /caps/...`: the capability's flags and schema, as an agent sees it. */
-export async function describeCap(session: Session, name: string): Promise<string | undefined> {
-  const cap = session.caps.get(name);
-  if (!cap) return undefined;
-  const { type, effect, sensitive, external, description } = cap.invokable;
-  return `${description}\n${type} · effect ${effect} · ${sensitive ? 'sensitive' : 'not sensitive'} · ${external ? 'external' : 'local'}\n\n${cap.schemaSource}`;
 }

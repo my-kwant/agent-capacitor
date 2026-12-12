@@ -1,10 +1,9 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { openaiModel } from '../../src/models.ts';
+import { openaiModel, route } from '@ajit/agents';
 import { loadCaps } from '@ajit/core';
-import { route } from '../../src/router.ts';
-import { DEFAULT_POLICY, Session } from '@ajit/core';
+import { DEFAULT_POLICY, HEADLESS, Runtime } from '@ajit/core';
 
 const CAPS_DIR = join(import.meta.dirname, '..', '..', 'caps');
 import { fakeCaps } from '../selection/catalog.ts';
@@ -80,8 +79,8 @@ const CASES: Case[] = [
 ];
 
 const pool = [...(await loadCaps(CAPS_DIR)).values(), ...fakeCaps()];
-const session = new Session(new Map(pool.map((c) => [c.name, c])));
-for (const [name, groups] of Object.entries(AGENTS)) session.agents.set(name, { name, groups, policy: { ...DEFAULT_POLICY } });
+const runtime = new Runtime(new Map(pool.map((c) => [c.name, c])), HEADLESS);
+for (const [name, groups] of Object.entries(AGENTS)) runtime.agents.set(name, { name, groups, policy: { ...DEFAULT_POLICY } });
 
 const runs = Number(args.runs);
 const scores: { id: string; picked: string; correct: boolean; ms: number }[] = [];
@@ -91,7 +90,7 @@ for (const c of CASES) {
     const started = Date.now();
     let picked: string;
     try {
-      const result = await route(session, model, c.text, c.last);
+      const result = await route(runtime, model, c.text, c.last);
       picked = 'none' in result ? 'none' : result.agent;
     } catch (err) {
       picked = `error: ${err instanceof Error ? err.message : String(err)}`;

@@ -4,7 +4,9 @@ import { bundleProgram, isBroken, programPath } from './programs.ts';
 import { extractSchemas, type Capability } from './registry.ts';
 import { runInSandbox } from './sandbox/quickjs.ts';
 
-// Everything the page shows and every decision about what an agent may do.
+// Every decision about what an agent may do, and every run. The runtime
+// reaches the user only through RuntimeUi: it asks, shows output, and says
+// what changed. How that looks is the app's business.
 
 export type Rule = 'allow' | 'ask' | 'deny';
 export type Policy = { read: Rule; readSensitive: Rule; mutating: 'allow' | 'ask' };
@@ -15,21 +17,32 @@ export type Agent = { name: string; groups: string[]; policy: Policy };
 /** "root" is the user, running a program directly. */
 export const ROOT = 'root';
 
-export type Option = { id: string; label: string };
+export type Choice = { id: string; label: string };
 
-export type PageEvent =
-  | { kind: 'line'; who: string; text: string }
-  | { kind: 'note'; who: string; text: string; detail?: string }
-  | { kind: 'busy'; who: string; busy: boolean }
-  | { kind: 'json'; id: string; title: string; value: unknown; collapsed?: boolean }
-  | { kind: 'view'; id: string; who: string; title: string; html: string }
-  | { kind: 'view-value'; id: string; value: unknown }
-  | { kind: 'view-status'; id: string; status: 'done' | 'error'; error?: string }
-  /** `voice`: whether a spoken answer may settle it. Destructive actions and data leaving the network need a key or a click. */
-  | { kind: 'prompt'; id: string; from: 'system' | string; text: string; detail?: string; options: Option[]; voice: boolean }
-  | { kind: 'prompt-done'; id: string; answer: string };
+/** A question only the runtime can raise: approvals and reads. */
+export type Approval = {
+  text: string;
+  choices: Choice[];
+  /** What is being sent or changed, shown with the question. */
+  detail?: string;
+  /** Whether a spoken answer may settle it. Changes and private data leaving the network need a key or a click. */
+  voice: boolean;
+};
 
-type Live = { id: string; who: string; title: string; stop: () => void };
+/** How the runtime reaches the user. */
+export type RuntimeUi = {
+  /** Asks and resolves with the id of the chosen choice. An aborted `signal` answers "no". */
+  ask(approval: Approval, signal?: AbortSignal): Promise<string>;
+  /** Shows an output to the user. `readBy` names the agent that received it too. */
+  show(title: string, value: unknown, readBy?: string): void;
+  /** Says something the user should know, such as a policy change. */
+  say(text: string): void;
+  /** A program's console output: the user's screen, never the agent. */
+  log(who: string, text: string): void;
+};
+
+/** A user who sees nothing and refuses every request: for evals and tests where nobody is there. */
+export const HEADLESS: RuntimeUi = { ask: async () => 'no', show: () => {}, say: () => {}, log: () => {} };
 
 /** What a run touched, for deciding where its output may go. `declined`: refusals the runtime wrote, safe to show any agent. */
 export type Taint = { sensitive: boolean; caps: Set<string>; declined: string[] };
@@ -40,62 +53,13 @@ export const newTaint = (): Taint => ({ sensitive: false, caps: new Set(), decli
 export type Hold = <T>(waiting: Promise<T>) => Promise<T>;
 const noHold: Hold = (waiting) => waiting;
 
-let ids = 0;
-const nextId = (prefix: string) => `${prefix}${++ids}`;
-
-export class Session {
+export class Runtime {
   readonly agents = new Map<string, Agent>();
-  readonly live = new Map<string, Live>();
-  private readonly listeners = new Set<(event: PageEvent) => void>();
-  private readonly history: PageEvent[] = [];
-  private readonly prompts = new Map<string, { done: (answer: string) => void; voice: boolean }>();
 
-  constructor(readonly caps: Map<string, Capability>) {}
-
-  // ─── Page ──────────────────────────────────────────────────────────────────
-
-  subscribe(listener: (event: PageEvent) => void) {
-    // A view whose program has ended would come back empty: its values aren't replayed.
-    for (const event of this.history) if (event.kind !== 'view' || this.live.has(event.id)) listener(event);
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  }
-
-  emit(event: PageEvent) {
-    // Live values aren't replayed to a reloaded page; everything else is.
-    if (event.kind !== 'view-value') this.history.push(event);
-    for (const listener of this.listeners) listener(event);
-  }
-
-  say(who: string, text: string) {
-    this.emit({ kind: 'line', who, text });
-  }
-
-  /** Shows a prompt and waits for the user's answer, the id of one option. */
-  prompt(from: string, text: string, options: Option[], detail?: string, signal?: AbortSignal, voice = true): Promise<string> {
-    const id = nextId('p');
-    this.emit({ kind: 'prompt', id, from, text, options, voice, ...(detail ? { detail } : {}) });
-    return new Promise((resolve) => {
-      const onAbort = () => done('no');
-      const done = (answer: string) => {
-        if (!this.prompts.delete(id)) return;
-        signal?.removeEventListener('abort', onAbort);
-        this.emit({ kind: 'prompt-done', id, answer });
-        resolve(answer);
-      };
-      this.prompts.set(id, { done, voice });
-      if (signal?.aborted) return done('no');
-      signal?.addEventListener('abort', onAbort, { once: true });
-    });
-  }
-
-  /** Settles a prompt. A spoken answer is ignored where the prompt needs a key or a click. */
-  answer(id: string, answer: string, spoken = false): boolean {
-    const prompt = this.prompts.get(id);
-    if (!prompt || (spoken && !prompt.voice)) return false;
-    prompt.done(answer);
-    return true;
-  }
+  constructor(
+    readonly caps: Map<string, Capability>,
+    private readonly ui: RuntimeUi,
+  ) {}
 
   // ─── Agents ────────────────────────────────────────────────────────────────
 
@@ -129,7 +93,7 @@ export class Session {
       throw new Error(`There is no program "${name}". Write it with write_program first.`);
     }
     if (isBroken(owner, name)) throw new Error(`~/${name}.ts has type errors. Fix them with write_program before running it.`);
-    const log = (text: string) => this.emit({ kind: 'note', who, text: `~/${name}.ts: ${text.slice(0, 500)}` });
+    const log = (text: string) => this.ui.log(who, `~/${name}.ts: ${text.slice(0, 500)}`);
     yield* runInSandbox(await bundleProgram(owner, name, this.caps), input, { open, log }, signal);
   }
 
@@ -143,17 +107,20 @@ export class Session {
     const shown = input === undefined || input === null ? undefined : JSON.stringify(input, null, 2);
 
     if (external && taint.sensitive && cap.invokable.input) {
-      const answer = await hold(this.prompt(
-        'system',
-        `${who} wants to send data that may come from private data to ${cap.name}, which leaves your network.`,
-        [
-          { id: 'once', label: 'allow once' },
-          { id: 'no', label: 'no' },
-        ],
-        shown,
-        signal,
-        false,
-      ));
+      const answer = await hold(
+        this.ui.ask(
+          {
+            text: `${who} wants to send data that may come from private data to ${cap.name}, which leaves your network.`,
+            choices: [
+              { id: 'once', label: 'allow once' },
+              { id: 'no', label: 'no' },
+            ],
+            ...(shown ? { detail: shown } : {}),
+            voice: false,
+          },
+          signal,
+        ),
+      );
       if (answer !== 'once') throw decline(`The user declined sending private data to ${cap.name}.`);
     }
 
@@ -161,7 +128,7 @@ export class Session {
     const agent = this.agents.get(who);
     if (effect === 'mutating' && agent?.policy.mutating === 'allow') return;
 
-    const options: Option[] =
+    const choices: Choice[] =
       effect === 'destructive' || !agent
         ? [
             { id: 'once', label: 'yes' },
@@ -174,10 +141,11 @@ export class Session {
           ];
     const verb = effect === 'destructive' ? 'wants to do something that may lose data' : 'wants to';
     // Changes need a key or a click: a misheard "yes" mustn't restart anything.
-    const answer = await hold(this.prompt('system', `${who} ${verb}: ${description.toLowerCase()} (${cap.name})`, options, shown, signal, false));
+    const text = `${who} ${verb}: ${description.toLowerCase()} (${cap.name})`;
+    const answer = await hold(this.ui.ask({ text, choices, ...(shown ? { detail: shown } : {}), voice: false }, signal));
     if (answer === 'always' && agent) {
       agent.policy.mutating = 'allow';
-      this.say('system', `${who} may now make changes without asking. Undo with: policy ${who} mutating ask`);
+      this.ui.say(`${who} may now make changes without asking. Undo with: policy ${who} mutating ask`);
     }
     if (answer === 'no') throw decline(`The user declined: ${description}.`);
   }
@@ -199,21 +167,26 @@ export class Session {
     const key = taint.sensitive ? 'readSensitive' : 'read';
     const rule = agent.policy[key];
     if (rule === 'allow') {
-      this.emit({ kind: 'json', id: nextId('j'), title: `${title} (read by ${who})`, value, collapsed: true });
+      this.ui.show(title, value, who);
       return true;
     }
-    this.emit({ kind: 'json', id: nextId('j'), title, value });
+    this.ui.show(title, value);
     if (rule === 'deny') return false;
 
     const what = taint.sensitive ? 'private data' : 'this';
-    const answer = await this.prompt('system', `${who} wants to read ${what} from ${[...taint.caps].join(', ')}.`, [
-      { id: 'once', label: 'once' },
-      { id: 'always', label: `always for ${who}` },
-      { id: 'no', label: 'no' },
-    ]);
+    const answer = await this.ui.ask({
+      text: `${who} wants to read ${what} from ${[...taint.caps].join(', ')}.`,
+      choices: [
+        { id: 'once', label: 'once' },
+        { id: 'always', label: `always for ${who}` },
+        { id: 'no', label: 'no' },
+      ],
+      // Reading is not a change: a spoken answer may settle it.
+      voice: true,
+    });
     if (answer === 'always') {
       agent.policy[key] = 'allow';
-      this.say('system', `${who} may now read ${taint.sensitive ? 'private' : 'non-private'} data. Undo with: policy ${who} ${key === 'read' ? 'read' : 'read-sensitive'} ask`);
+      this.ui.say(`${who} may now read ${taint.sensitive ? 'private' : 'non-private'} data. Undo with: policy ${who} ${key === 'read' ? 'read' : 'read-sensitive'} ask`);
     }
     return answer !== 'no';
   }
@@ -273,28 +246,6 @@ export class Session {
       iterator.return(undefined).catch(() => {});
     }
     return { values, taint, timedOut, error };
-  }
-
-  /** Shows a view and keeps its program running until it ends or is killed. */
-  startView(who: string, owner: string, program: string, input: unknown, title: string, html: string) {
-    const id = nextId('v');
-    const controller = new AbortController();
-    this.emit({ kind: 'view', id, who, title, html });
-    this.live.set(id, { id, who, title, stop: () => controller.abort() });
-    const taint = newTaint();
-    void (async () => {
-      try {
-        for await (const value of this.run(who, owner, program, input, controller.signal, taint)) {
-          this.emit({ kind: 'view-value', id, value });
-        }
-        this.emit({ kind: 'view-status', id, status: 'done' });
-      } catch (err) {
-        this.emit({ kind: 'view-status', id, status: 'error', error: err instanceof Error ? err.message : String(err) });
-      } finally {
-        this.live.delete(id);
-      }
-    })();
-    return id;
   }
 
   /** The schemas a program or capability declares, as zod source. */

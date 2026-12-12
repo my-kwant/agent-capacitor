@@ -1,5 +1,5 @@
 import type { Message, Model, ToolSpec } from './agent.ts';
-import { DEFAULT_POLICY, type Agent, type Session } from '@ajit/core';
+import { DEFAULT_POLICY, type Agent, type Runtime } from '@ajit/core';
 
 // Picks which agent a message without "@" goes to. The router sees only the
 // user's words and what each agent can do: never data, so it needs no policy.
@@ -13,9 +13,9 @@ const ROUTING = { reasoning: 'none', maxTokens: 128, temperature: 0 } as const;
 export type Route = { agent: string } | { none: true; reason: string };
 
 /** The agents and what each can do. Changes only when an agent is created. */
-export function routerPrompt(session: Session): string {
-  const agents = [...session.agents.values()]
-    .map((agent) => `- ${agent.name}: ${session.capsFor(agent.name).map((c) => c.invokable.description).join('; ')}`)
+export function routerPrompt(runtime: Runtime): string {
+  const agents = [...runtime.agents.values()]
+    .map((agent) => `- ${agent.name}: ${runtime.capsFor(agent.name).map((c) => c.invokable.description).join('; ')}`)
     .join('\n');
   return `You route the user's messages to the agent that can handle them. Call route exactly once.
 
@@ -44,12 +44,12 @@ const routeTool = (names: string[]): ToolSpec => ({
   },
 });
 
-export async function route(session: Session, model: Model, text: string, last: string | undefined): Promise<Route> {
-  const names = [...session.agents.keys()];
+export async function route(runtime: Runtime, model: Model, text: string, last: string | undefined): Promise<Route> {
+  const names = [...runtime.agents.keys()];
   if (names.length === 1) return { agent: names[0]! };
   // `last` goes in the message, not the system prompt, so the prompt stays the same and stays cached.
   const messages: Message[] = [
-    { role: 'system', content: routerPrompt(session) },
+    { role: 'system', content: routerPrompt(runtime) },
     { role: 'user', content: `${last ? `(The agent that answered last: ${last}.)\n` : ''}${text}` },
   ];
   // Routing is a small side request: no reasoning, a short reply, the same answer each time.

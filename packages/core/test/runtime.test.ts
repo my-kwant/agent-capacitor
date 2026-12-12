@@ -2,20 +2,20 @@ import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
-import { DEFAULT_POLICY, ROOT, Session, bundleProgram, configure, loadCaps, saveProgram, type Agent, type Capability, type PageEvent } from '../src/index.ts';
+import { DEFAULT_POLICY, ROOT, Runtime, bundleProgram, configure, loadCaps, saveProgram, type Agent, type Approval, type Capability } from '../src/index.ts';
 
 // The guarantees the rest of a-jit relies on, checked through the real
-// session, typecheck, bundler and QuickJS sandbox.
+// runtime, typecheck, bundler and QuickJS sandbox, with a stand-in user.
 
 const CAPS = join(import.meta.dirname, 'fixtures', 'caps');
 const HOMES = join(import.meta.dirname, '..', '..', '..', '.proto-home', `test-${process.pid}`);
 
 let caps: Map<string, Capability>;
-let session: Session;
+let runtime: Runtime;
 let agent: Agent;
-/** How the test user answers prompts: the option id, and after how long. */
-let reply: { answer: (e: Extract<PageEvent, { kind: 'prompt' }>) => string; after: number };
-let prompts: Extract<PageEvent, { kind: 'prompt' }>[];
+/** How the stand-in user answers: the choice id, and after how long. */
+let reply: { answer: (approval: Approval) => string; after: number };
+let prompts: Approval[];
 
 before(async () => {
   configure({ caps: CAPS, homes: HOMES });
@@ -24,16 +24,19 @@ before(async () => {
 after(() => rm(HOMES, { recursive: true, force: true }));
 
 beforeEach(() => {
-  session = new Session(caps);
-  agent = { name: 'tester', groups: ['secret', 'act', 'slow', 'out'], policy: { ...DEFAULT_POLICY } };
-  session.agents.set(agent.name, agent);
   prompts = [];
   reply = { answer: () => 'once', after: 0 };
-  session.subscribe((event) => {
-    if (event.kind !== 'prompt') return;
-    prompts.push(event);
-    setTimeout(() => session.answer(event.id, reply.answer(event)), reply.after);
+  runtime = new Runtime(caps, {
+    ask: (approval) => {
+      prompts.push(approval);
+      return new Promise((resolve) => setTimeout(() => resolve(reply.answer(approval)), reply.after));
+    },
+    show: () => {},
+    say: () => {},
+    log: () => {},
   });
+  agent = { name: 'tester', groups: ['secret', 'act', 'slow', 'out'], policy: { ...DEFAULT_POLICY } };
+  runtime.agents.set(agent.name, agent);
 });
 
 /** Saves a program and fails the test if it doesn't typecheck. */
@@ -45,7 +48,7 @@ async function program(name: string, source: string) {
 describe('approvals', () => {
   test('wait for the user, whatever the time limit', async () => {
     reply.after = 600;
-    const run = await session.collect(agent.name, agent.name, 'caps/act/restart', undefined, 10, 300);
+    const run = await runtime.collect(agent.name, agent.name, 'caps/act/restart', undefined, 10, 300);
     assert.equal(run.error, undefined);
     assert.deepEqual(run.values, [{ restarted: true }]);
     assert.equal(prompts.length, 1);
@@ -54,7 +57,7 @@ describe('approvals', () => {
 
   test('a refusal stops the run and is recorded as safe to show', async () => {
     reply.answer = () => 'no';
-    const run = await session.collect(agent.name, agent.name, 'caps/act/restart', undefined);
+    const run = await runtime.collect(agent.name, agent.name, 'caps/act/restart', undefined);
     assert.ok(run.error instanceof Error);
     assert.equal(run.taint.declined.length, 1);
     assert.match(run.taint.declined[0]!, /declined/);
@@ -62,8 +65,8 @@ describe('approvals', () => {
 
   test('"always" changes the policy, so the next run does not ask', async () => {
     reply.answer = () => 'always';
-    await session.collect(agent.name, agent.name, 'caps/act/restart', undefined);
-    await session.collect(agent.name, agent.name, 'caps/act/restart', undefined);
+    await runtime.collect(agent.name, agent.name, 'caps/act/restart', undefined);
+    await runtime.collect(agent.name, agent.name, 'caps/act/restart', undefined);
     assert.equal(prompts.length, 1);
     assert.equal(agent.policy.mutating, 'allow');
   });
@@ -77,10 +80,10 @@ describe('taint', () => {
 import shares from 'caps/secret/shares';
 export default request({ run: async () => (await call(shares)).shares.reduce((sum, s) => sum + s.usedGB, 0) });`,
     );
-    const run = await session.collect(agent.name, agent.name, 'total', undefined);
+    const run = await runtime.collect(agent.name, agent.name, 'total', undefined);
     assert.deepEqual(run.values, [2742]);
     assert.equal(run.taint.sensitive, true);
-    assert.equal(session.readable(agent.name, run.taint), false);
+    assert.equal(runtime.readable(agent.name, run.taint), false);
   });
 
   test('an error from a tainted run carries the data, so it must not be readable', async () => {
@@ -90,16 +93,16 @@ export default request({ run: async () => (await call(shares)).shares.reduce((su
 import shares from 'caps/secret/shares';
 export default request({ run: async () => { throw new Error('LEAK ' + JSON.stringify(await call(shares))); } });`,
     );
-    const run = await session.collect(agent.name, agent.name, 'leak', undefined);
+    const run = await runtime.collect(agent.name, agent.name, 'leak', undefined);
     assert.match(String(run.error), /LEAK/);
-    assert.equal(session.readable(agent.name, run.taint), false);
+    assert.equal(runtime.readable(agent.name, run.taint), false);
   });
 
   test('a run that read nothing is readable whatever the policy', async () => {
     agent.policy.read = 'deny';
-    const run = await session.collect(agent.name, agent.name, 'missing', undefined);
+    const run = await runtime.collect(agent.name, agent.name, 'missing', undefined);
     assert.ok(run.error instanceof Error);
-    assert.equal(session.readable(agent.name, run.taint), true);
+    assert.equal(runtime.readable(agent.name, run.taint), true);
   });
 
   test('private data going off the network always asks, and not by voice', async () => {
@@ -112,7 +115,7 @@ import send from 'caps/out/send';
 export default request({ run: async () => call(send, { text: JSON.stringify(await call(shares)) }) });`,
     );
     reply.answer = () => 'no';
-    const run = await session.collect(agent.name, agent.name, 'send', undefined);
+    const run = await runtime.collect(agent.name, agent.name, 'send', undefined);
     assert.ok(run.error instanceof Error);
     assert.equal(prompts.length, 1);
     assert.match(prompts[0]!.text, /leaves your network/);
@@ -121,7 +124,7 @@ export default request({ run: async () => call(send, { text: JSON.stringify(awai
 
   test('a capability outside the agent\'s groups is refused', async () => {
     agent.groups = ['act'];
-    const run = await session.collect(agent.name, agent.name, 'caps/secret/shares', undefined);
+    const run = await runtime.collect(agent.name, agent.name, 'caps/secret/shares', undefined);
     assert.match(String(run.error), /isn't available/);
     assert.equal(run.taint.caps.size, 0);
   });
@@ -133,7 +136,7 @@ describe('imports', () => {
     await mkdir(home, { recursive: true });
     await writeFile(join(home, 'helper.ts'), 'export const two = 2;');
     await program('uses-helper', `import { request } from 'a-jit'; import { two } from './helper';\nexport default request({ run: async () => two });`);
-    const run = await session.collect(ROOT, agent.name, 'uses-helper', undefined);
+    const run = await runtime.collect(ROOT, agent.name, 'uses-helper', undefined);
     assert.deepEqual(run.values, [2]);
   });
 
@@ -148,7 +151,7 @@ describe('imports', () => {
 describe('time limits', () => {
   test('a request that gives nothing in time is flagged, even if it ignores its signal', async () => {
     const started = Date.now();
-    const run = await session.collect(agent.name, agent.name, 'caps/slow/thing', undefined, 10, 300);
+    const run = await runtime.collect(agent.name, agent.name, 'caps/slow/thing', undefined, 10, 300);
     assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
     assert.equal(run.timedOut, true);
     assert.deepEqual(run.values, []);
@@ -161,7 +164,7 @@ describe('time limits', () => {
       `import { stream, sleep } from 'a-jit';
 export default stream({ run: async function* () { for (let i = 0; ; i++) { await sleep(1); yield i; } } });`,
     );
-    const run = await session.collect(ROOT, agent.name, 'ticks', undefined, 500, 10_000);
+    const run = await runtime.collect(ROOT, agent.name, 'ticks', undefined, 500, 10_000);
     assert.equal(run.error, undefined);
     assert.equal(run.values.length, 500);
     assert.equal(run.values[499], 499);

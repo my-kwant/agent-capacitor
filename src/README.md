@@ -12,23 +12,27 @@ Without `AJIT_MODEL` it uses a scripted stand-in model that knows a few requests
 
 Type a message and the right agent picks it up, or address one with `@name`. `help` lists the commands. Ctrl+Space turns on the microphone: pause to send. It needs a local Whisper server at `AJIT_STT_URL` (default `http://127.0.0.1:8178/inference`, whisper.cpp).
 
-The kernel lives in [`packages/core`](../packages/core) (`@ajit/core`); this folder is the app around it. Capabilities are in [`caps/`](../caps).
+The kernel is [`packages/core`](../packages/core) (`@ajit/core`), the agents [`packages/agents`](../packages/agents) (`@ajit/agents`), and what the page and server exchange [`packages/protocol`](../packages/protocol). This folder is the app around them. Capabilities are in [`caps/`](../caps).
 
 | Path | What it is |
 |---|---|
 | `packages/core/src/define.ts` | `request` / `stream` / `event`: one contract for capabilities and programs. Capabilities import it as `@ajit/core/define`. |
 | `packages/core/src/registry.ts` | Loads `caps/`, and slices out the zod source agents read |
-| `packages/core/src/programs.ts` | Saves a program to the agent's home, typechecks programs and views with tsc, bundles programs with zod. `configure({ caps, homes })` says where both live. |
+| `packages/core/src/programs.ts` | Saves, typechecks and bundles programs and views. `configure({ caps, homes })` says where both live. |
 | `packages/core/src/sandbox/` | Runs a program in QuickJS; capabilities are reached through a host object |
-| `packages/core/src/session.ts` | Agents, policy, taint, prompts, and where output may go |
-| `packages/core/test/` | The kernel's guarantees: approvals, taint, imports, time limits |
+| `packages/core/src/runtime.ts` | `Runtime`: agents, policy, taint and runs. Reaches the user through `RuntimeUi`. |
+| `packages/agents/src/agent.ts` | The agent's prompt and its four tools: `run_program`, `write_program`, `show_view`, `ask`. Reaches the user through `Surface`. |
+| `packages/agents/src/router.ts` | Picks the agent for a message without `@` |
+| `packages/agents/src/openai.ts` | Any OpenAI-compatible model |
+| `packages/agents/src/views.ts` | Compiles a view to a sandboxed iframe |
+| `packages/protocol/src/index.ts` | `PageEvent` and the request bodies |
 | `caps/<group>/<name>.ts` | The developer's capabilities |
-| `agent.ts` | The agent's prompt and its four tools: `run_program`, `write_program`, `show_view`, `ask` |
-| `router.ts` | Picks the agent for a message without `@` |
-| `views.ts` | Compiles a view to a sandboxed iframe |
-| `voice.js` | The pause rules and spoken answers |
-| `server.ts`, `page.html` | The terminal page, its commands, and one queue per agent |
-| `models.ts` | The OpenAI-compatible model and the scripted one |
+| `main.ts` | Wires everything together |
+| `terminal.ts` | The event log, prompts and live views; implements `Surface` and `RuntimeUi` |
+| `conversations.ts` | Routing and one queue per agent |
+| `commands.ts` | The shell's commands |
+| `http.ts`, `page.html`, `voice.js` | The page, its event stream, and speech |
+| `scripted.ts` | The scripted stand-in model |
 
 Agent homes are written to `.proto-home/<port>/` and wiped when that port's server starts.
 

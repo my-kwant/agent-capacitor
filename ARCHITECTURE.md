@@ -20,49 +20,69 @@ never reads.
 ## Request flow
 
 ```
-page.html ──POST /input──▶ server.ts
-    ▲                        ├─ a command (create agent, ls, run, …) → handled here
-    │ SSE /events            ├─ @agent text                          → that agent's queue
-    │                        └─ anything else → router.ts route() ──→ "→ agent" + its queue
-    │                                              (no reasoning, ≤128 tokens, temp 0)
+page.html ──POST /input──▶ http.ts ──▶ commands.ts Shell
+    ▲                                   ├─ a command (create agent, ls, run, …) → handled here
+    │ SSE /events                       ├─ @agent text → conversations.send → that agent's queue
+    │                                   └─ anything else → conversations.route → router route()
+    │                                        (no reasoning, ≤128 tokens, temp 0) → "→ agent" + its queue
     │                                                   ▼
-    │                     agent.ts  converse(): model ⇄ tools, ≤16 steps;
-    │                               the calls in one reply run together
-    │      run_program  ─── "caps/x/y" or a program ──▶ session.collect ─┐
+    │                     agents: converse(runtime, surface, …): model ⇄ tools, ≤16 steps;
+    │                             the calls in one reply run together
+    │      run_program  ─── "caps/x/y" or a program ──▶ runtime.collect ─┐
     │      write_program ───────────▶ programs.ts  save → tsc            │
-    │      show_view    ─── checkView (tsc) → views.compileView          │
-    │                        → session.startView ───────────────────────┤
-    │      ask          ───────────▶ session.prompt                     │
+    │      show_view    ─── checkView (tsc) → compileView                │
+    │                        → surface.startView(values = runtime.run) ──┤
+    │      ask          ───────────▶ surface.ask                        │
     │                                                                    ▼
-    │                            session.run(who, owner, name)
+    │                            runtime.run(who, owner, name)
     │                              ├─ "caps/x/y" → invoke(cap) directly
     │                              └─ program   → bundleProgram (esbuild)
     │                                             → sandbox/quickjs.runInSandbox
     │                                                 host: open · next · close · sleep · log
     │                                                     ▼
-    │                            open(): capsFor(who) · clear() policy prompts
+    │                            open(): capsFor(who) · clear() asks through RuntimeUi
     │                                    · taint · invoke(cap.invokable)
     │                                                     ▼
-    │                            session.mayRead(taint, policy) → output | schema
-    └──────────── Session.emit(PageEvent) ◀───────────────┘
+    │                            runtime.mayRead(taint, policy) → output | schema
+    └──────────── Terminal.emit(PageEvent) ◀── RuntimeUi / Surface ◀──┘
 ```
 
 ## Modules
+
+The kernel, `@ajit/core` (`packages/core/src/`):
 
 | File | Role |
 |---|---|
 | `define.ts` | The one contract: `request` / `stream` / `event` → `Invokable`. `description` and `output` are optional for programs; without `output`, the type comes from `run`. It also declares (types only) `call`, `values`, `sleep` and `OutputOf<T>`. |
 | `invoke.ts` | Host side: turns any invokable into an `AsyncGenerator`. It parses input before `run` and each value after. |
 | `registry.ts` | Loads `caps/<group>/<name>.ts`. A text scan slices out the zod source of `input`/`output`, plus the declarations they use. `capModule` builds the stub a program imports in the sandbox, carrying the capability's real schemas. |
-| `programs.ts` | Writes a program to `.proto-home/<agent>/`, writes a per-program tsconfig whose `paths` map only granted groups, runs `tsc` (about 130 ms), adds hints to common errors, and records broken programs. `checkView` typechecks a view against the real output type of what feeds it. Bundles programs with esbuild. |
+| `programs.ts` | Writes a program to the agent's home, writes a per-program tsconfig whose `paths` map only granted groups, runs `tsc` (about 130 ms), adds hints to common errors, and records broken programs. `checkView` typechecks a view against the real output type of what feeds it. Bundles programs with esbuild, allowing imports only from `a-jit`, `zod`, `caps/*` and the home. |
 | `sandbox/quickjs.ts` | QuickJS: 128 MiB of memory, a 2 s CPU slice per entry. `Date` and `Math.random` work. Host functions (`open`, `next`, `close`, `sleep` up to 60 s, `log`) are passed in as one object, never put on `globalThis`. |
 | `sandbox/runtime.ts` | `a-jit` as seen inside QuickJS: the same factories, `call` / `values` / `sleep`, `console.log` forwarded to the user, and `start()`, which the host drives through the bundle's CJS exports. |
-| `session.ts` | All state and policy: agents, the event log, prompts, `run`, `clear` (effect and exfiltration prompts), `mayRead` (read policy), `collect`, `startView`. |
-| `agent.ts` | The system prompt (capabilities with copyable usage lines and zod source, and an "How to answer" order: direct runs, then `show_view`, then programs), the four tools, the conversation loop, and tool dispatch. `CallOptions` lets a side request set reasoning, a token cap and temperature. |
+| `runtime.ts` | `Runtime`: agents, policy and runs. `run`, `clear` (effect and exfiltration approvals), `mayRead` (read policy), `readable`, `collect` (time-limited, paused while the user is asked). It reaches the user only through `RuntimeUi`: `ask`, `show`, `say`, `log`. `HEADLESS` is a user who refuses everything, for evals. |
+
+Agents, `@ajit/agents` (`packages/agents/src/`):
+
+| File | Role |
+|---|---|
+| `agent.ts` | The system prompt (capabilities with copyable usage lines and zod source, and an "How to answer" order: direct runs, then `show_view`, then programs), the four tools, the conversation loop, and tool dispatch. It reaches the user through `Surface`: `say`, `note`, `busy`, `ask`, `startView`. Errors from runs the agent may not read go to the user only. `CallOptions` lets a side request set reasoning, a token cap and temperature. |
 | `router.ts` | Picks the agent for a message without `@`. Its prompt lists each agent and what it can do. It never sees data. |
+| `openai.ts` | An OpenAI-compatible client; passes `reasoning_effort`, `max_tokens`, `temperature` when asked. |
 | `views.ts` | Bundles agent TSX with Preact 11 into a CSP-locked `srcdoc` iframe (`default-src 'none'`). Values arrive by `postMessage`. |
-| `server.ts` | HTTP (`/`, `/events` SSE, `/input`, `/answer`), the shell commands, routing, and one message queue per agent. |
-| `models.ts` | An OpenAI-compatible client (passes `reasoning_effort`, `max_tokens`, `temperature` when asked), and a scripted model with canned flows and a word-matching router. |
+
+`@ajit/protocol` (`packages/protocol/src/index.ts`) holds `PageEvent` and the
+request bodies the page and server exchange. Types only.
+
+The app (`src/`):
+
+| File | Role |
+|---|---|
+| `main.ts` | Wires it together: configure, load caps, `Terminal`, `Runtime`, model, `Conversations`, `Shell`, HTTP. |
+| `terminal.ts` | `Terminal`: the event log every page replays, prompts (spoken answers refused where a key is needed), live views. Implements `Surface`, and `RuntimeUi` as `terminal.runtimeUi`, whose prompts alone come from "system". Agent names that could pass for it are reserved. |
+| `conversations.ts` | Routing without `@`, follow-ups to the last agent, and one queue per agent. |
+| `commands.ts` | `Shell`: the commands, and spoken lines, which are always messages. |
+| `http.ts` | `/`, `/events` SSE, `/input`, `/answer`, `/transcribe`. Decides nothing. |
+| `scripted.ts` | A scripted model with canned flows and a word-matching router, for running without one. |
 | `page.html` | The terminal page: log, JSON tree, prompts (digit keys answer the oldest open one; the rest are marked waiting), views, and the microphone. |
 | `voice.js` | Spoken input with no DOM: the pause rules, matching a spoken answer to a prompt, WAV encoding. |
 
@@ -227,15 +247,14 @@ An npm workspace, since 2026-12-12:
 
 | Path | What |
 |---|---|
-| `packages/core` (`@ajit/core`) | The kernel: `define`, `invoke`, `registry`, `programs`, `sandbox/`, `session`. No HTTP, no UI, no models. `configure({ caps, homes })` sets its two directories. Its tests (`packages/core/test/`) check the guarantees: approvals wait for the user, derived data keeps its taint, private data leaving the network asks, imports stay in the home, time limits hold. |
-| `src/` | The app: agent loop, router, models, views, server, page, voice. |
+| `packages/core` (`@ajit/core`) | The kernel: invokables, capabilities, programs, the sandbox, and `Runtime`. No HTTP, no UI, no models. `configure({ caps, homes })` sets its two directories. Its tests check the guarantees: approvals wait for the user, derived data keeps its taint, private data leaving the network asks, imports stay in the home, time limits hold. |
+| `packages/agents` (`@ajit/agents`) | The agent loop and tools, routing, the OpenAI-compatible model, compiling views. Tests: errors are redacted, the router says why it failed. |
+| `packages/protocol` (`@ajit/protocol`) | What the page and server exchange. Types only. |
+| `src/` | The app: terminal, conversations, shell, HTTP, page, voice, scripted model. Tests: the terminal's prompts and replay. |
 | `caps/` | The developer's capabilities. They import `@ajit/core/define`. |
 | `evals/` | Selection and routing evals. |
 
 Agent homes are `.proto-home/<port>/`, so two servers don't wipe each other's.
-
-The file paths in the tables above name modules by file; the kernel's now sit
-under `packages/core/src/`.
 
 ## Open issues
 
@@ -247,18 +266,16 @@ views and the scripted digest. Each has a test.
 Still open:
 - A stream that calls a mutating or external capability in a loop prompts every
   time (design open question #2).
-- `Session.history` grows without bound.
+- `Terminal`'s history grows without bound.
 - `schemaParts` takes the first `input:` after `export default`, which an
   `output` containing a field named `input` would confuse.
 - `brave/news` throws without `BRAVE_SEARCH_API_KEY`; nothing makes headlines up.
-- `session.ts` still holds the page's event log and prompts as well as policy;
-  they leave the kernel with the protocol package.
 
 ### Tidying
 
 - `invoke.ts` and `sandbox/runtime.ts` both normalize request/stream/event;
   share one dependency-free module.
-- Two names called `ROOT` (the user in `session.ts`, the repo in `main.ts`).
+
 
 ## Next
 

@@ -2,9 +2,9 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import OpenAI from 'openai';
-import { systemPrompt, TOOLS, type Listing } from '../../src/agent.ts';
+import { systemPrompt, TOOLS, type Listing } from '@ajit/agents';
 import { loadCaps, type Capability } from '@ajit/core';
-import { DEFAULT_POLICY, Session } from '@ajit/core';
+import { DEFAULT_POLICY, HEADLESS, Runtime } from '@ajit/core';
 
 const CAPS_DIR = join(import.meta.dirname, '..', '..', 'caps');
 import { fakeCaps } from './catalog.ts';
@@ -95,10 +95,10 @@ type Score = {
 
 async function ask(question: Question, size: number, listing: Listing): Promise<Score> {
   const caps = catalogFor(question, size);
-  const session = new Session(new Map(caps.map((c) => [c.name, c])));
+  const runtime = new Runtime(new Map(caps.map((c) => [c.name, c])), HEADLESS);
   const agent = { name: 'eval', groups: [...new Set(caps.map((c) => c.group))], policy: { ...DEFAULT_POLICY } };
-  session.agents.set(agent.name, agent);
-  const system = await systemPrompt(session, agent, listing);
+  runtime.agents.set(agent.name, agent);
+  const system = await systemPrompt(runtime, agent, listing);
 
   const started = Date.now();
   const base: Omit<Score, 'correct' | 'wrong' | 'missing' | 'wroteProgram' | 'noCall' | 'validInputs' | 'runs' | 'calls'> = {

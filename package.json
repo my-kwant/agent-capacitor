@@ -4,8 +4,8 @@
   "description": "a-jit: compose capabilities through agents into live UI and actions",
   "scripts": {
     "start": "tsx src/main.ts",
-    "test": "npm test -w @ajit/core && tsx --test src/*.test.ts",
-    "typecheck": "tsc -p packages/core && tsc -p src && tsc -p caps && tsc -p evals",
+    "test": "npm test --workspaces --if-present && tsx --test src/*.test.ts",
+    "typecheck": "tsc -p packages/protocol && tsc -p packages/core && tsc -p packages/agents && tsc -p src && tsc -p caps && tsc -p evals",
     "eval:selection": "tsx evals/selection/run.ts",
     "eval:routing": "tsx evals/routing/run.ts"
   },
@@ -19,10 +19,9 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
+    "@ajit/agents": "*",
     "@ajit/core": "*",
-    "esbuild": "^0.28.2",
-    "openai": "^7.32.0",
-    "preact": "^11.0.1",
+    "@ajit/protocol": "*",
     "systeminformation": "^5.33.34",
     "zod": "^4.6.5"
   },
