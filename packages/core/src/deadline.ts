@@ -84,6 +84,19 @@ export function withLimit(state: DeadlineState, newLimitMs: number, now: number)
   }
 }
 
+/** How long is left at `now`; 0 once finished. */
+export function remainingAt(state: DeadlineState, now: number): number {
+  switch (state.kind) {
+    case 'idle':
+    case 'paused':
+      return state.remainingMs;
+    case 'counting':
+      return state.remainingMs - (now - state.countingSince);
+    case 'finished':
+      return 0;
+  }
+}
+
 export function finished(state: DeadlineState): DeadlineState {
   return { kind: 'finished', limitMs: state.limitMs };
 }
@@ -117,6 +130,13 @@ export class Deadline {
 
   changeLimit(newLimitMs: number) {
     this.moveTo(withLimit(this.state, newLimitMs, Date.now()));
+  }
+
+  /** Leaves exactly `ms` from now, however much was left before. */
+  leave(ms: number) {
+    const now = Date.now();
+    const limitMs = this.state.limitMs - remainingAt(this.state, now) + ms;
+    this.moveTo(withLimit(this.state, limitMs, now));
   }
 
   /** Pauses the deadline until `waiting` settles. */

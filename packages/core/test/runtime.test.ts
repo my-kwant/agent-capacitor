@@ -254,16 +254,25 @@ describe('plain functions', () => {
     assert.deepEqual((await runtime.collect({ who: ROOT, owner: agent.name, name: 'sym', input: { symbols: ['A', 'B'] } })).values, [2]);
   });
 
-  test('a run gets the limit for what it gives: one value is waited for, a stream is sampled', async () => {
+  test('a run waits as long for a stream\'s first value as for one value, then samples it', async () => {
     const limit = { one: 3000, many: 150 };
     await program('slow-one', `import { sleep } from 'a-jit';\nexport default async function () { await sleep(400); return 1; }`);
     await program('slow-many', `import { sleep } from 'a-jit';\nexport default async function* () { await sleep(400); yield 1; }`);
-    const one = await runtime.collect({ who: ROOT, owner: agent.name, name: 'slow-one', maxValues: 10, limit: limit });
+    const one = await runtime.collect({ who: ROOT, owner: agent.name, name: 'slow-one', maxValues: 10, limit });
     assert.deepEqual([one.values, one.ending.kind, one.limit], [[1], 'complete', 3000]);
-    const many = await runtime.collect({ who: ROOT, owner: agent.name, name: 'slow-many', maxValues: 10, limit: limit });
-    assert.deepEqual([many.values, many.ending.kind, many.limit], [[], 'timed-out', 150]);
-    assert.equal((await runtime.collect({ who: ROOT, owner: agent.name, name: 'caps/live/ticks', maxValues: 1, limit: limit })).limit, 150);
-    assert.equal((await runtime.collect({ who: ROOT, owner: agent.name, name: 'caps/secret/shares', maxValues: 1, limit: limit })).limit, 3000);
+    // A first value later than the sampling window still arrives: a reduced stream gives its one value late.
+    const many = await runtime.collect({ who: ROOT, owner: agent.name, name: 'slow-many', maxValues: 10, limit });
+    assert.deepEqual([many.values, many.ending.kind], [[1], 'complete']);
+
+    // A stream that keeps giving is cut off `many` after its first value.
+    const started = Date.now();
+    const ticks = await runtime.collect({ who: ROOT, owner: agent.name, name: 'caps/live/ticks', maxValues: 1000, limit });
+    assert.equal(ticks.ending.kind, 'timed-out');
+    assert.ok(ticks.values.length > 3 && Date.now() - started < 1000, `${ticks.values.length} values in ${Date.now() - started} ms`);
+
+    // With no value within `one`, it times out at `one`.
+    const late = await runtime.collect({ who: ROOT, owner: agent.name, name: 'slow-many', maxValues: 10, limit: { one: 200, many: 50 } });
+    assert.deepEqual([late.values, late.ending.kind, late.limit], [[], 'timed-out', 200]);
   });
 
   test('a run reports the schemas it declares, printed from the schemas', async () => {
