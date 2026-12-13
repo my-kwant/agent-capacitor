@@ -53,9 +53,9 @@ describe('agent', () => {
       agent.name,
       agent.groups,
       'leak',
-      `import { request, call } from 'a-jit';
+      `import { call } from 'a-jit';
 import shares from 'caps/secret/shares';
-export default request({ run: async () => { throw new Error('LEAK ' + JSON.stringify(await call(shares))); } });`,
+export default async () => { throw new Error('LEAK ' + JSON.stringify(await call(shares))); };`,
     );
     assert.ok(saved.ok, saved.ok ? '' : saved.errors);
     const result = await toolResult(runtime, surface, agent, 'run_program', { name: 'leak' });

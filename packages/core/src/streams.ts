@@ -17,15 +17,12 @@ export { valuesOf } from './invoke.ts';
 //   3. `valuesOf` (in invoke.ts) turns it back into the async iterable the
 //      runtime and the sandbox consume, unsubscribing when its signal aborts.
 
-/**
- * Runs `invokable` once per subscriber. Unsubscribing aborts the run. With
- * `expectMany`, a run that gives one value fails (see invoke).
- */
-export function observe(invokable: Invokable, input: unknown, expectMany?: boolean): Observable<unknown> {
+/** Runs `invokable` once per subscriber. Unsubscribing aborts the run. */
+export function observe(invokable: Invokable, input: unknown): Observable<unknown> {
   return new Observable<unknown>((subscriber) => {
     const controller = new AbortController();
     const pump = async () => {
-      for await (const value of invoke(invokable, input, controller.signal, undefined, expectMany)) {
+      for await (const value of invoke(invokable, input, controller.signal)) {
         subscriber.next(value);
       }
       subscriber.complete();
@@ -49,16 +46,16 @@ export class SharedRuns {
   }
 
   open(cap: Capability, input: unknown): Observable<unknown> {
-    const { name, invokable, many } = cap;
+    const { name, invokable } = cap;
     const key = isShareable(invokable) ? keyOf(name, invokable, input) : undefined;
     if (key === undefined) {
-      return observe(invokable, input, many);
+      return observe(invokable, input);
     }
     const running = this.runs.get(key);
     if (running) {
       return running;
     }
-    const shared = observe(invokable, input, many).pipe(
+    const shared = observe(invokable, input).pipe(
       finalize(() => this.runs.delete(key)),
       share({
         connector: () => new ReplaySubject<unknown>(1),

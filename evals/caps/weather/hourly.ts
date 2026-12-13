@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { capability } from '@ajit/core/define';
+import { request } from '@ajit/core/define';
 import { HOURS } from '../_data.ts';
 
 const Hour = z.object({
@@ -10,7 +10,7 @@ const Hour = z.object({
   rainChancePercent: z.number().nullable(),
 });
 
-export default capability({
+export default request({
   description: 'Hourly weather forecast for a location. hours[0] is the current hour and the rest are upcoming. Never includes past hours.',
   effect: 'none',
   external: true,

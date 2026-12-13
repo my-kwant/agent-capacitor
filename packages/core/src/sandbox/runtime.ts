@@ -5,7 +5,7 @@
 // The host hands its functions to `start`, which keeps them in this module's
 // scope. Nothing is on globalThis, so a program can't reach or replace them.
 
-import { fromEmitter, type Invokable, type Subscribable } from '../define.ts';
+import type { Invokable, Subscribable } from '../define.ts';
 import { invoke } from '../invoke.ts';
 import { zodSource } from '../zod-source.ts';
 
@@ -31,16 +31,17 @@ type ProgramInvokable = {
   __cap?: string;
 };
 
-/** Whether it gives one value or many follows from what `run` returns, as on the host. */
-export function capability(config: any): ProgramInvokable {
-  return { effect: 'none', sensitive: false, external: true, ...config };
+/** As on the host: `gives` says whether `run` returns a promise or an async iterable. */
+export function capability(definition: any): ProgramInvokable {
+  return { effect: 'none', sensitive: false, external: true, ...definition };
 }
 
-export const request = capability;
-export const stream = capability;
+export function request(definition: any): ProgramInvokable {
+  return capability({ ...definition, gives: 'one' });
+}
 
-export function event(config: any): ProgramInvokable {
-  return capability({ ...config, run: fromEmitter(config.run) });
+export function stream(definition: any): ProgramInvokable {
+  return capability({ ...definition, gives: 'many' });
 }
 
 /**

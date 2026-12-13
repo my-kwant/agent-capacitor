@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import { capability } from '@ajit/core/define';
 
-/** Not async, yet returns a promise: the loader takes it for many values, and the run says why it isn't. */
+/** Says it gives many, yet run returns a promise: the run says why it fails. */
 export default capability({
-  description: 'A plain function returning a promise',
+  description: 'A capability whose gives does not match its run',
   external: false,
   output: z.object({ ok: z.boolean() }),
-  run: () => Promise.resolve({ ok: true }),
+  gives: 'many',
+  run: (async () => ({ ok: true })) as never,
 });

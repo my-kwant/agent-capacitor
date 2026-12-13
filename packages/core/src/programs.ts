@@ -8,7 +8,7 @@ import * as esbuild from 'esbuild';
 import { capModule, type Capability } from './registry.ts';
 
 // Programs are .ts files in an agent's home, written with the same
-// request/stream/event as capabilities. They import "a-jit", "zod", and
+// capability() as capabilities, or as plain functions. They import "a-jit", "zod", and
 // capabilities as "caps/<group>/<name>".
 
 const HERE = dirname(fileURLToPath(import.meta.url));

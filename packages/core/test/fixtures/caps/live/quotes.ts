@@ -1,22 +1,24 @@
-import { Observable } from 'rxjs';
+import { setTimeout as wait } from 'node:timers/promises';
 import { z } from 'zod';
-import { capability } from '@ajit/core/define';
+import { stream } from '@ajit/core/define';
 
-/** Open subscriptions, so a test can see the teardown happen. */
+/** Open runs, so a test can see the cleanup happen. */
 const open = ((globalThis as { __quotesOpen?: { count: number } }).__quotesOpen ??= { count: 0 });
 
-export default capability({
-  description: 'Prices every 10 ms, from an Observable',
+/** Polls with a wait that the signal cuts short: the abort ends it at once. */
+export default stream({
+  description: 'Prices every 10 ms, polled',
   external: false,
   output: z.object({ price: z.number() }),
-  run: () =>
-    new Observable<{ price: number }>((subscriber) => {
-      open.count++;
-      let price = 100;
-      const timer = setInterval(() => subscriber.next({ price: price++ }), 10);
-      return () => {
-        clearInterval(timer);
-        open.count--;
-      };
-    }),
+  run: async function* (_, { signal }) {
+    open.count++;
+    try {
+      for (let price = 100; ; price++) {
+        yield { price };
+        await wait(10, undefined, { signal });
+      }
+    } finally {
+      open.count--;
+    }
+  },
 });

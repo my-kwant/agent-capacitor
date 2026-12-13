@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import { capability } from '@ajit/core/define';
+import { request } from '@ajit/core/define';
 import { QUOTES } from '../_data.ts';
 
-export default capability({
+export default request({
   description: 'Latest price of a stock or ETF',
   external: true, // the symbol is sent to the market data provider
   input: z.object({ symbol: z.string().min(1).max(10).describe('Ticker, such as "AAPL"') }),
