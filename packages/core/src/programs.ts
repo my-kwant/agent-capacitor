@@ -245,7 +245,19 @@ function withHints(errors: string): string {
 }
 
 /** Bundles a saved program, with zod and the sandbox runtime, into one script for QuickJS. */
-export async function bundleProgram(agent: string, name: string, caps: ReadonlyMap<string, Capability>): Promise<string> {
+/**
+ * How agents write programs that give values over time: async generators, or
+ * RxJS Observables. With "rxjs", programs may import "rxjs" and the sandbox
+ * gets the timers its time operators need.
+ */
+export type ProgramStyle = 'generators' | 'rxjs';
+
+export async function bundleProgram(
+  agent: string,
+  name: string,
+  caps: ReadonlyMap<string, Capability>,
+  style: ProgramStyle = 'generators',
+): Promise<string> {
   const entry = programPath(agent, name);
   const home = join(dirs().homes, agent) + sep;
 
@@ -266,7 +278,7 @@ export async function bundleProgram(agent: string, name: string, caps: ReadonlyM
         const cap = caps.get(capName);
         // An unknown or ungranted capability still loads; the host refuses it when the program calls it.
         const schemas = cap?.schemas ?? {};
-        return { contents: capModule(capName, schemas), resolveDir: HERE, loader: 'js' };
+        return { contents: capModule(capName, schemas, cap?.many ?? false), resolveDir: HERE, loader: 'js' };
       });
 
       // Anything else a program imports must be zod or a file in its own home. Without this, a
@@ -279,7 +291,8 @@ export async function bundleProgram(agent: string, name: string, caps: ReadonlyM
           return undefined;
         }
         const isZod = /^zod(\/|$)/.test(args.path);
-        if (isZod) {
+        const isRxjs = style === 'rxjs' && /^rxjs(\/|$)/.test(args.path);
+        if (isZod || isRxjs) {
           return undefined;
         }
         const isRelative = args.path.startsWith('.');
@@ -289,7 +302,8 @@ export async function bundleProgram(agent: string, name: string, caps: ReadonlyM
             return undefined;
           }
         }
-        const message = `A program can import only "a-jit", "zod", "caps/<group>/<name>" and files in its own home, not "${args.path}".`;
+        const allowed = style === 'rxjs' ? '"a-jit", "zod", "rxjs"' : '"a-jit", "zod"';
+        const message = `A program can import only ${allowed}, "caps/<group>/<name>" and files in its own home, not "${args.path}".`;
         return { errors: [{ text: message }] };
       });
     },
@@ -298,7 +312,7 @@ export async function bundleProgram(agent: string, name: string, caps: ReadonlyM
     stdin: {
       // The exports are what the host gets back from evaluating the bundle.
       // The whole module, so the runtime sees `default` and an optional `input` schema.
-      contents: `export { start } from 'a-jit'; import * as program from ${JSON.stringify(entry)}; export { program };`,
+      contents: `export { start } from 'a-jit';${style === 'rxjs' ? ` import { installTimers } from 'a-jit'; installTimers();` : ''} import * as program from ${JSON.stringify(entry)}; export { program };`,
       resolveDir: HERE,
       loader: 'ts',
     },

@@ -1,4 +1,4 @@
-import type { Agent, Capability, Runtime } from '@ajit/core';
+import type { Agent, Capability, ProgramStyle, Runtime } from '@ajit/core';
 import { DEFAULT_VIEWS, viewModules, type ViewSetup } from './views.ts';
 
 // What an agent is told: how to answer, how to write programs and views, and
@@ -12,12 +12,13 @@ export type Listing = 'full' | 'slim';
 
 export async function systemPrompt(runtime: Runtime, agent: Agent, listingStyle: Listing = 'full', views: ViewSetup = DEFAULT_VIEWS): Promise<string> {
   const caps = runtime.capsFor(agent.name);
-  const entries = caps.map((cap) => describeCapability(cap, listingStyle));
+  const style = runtime.programStyle;
+  const entries = caps.map((cap) => describeCapability(cap, listingStyle, style));
   let listing = entries.join('\n\n');
   if (!listing) {
     listing = '(none: ask root to add groups)';
   }
-  return `${INSTRUCTIONS(agent.name, views)}
+  return `${INSTRUCTIONS(agent.name, views, style)}
 
 ## Your capabilities
 ${listing}
@@ -25,7 +26,7 @@ ${listing}
 Keep replies short.`;
 }
 
-function describeCapability(cap: Capability, listingStyle: Listing): string {
+function describeCapability(cap: Capability, listingStyle: Listing, style: ProgramStyle): string {
   const { effect, sensitive, external, description } = cap.invokable;
   const flags: string[] = [cap.many ? 'stream' : 'request'];
   if (effect !== 'none') {
@@ -38,7 +39,7 @@ function describeCapability(cap: Capability, listingStyle: Listing): string {
     flags.push('external');
   }
   const flagText = flags.join(', ');
-  const capUsage = usage(cap);
+  const capUsage = usage(cap, style);
 
   if (listingStyle === 'slim') {
     const directRunLine = capUsage.split('\n')[1];
@@ -72,7 +73,7 @@ function requiredFields(cap: Capability): string[] | undefined {
 }
 
 /** How to import and call a capability, ready to copy. */
-function usage(cap: Capability): string {
+function usage(cap: Capability, style: ProgramStyle): string {
   const name = importName(cap);
   const fields = requiredFields(cap);
   const takesInput = fields !== undefined;
@@ -88,6 +89,9 @@ function usage(cap: Capability): string {
   }
 
   let useInProgram = `for await (const value of ${callExpression}) { … }`;
+  if (style === 'rxjs') {
+    useInProgram = `from(${callExpression}).pipe(…)`;
+  }
   if (!cap.many) {
     useInProgram = `const value = await ${callExpression};`;
   }
@@ -99,7 +103,7 @@ function usage(cap: Capability): string {
   return `// run directly:\n${directRun}\n// in a program:\nimport ${name} from 'caps/${cap.name}';\n${useInProgram}`;
 }
 
-const INSTRUCTIONS = (agentName: string, views: ViewSetup) => `You are "${agentName}", an agent in a-jit. The user is root and talks to you in a terminal-style page.
+const INSTRUCTIONS = (agentName: string, views: ViewSetup, style: ProgramStyle) => `You are "${agentName}", an agent in a-jit. The user is root and talks to you in a terminal-style page.
 
 You reach the world through capabilities, listed at the end. Run one directly with run_program, naming it "caps/<group>/<name>".
 
@@ -121,7 +125,52 @@ Policy decides whether a program's output comes back to you. When it does, answe
 ## Choosing an answer
 Answer in prose when the user asks a question and you can read the data. Use show_view when they ask to show, watch or monitor something, when the data is live, or when it is withheld and a view would present it better.
 
-## Programs
+${programsSection(style)}Rules that prevent most type errors:
+- Call capabilities exactly as shown under each one below. One with no input is called with no argument: \`hostTelemetry()\`.
+- To check a program's input when it runs, also export it as zod and destructure the parameter: \`export const input = z.object({ symbols: z.array(z.string()) });\` then \`export default async function ({ symbols }: z.infer<typeof input>)\`.
+- Never retype a capability's schema. Reuse it: \`z.infer<typeof x.output>\`, \`z.array(x.output)\`, \`x.output.shape.field\`.
+- Never write a program that only forwards one capability: run it, or give show_view \`"caps/<group>/<name>"\`.
+- write_program must succeed before you run or show that program.
+
+## Views
+A view is TSX with a default-exported React component, typechecked against what its program or capability gives. Always type its props as \`ViewProps\`, a global type already declared for you from the real output type: { values, latest, status, error } are every value so far, the latest one (undefined until the first), and "loading" | "open" | "done" | "error".
+\`\`\`tsx
+export default function View({ latest, values }: ViewProps) {
+  if (!latest) return <div>loading…</div>;
+  return <div>{/* use latest's real fields; the typecheck tells you if one is wrong */}</div>;
+}
+\`\`\`
+${viewRules(views)}`;
+
+/**
+ * What a program is and may import. "generators" is the section every eval
+ * before 2026-12-14 measured; "rxjs" says the same with Observables, its
+ * examples doing the same things.
+ */
+function programsSection(style: ProgramStyle): string {
+  if (style === 'rxjs') {
+    return `## Programs
+A program is a TypeScript module. Its default export is an async function that returns one value, or, for something live, a function that returns an RxJS Observable of values over time. Capabilities are functions: import one as "caps/<group>/<name>" and call it. A request returns a promise of its value; a stream returns an async iterable of its values. RxJS takes either anywhere it takes an Observable, e.g. \`from(x())\`. Every call is checked against your policy as it runs.
+\`\`\`ts
+import finnapiQuote from 'caps/finnapi/quote';
+
+export default async function ({ symbols }: { symbols: string[] }) {
+  const prices = [];
+  for (const symbol of symbols) prices.push(await finnapiQuote({ symbol }));
+  return { prices };
+}
+\`\`\`
+\`\`\`ts
+import { from, map } from 'rxjs';
+import hostTelemetry from 'caps/host/telemetry';
+
+export default () => from(hostTelemetry()).pipe(map((t) => ({ load: t.cpu.loadPercent, memory: t.memory.usedPercent })));
+\`\`\`
+You can import capabilities, "zod", "rxjs", files in your own home, and \`sleep\` from "a-jit". The sandbox is plain JavaScript (QuickJS): \`Date\`, \`Math\`, \`JSON\` and \`console.log\` work (logs show on the user's screen, not to you), and RxJS's time operators (\`interval\`, \`timer\`, \`debounceTime\`) work; there is no network, \`fetch\` or \`Intl\`. Return the Observable: never subscribe in a program, the runtime does.
+
+`;
+  }
+  return `## Programs
 A program is a TypeScript module. Its default export is an async function that returns one value, or an async generator function (\`async function*\`) that yields values over time, for something live. Capabilities are functions: import one as "caps/<group>/<name>" and call it. A request returns a promise of its value; a stream gives its values to \`for await\`. Every call is checked against your policy as it runs.
 \`\`\`ts
 import finnapiQuote from 'caps/finnapi/quote';
@@ -141,22 +190,8 @@ export default async function* () {
 \`\`\`
 You can import capabilities, "zod", files in your own home, and \`sleep\` from "a-jit". The sandbox is plain JavaScript (QuickJS): \`Date\`, \`Math\`, \`JSON\` and \`console.log\` work (logs show on the user's screen, not to you); there is no network, \`fetch\`, \`setTimeout\` or \`Intl\`. Wait with \`await sleep(ms)\`.
 
-Rules that prevent most type errors:
-- Call capabilities exactly as shown under each one below. One with no input is called with no argument: \`hostTelemetry()\`.
-- To check a program's input when it runs, also export it as zod and destructure the parameter: \`export const input = z.object({ symbols: z.array(z.string()) });\` then \`export default async function ({ symbols }: z.infer<typeof input>)\`.
-- Never retype a capability's schema. Reuse it: \`z.infer<typeof x.output>\`, \`z.array(x.output)\`, \`x.output.shape.field\`.
-- Never write a program that only forwards one capability: run it, or give show_view \`"caps/<group>/<name>"\`.
-- write_program must succeed before you run or show that program.
-
-## Views
-A view is TSX with a default-exported React component, typechecked against what its program or capability gives. Always type its props as \`ViewProps\`, a global type already declared for you from the real output type: { values, latest, status, error } are every value so far, the latest one (undefined until the first), and "loading" | "open" | "done" | "error".
-\`\`\`tsx
-export default function View({ latest, values }: ViewProps) {
-  if (!latest) return <div>loading…</div>;
-  return <div>{/* use latest's real fields; the typecheck tells you if one is wrong */}</div>;
+`;
 }
-\`\`\`
-${viewRules(views)}`;
 
 /**
  * What a view may import and how to style it. With the default setup this is

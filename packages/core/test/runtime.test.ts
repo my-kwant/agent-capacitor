@@ -417,3 +417,42 @@ export default async function () {
     assert.deepEqual(run.values, [{ price: 100 }, { price: 101 }]);
   });
 });
+
+describe('RxJS programs', () => {
+  test('a program may return an Observable over capabilities', async () => {
+    runtime.programStyle = 'rxjs';
+    await program(
+      'merged',
+      `import { combineLatest, map, take } from 'rxjs';
+import ticks from 'caps/live/ticks';
+import quotes from 'caps/live/quotes';
+export default () => combineLatest({ tick: ticks(), quote: quotes() }).pipe(map(({ tick, quote }) => tick.n + quote.price), take(3));`,
+    );
+    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'merged', maxValues: 5 });
+    assert.equal(run.ending.kind, 'complete', String(failureOf(run)));
+    assert.equal(run.values.length, 3);
+    assert.ok(run.values.every((value) => typeof value === 'number'));
+  });
+
+  test('time operators work: the sandbox has timers in RxJS mode', async () => {
+    runtime.programStyle = 'rxjs';
+    await program('counted', `import { interval, map, take } from 'rxjs';\nexport default () => interval(10).pipe(map((n) => n * 2), take(3));`);
+    const run = await runtime.collect({ who: ROOT, owner: agent.name, name: 'counted', maxValues: 5 });
+    assert.deepEqual(run.values, [0, 2, 4]);
+  });
+
+  test('a request capability is a promise RxJS reads as one value', async () => {
+    runtime.programStyle = 'rxjs';
+    await program('share-count', `import { from, map } from 'rxjs';\nimport shares from 'caps/secret/shares';\nexport default () => from(shares()).pipe(map((s) => s.shares.length));`);
+    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'share-count', maxValues: 5 });
+    assert.deepEqual(run.values, [2]);
+    assert.equal(run.taint.sensitive, true);
+  });
+
+  test('with generators, a program may not import RxJS', async () => {
+    await program('rx-anyway', `import { of } from 'rxjs';\nexport default () => of(1);`);
+    const run = await runtime.collect({ who: ROOT, owner: agent.name, name: 'rx-anyway' });
+    assert.equal(run.ending.kind, 'failed');
+    assert.match(String(failureOf(run)), /can import only "a-jit", "zod", "caps/);
+  });
+});

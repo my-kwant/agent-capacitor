@@ -94,12 +94,12 @@ function joinSchemas(schemas: Schemas): string {
 
 /**
  * The module a program gets for `import x from "caps/<group>/<name>"` inside
- * the sandbox: a function that calls the host, giving a handle to await or
- * iterate (see __cap), carrying the capability's zod schemas, from
+ * the sandbox: a function that calls the host (async for one value, an async
+ * generator for many), carrying the capability's zod schemas, from
  * the same source the agent reads, so a program can reuse them (`x.output`,
  * `z.array(x.output)`).
  */
-export function capModule(name: string, schemas: Schemas): string {
+export function capModule(name: string, schemas: Schemas, many: boolean): string {
   const fields: string[] = [];
   if (schemas.input) {
     fields.push(`input: ${schemas.input}`);
@@ -108,5 +108,5 @@ export function capModule(name: string, schemas: Schemas): string {
 
   return `import { z } from 'zod';
 import { __cap } from 'a-jit';
-export default __cap(${JSON.stringify(name)}, { ${fields.join(', ')} });`;
+export default __cap(${JSON.stringify(name)}, ${many}, { ${fields.join(', ')} });`;
 }

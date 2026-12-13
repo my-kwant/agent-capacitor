@@ -45,27 +45,15 @@ export function event(config: any): ProgramInvokable {
 
 /**
  * Made by the bundler for `import x from "caps/<group>/<name>"`: the
- * capability as a function. A call gives a handle that is both awaited, for
- * its first value, and iterated, for every value; the program's types say
- * which the capability gives, so the bundle needn't know. Nothing runs until
- * it is awaited or iterated. It keeps its real schemas for reuse, and works
- * with `call` and `values` too. The host validates values, so they aren't
- * parsed again here.
+ * capability as a function. One that gives one value returns a promise of it;
+ * one that gives many returns an async generator, as the program's types say.
+ * Never both in one object: RxJS's `from()` takes anything with `then` for a
+ * promise, and would read one value of a stream. It keeps its real schemas
+ * for reuse, and works with `call` and `values` too. The host validates
+ * values, so they aren't parsed again here.
  */
-export function __cap(name: string, schemas: { input?: Schema; output: Schema }) {
-  // Everything a Promise offers, as the types promise one: then, catch, finally.
-  const fn = (input?: unknown) => ({
-    [Symbol.asyncIterator]: () => fromHost(name, input),
-    then(resolve?: (value: unknown) => unknown, reject?: (error: unknown) => unknown) {
-      return firstFromHost(name, input).then(resolve, reject);
-    },
-    catch(reject?: (error: unknown) => unknown) {
-      return firstFromHost(name, input).catch(reject);
-    },
-    finally(settled?: () => void) {
-      return firstFromHost(name, input).finally(settled);
-    },
-  });
+export function __cap(name: string, many: boolean, schemas: { input?: Schema; output: Schema }) {
+  const fn = many ? (input?: unknown) => fromHost(name, input) : (input?: unknown) => firstFromHost(name, input);
   return Object.assign(fn, schemas, { __cap: name });
 }
 
@@ -129,6 +117,52 @@ export function values(invokable: ProgramInvokable, input?: unknown, onKind?: On
     return plain(invokable, input, onKind);
   }
   return local(invokable, input, onKind);
+}
+
+/**
+ * Gives the program setTimeout and setInterval, made of the host's sleep, for
+ * RxJS's time operators (interval, timer, debounceTime). The bundle calls it
+ * only when programs may import RxJS; otherwise the sandbox has no timers.
+ * Safe before `start`: the timers reach the host only when called.
+ */
+export function installTimers() {
+  let nextId = 1;
+  const live = new Set<number>();
+  // The host sleeps at most 60 s at a time.
+  const wait = async (ms: number) => {
+    let left = Math.max(0, ms);
+    do {
+      const step = Math.min(left, 60_000);
+      await sleep(step);
+      left -= step;
+    } while (left > 0);
+  };
+  const timers = globalThis as Record<string, unknown>;
+  timers.setTimeout = (fn: (...args: unknown[]) => void, ms = 0, ...args: unknown[]) => {
+    const id = nextId++;
+    live.add(id);
+    void wait(ms).then(() => {
+      if (live.delete(id)) {
+        fn(...args);
+      }
+    });
+    return id;
+  };
+  timers.setInterval = (fn: (...args: unknown[]) => void, ms = 0, ...args: unknown[]) => {
+    const id = nextId++;
+    live.add(id);
+    const tick = async (): Promise<void> => {
+      await wait(Math.max(1, ms));
+      if (live.has(id)) {
+        fn(...args);
+        return tick();
+      }
+    };
+    void tick();
+    return id;
+  };
+  timers.clearTimeout = (id: number) => live.delete(id);
+  timers.clearInterval = (id: number) => live.delete(id);
 }
 
 /** Waits `ms` milliseconds (at most 60 s). QuickJS has no setTimeout. */

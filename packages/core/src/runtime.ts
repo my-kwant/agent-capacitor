@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { Deadline } from './deadline.ts';
 import { SharedRuns, valuesOf } from './streams.ts';
-import { bundleProgram, isBroken, programPath } from './programs.ts';
+import { bundleProgram, isBroken, programPath, type ProgramStyle } from './programs.ts';
 import type { Capability } from './registry.ts';
 import { runInSandbox, type Shape } from './sandbox/quickjs.ts';
 
@@ -155,6 +155,8 @@ export class Runtime {
   readonly agents = new Map<string, Agent>();
   /** Capability runs that change nothing, shared by everyone reading the same input. */
   readonly shared = new SharedRuns();
+  /** How programs give values over time; "rxjs" lets them import RxJS. */
+  programStyle: ProgramStyle = 'generators';
 
   constructor(
     readonly caps: Map<string, Capability>,
@@ -217,7 +219,7 @@ export class Runtime {
     const log = (text: string) => {
       this.ui.log(who, `~/${name}.ts: ${text.slice(0, 500)}`);
     };
-    const bundle = await bundleProgram(owner, name, this.caps);
+    const bundle = await bundleProgram(owner, name, this.caps, this.programStyle);
     const host = { open: openCapability, log, ...(onStart ? { started: onStart } : {}) };
     yield* runInSandbox(bundle, input, host, signal);
   }
