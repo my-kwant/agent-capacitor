@@ -1,9 +1,8 @@
-import { readFile } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { join } from 'node:path';
 import { serve } from '@hono/node-server';
 import { AnswerBody, InputBody, type TranscribeReply } from '@ajit/protocol';
+import { buildPage, type PageBundle } from '@ajit/web/build';
 import { Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
@@ -13,13 +12,11 @@ import type { Terminal } from './terminal.ts';
 // The page, its event stream, what it sends back, and speech. Nothing here
 // decides anything: lines go to the shell, answers to the terminal.
 
-const WEB = join(import.meta.dirname, '..', '..', 'web', 'src');
-
-/** The page's files, by the path the page asks for. Nothing else on disk is served. */
-const ASSETS: Record<string, { file: string; type: string }> = {
-  '/': { file: join(WEB, 'page.html'), type: 'text/html; charset=utf-8' },
-  '/voice.js': { file: join(WEB, 'voice.js'), type: 'text/javascript; charset=utf-8' },
-  '/markdown.js': { file: join(WEB, 'markdown.js'), type: 'text/javascript; charset=utf-8' },
+/** The page's three files, by the path the page asks for. Nothing on disk is served. */
+const ASSETS: Record<string, { part: keyof PageBundle; type: string }> = {
+  '/': { part: 'html', type: 'text/html; charset=utf-8' },
+  '/app.js': { part: 'script', type: 'text/javascript; charset=utf-8' },
+  '/styles.css': { part: 'styles', type: 'text/css; charset=utf-8' },
 };
 
 /** Any Whisper server: whisper.cpp's /inference, or an OpenAI-compatible /v1/audio/transcriptions. */
@@ -100,8 +97,18 @@ export function createApp({ terminal, shell, boundPort }: { terminal: Terminal; 
   const app = new Hono();
   app.use(onlyOwnPage(boundPort));
 
+  // Bundled once, on the first request for it.
+  let page: Promise<PageBundle> | undefined;
   for (const [path, asset] of Object.entries(ASSETS)) {
-    app.get(path, async (c) => c.body(await readFile(asset.file), 200, { 'Content-Type': asset.type }));
+    app.get(path, async (c) => {
+      // A failed build is tried again on the next request.
+      page ??= buildPage().catch((err: unknown) => {
+        page = undefined;
+        throw err;
+      });
+      const bundle = await page;
+      return c.body(bundle[asset.part], 200, { 'Content-Type': asset.type });
+    });
   }
 
   app.get('/events', (c) =>

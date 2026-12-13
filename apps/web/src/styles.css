@@ -1,0 +1,64 @@
+:root { --bg: #0b0e10; --panel: #0f1214; --line: #1d2328; --dim: #6b7780; --text: #d7dde1; --root: #e6edf3; --warn: #e0af68; --bad: #e5534b; --good: #57ab5a; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; background: var(--bg); color: var(--text); font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+#app { height: 100%; display: flex; flex-direction: column; }
+#log { flex: 1; overflow-y: auto; padding: 14px 18px 8px; }
+.entry { margin: 2px 0; white-space: pre-wrap; word-break: break-word; display: flex; gap: 8px; }
+.who { flex: none; }
+.who::after { content: '>'; }
+.text { flex: 1; min-width: 0; }
+.user .who { color: var(--root); font-weight: 600; }
+.user .who::after { content: '#'; }
+.user .text { color: var(--root); }
+.system .who, .system .text { color: var(--dim); }
+.md { white-space: normal; }
+.md p, .md li, .md th, .md td { white-space: pre-wrap; }
+.md > * { margin: 0; }
+.md > * + * { margin-top: 6px; }
+.md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { font-size: inherit; color: var(--root); }
+.md strong { color: var(--root); }
+.md code { color: #a5d6a7; }
+.md pre code { color: inherit; }
+.md pre { padding: 6px 10px; background: var(--panel); border-left: 2px solid var(--line); overflow-x: auto; }
+.md ul, .md ol { padding-left: 3ch; }
+.md table { border-collapse: collapse; white-space: normal; }
+.md th, .md td { border: 1px solid var(--line); padding: 1px 8px; text-align: left; vertical-align: top; }
+.md th { color: var(--root); font-weight: 600; }
+.note { color: var(--dim); margin: 1px 0 1px 2ch; }
+.note summary { cursor: pointer; list-style: none; }
+.note summary::before { content: '· '; }
+.note pre { margin: 4px 0 6px 2ch; padding: 8px 10px; background: var(--panel); border-left: 2px solid var(--line); overflow-x: auto; color: #a9b4bc; }
+.box { margin: 6px 0 8px; border: 1px solid var(--line); background: var(--panel); }
+.box > .title { padding: 3px 10px; color: var(--dim); border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; }
+.box > .title .state { color: var(--good); }
+.box > .title .state.ended { color: var(--dim); }
+.box > .title .state.error { color: var(--bad); }
+iframe { display: block; width: 100%; border: 0; height: 60px; background: var(--panel); }
+.json { padding: 6px 10px; overflow-x: auto; }
+.json details { margin-left: 2ch; } .json > details { margin-left: 0; }
+.json summary { cursor: pointer; color: var(--dim); }
+.json .k { color: #8ab4f8; } .json .s { color: #a5d6a7; } .json .n { color: #f0c674; } .json .b { color: #c792ea; }
+.json .row { margin-left: 2ch; }
+.collapsed > .json { display: none; }
+.collapsed > .title { border-bottom: 0; cursor: pointer; }
+.prompt { margin: 6px 0 8px; padding: 8px 10px; border-left: 3px solid var(--warn); background: #15130d; }
+.prompt.agent { border-left-color: #6cb6ff; background: #0d1219; }
+.prompt .head { color: var(--warn); }
+.prompt.agent .head { color: #6cb6ff; }
+.prompt pre { margin: 6px 0; color: #a9b4bc; white-space: pre-wrap; }
+.prompt .options { margin-top: 6px; display: flex; gap: 10px; flex-wrap: wrap; }
+.prompt button { font: inherit; color: var(--text); background: transparent; border: 1px solid var(--line); padding: 1px 8px; cursor: pointer; }
+.prompt button:hover { border-color: var(--dim); }
+.prompt button .key { color: var(--dim); margin-right: 4px; }
+.prompt.done button { cursor: default; opacity: .4; }
+.prompt.waiting { opacity: .55; }
+.prompt .queue { color: var(--dim); margin-left: 8px; }
+.prompt.done button.chosen { opacity: 1; border-color: var(--dim); }
+.prompt input { font: inherit; background: var(--bg); color: var(--text); border: 1px solid var(--line); padding: 2px 6px; width: 50%; }
+#status { padding: 0 18px; height: 20px; color: var(--dim); }
+#bar { display: flex; gap: 8px; padding: 8px 18px 14px; border-top: 1px solid var(--line); }
+#bar label { color: var(--root); font-weight: 600; }
+#mic { color: var(--dim); cursor: pointer; user-select: none; }
+#mic.on { color: var(--bad); }
+#mic.on.hearing { color: var(--good); }
+#input.heard { color: #a9b4bc; font-style: italic; }

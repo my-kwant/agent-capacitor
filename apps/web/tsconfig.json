@@ -1,5 +1,10 @@
 {
   "extends": "../../packages/core/tsconfig.json",
-  "include": ["test/**/*.ts"],
+  "compilerOptions": {
+    "lib": ["esnext", "dom", "dom.iterable"],
+    "jsx": "react-jsx",
+    "jsxImportSource": "react"
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx", "test/**/*.ts"],
   "exclude": []
 }

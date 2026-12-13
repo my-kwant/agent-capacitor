@@ -1,5 +1,7 @@
+import type { Option } from '@ajit/protocol';
+
 // Spoken input: the pause rules, answer matching and WAV encoding. No DOM here,
-// so the rules can be tested without a microphone; page.html wires it up.
+// so the rules can be tested without a microphone; voice/microphone.ts wires them up.
 
 /** The hard rules. Times are milliseconds of continuous silence. */
 export const RULES = {
@@ -22,11 +24,11 @@ export const RULES = {
 
 /** Words that leave a sentence unfinished. */
 const TRAILING = /(\b(and|or|but|with|to|the|a|an|of|for|then|also|versus|vs|like|about|from|in|on|at|is|are|my|um|uh|er)|,|-)\s*$/i;
-export const endsMidThought = (text) => TRAILING.test(text.trim());
+export const endsMidThought = (text: string): boolean => TRAILING.test(text.trim());
 
 /** What Whisper tends to "hear" in silence or noise. */
 const PHANTOM = /^\s*(thank you\.?|thanks( for watching)?\.?|you\.?|bye\.?|\.+|\[.*\]|\(.*\)|♪+)\s*$/i;
-export const isPhantom = (text) => !text.trim() || PHANTOM.test(text);
+export const isPhantom = (text: string): boolean => !text.trim() || PHANTOM.test(text);
 
 /**
  * Follows the loudness of each audio frame and decides when a phrase ends and
@@ -36,7 +38,18 @@ export const isPhantom = (text) => !text.trim() || PHANTOM.test(text);
  * what's there), 'countdown' (send in `remaining` ms unless speech resumes),
  * 'send', 'drop' (too short to be speech).
  */
-export function createPauses(rules = RULES) {
+export type PauseStep =
+  | { action: 'idle' | 'start' | 'speaking' | 'phrase' | 'send' | 'drop' }
+  | { action: 'countdown'; remaining: number };
+
+export type Pauses = {
+  readonly speaking: boolean;
+  setText(text: string): void;
+  reset(): void;
+  feed(rms: number, ms: number): PauseStep;
+};
+
+export function createPauses(rules = RULES): Pauses {
   let floor = 0.005; // the room's noise level, learnt as we go
   let speaking = false;
   let speech = 0; // ms of speech in this utterance
@@ -45,12 +58,12 @@ export function createPauses(rules = RULES) {
   let phrased = false;
   let text = ''; // the latest transcript of this utterance
 
-  return {
+  const pauses: Pauses = {
     get speaking() {
       return speaking;
     },
     /** The latest transcript, which decides between the two send pauses. */
-    setText(t) {
+    setText(t: string) {
       text = t;
     },
     reset() {
@@ -59,7 +72,7 @@ export function createPauses(rules = RULES) {
       phrased = false;
       text = '';
     },
-    feed(rms, ms) {
+    feed(rms: number, ms: number): PauseStep {
       const loud = rms > Math.max(rules.minLevel, floor * rules.aboveNoise);
       if (!loud) floor = floor * 0.95 + rms * 0.05;
 
@@ -84,7 +97,7 @@ export function createPauses(rules = RULES) {
       if (length >= rules.maxUtterance) return finish();
       if (silence < rules.phrase) return { action: 'speaking' };
       if (speech < rules.minSpeech) {
-        this.reset();
+        pauses.reset();
         return { action: 'drop' };
       }
       if (!phrased) {
@@ -96,8 +109,9 @@ export function createPauses(rules = RULES) {
       return { action: 'countdown', remaining: wait - silence };
     },
   };
+  return pauses;
 
-  function finish() {
+  function finish(): PauseStep {
     speaking = false;
     speech = silence = length = 0;
     phrased = false;
@@ -110,11 +124,11 @@ export function createPauses(rules = RULES) {
  * words aren't an answer. Only a short reply counts: "yes, and also check the
  * disks" is a message, not an approval.
  */
-export function spokenAnswer(text, options) {
+export function spokenAnswer(text: string, options: readonly Option[]): string | undefined {
   const words = text.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').trim().split(/\s+/).filter(Boolean);
   if (!words.length || words.length > 4) return undefined;
   const said = words.join(' ');
-  const has = (id) => options.some((o) => o.id === id);
+  const has = (id: string) => options.some((o) => o.id === id);
   if (/^(no|nope|deny|don t|do not|cancel|stop)\b/.test(said) && has('no')) return 'no';
   if (/\balways\b/.test(said) && has('always')) return 'always';
   if (/^(yes|yeah|yep|yup|sure|ok|okay|once|allow|go ahead|do it)\b/.test(said) && has('once')) return 'once';
@@ -122,14 +136,15 @@ export function spokenAnswer(text, options) {
   const numbers = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
   const n = said.match(/^(?:option |number |choice )?(\d|one|two|three|four|five|six|seven|eight|nine)$/);
   if (n) {
-    const i = /\d/.test(n[1]) ? Number(n[1]) - 1 : numbers.indexOf(n[1]);
+    const token = n[1]!;
+    const i = /\d/.test(token) ? Number(token) - 1 : numbers.indexOf(token);
     return options[i]?.id;
   }
   return options.find((o) => o.label.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').trim() === said)?.id;
 }
 
 /** Mono samples at any rate → 16 kHz 16-bit WAV, which every Whisper server reads. */
-export function encodeWav(samples, rate) {
+export function encodeWav(samples: Float32Array, rate: number): Blob {
   const target = 16000;
   const ratio = rate / target;
   const length = Math.floor(samples.length / ratio);
@@ -139,13 +154,13 @@ export function encodeWav(samples, rate) {
     const from = Math.floor(i * ratio);
     const to = Math.min(samples.length, Math.floor((i + 1) * ratio));
     let sum = 0;
-    for (let j = from; j < to; j++) sum += samples[j];
+    for (let j = from; j < to; j++) sum += samples[j]!;
     const v = Math.max(-1, Math.min(1, sum / Math.max(1, to - from)));
     pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
   }
   const buffer = new ArrayBuffer(44 + pcm.byteLength);
   const view = new DataView(buffer);
-  const text = (offset, s) => [...s].forEach((c, i) => view.setUint8(offset + i, c.charCodeAt(0)));
+  const text = (offset: number, s: string) => [...s].forEach((c, i) => view.setUint8(offset + i, c.charCodeAt(0)));
   text(0, 'RIFF');
   view.setUint32(4, 36 + pcm.byteLength, true);
   text(8, 'WAVE');
