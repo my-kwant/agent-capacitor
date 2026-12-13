@@ -5,7 +5,7 @@
 // The host hands its functions to `start`, which keeps them in this module's
 // scope. Nothing is on globalThis, so a program can't reach or replace them.
 
-import { fromEmitter, type Invokable } from '../define.ts';
+import { fromEmitter, type Invokable, type Subscribable } from '../define.ts';
 import { invoke } from '../invoke.ts';
 import { zodSource } from '../zod-source.ts';
 
@@ -199,11 +199,23 @@ function installConsole(log: (text: string) => void) {
   (globalThis as any).console = { log: print, info: print, warn: print, error: print };
 }
 
-type ProgramModule = { default: ProgramInvokable; input?: Schema; output?: Schema };
+type ProgramModule = { default: ProgramInvokable | Subscribable<unknown>; input?: Schema; output?: Schema };
+
+/**
+ * The default export as something to run. An Observable exported as it is
+ * (`export default from(x()).pipe(…)`) runs as a plain function returning it.
+ */
+function programOf(module: ProgramModule): ProgramInvokable {
+  const exported = module.default;
+  if (typeof exported !== 'function' && typeof (exported as Subscribable<unknown>)?.subscribe === 'function') {
+    return (() => exported) as unknown as ProgramInvokable;
+  }
+  return exported as ProgramInvokable;
+}
 
 /** The schemas a program declares, as zod source ("input: …\noutput: …"), or null if none. */
 function declaredSchemaSource(module: ProgramModule): string | null {
-  const program = module.default;
+  const program = programOf(module);
   const isPlainFunction = typeof program === 'function';
   const declared = {
     input: isPlainFunction ? module.input : program.input,
@@ -236,10 +248,10 @@ export function start(module: ProgramModule, givenHost: Host, inputJson: string)
   host = givenHost;
   installConsole(givenHost.log);
 
-  const program = module.default;
-  if (program === undefined) {
+  if (module.default === undefined) {
     throw new Error('The program has no default export.');
   }
+  const program = programOf(module);
   const isPlainFunction = typeof program === 'function';
 
   const rawInput = JSON.parse(inputJson) ?? undefined;

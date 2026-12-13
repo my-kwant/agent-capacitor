@@ -37,8 +37,15 @@ export type Subscribable<T> = {
  */
 export type Gives<T> = T | Promise<T> | AsyncIterable<T> | Subscribable<T>;
 
+/**
+ * What a Subscribable emits. RxJS overloads `subscribe`, and inference reads
+ * its last, deprecated form, so the value is read from `forEach` where there
+ * is one. Only for something with `subscribe`: arrays have `forEach` too.
+ */
+type EmittedBy<S> = S extends { forEach(next: (value: infer V) => void, ...rest: any[]): unknown } ? V : S extends Subscribable<infer V> ? V : unknown;
+
 /** One value per item a run gives, or what it resolves to. */
-export type ValueOf<R> = R extends AsyncIterable<infer V> ? V : R extends Subscribable<infer V> ? V : Awaited<R>;
+export type ValueOf<R> = R extends AsyncIterable<infer V> ? V : R extends Subscribable<unknown> ? EmittedBy<R> : Awaited<R>;
 /** Whether a run giving `R` gives many values. */
 export type Many<R> = R extends AsyncIterable<unknown> | Subscribable<unknown> ? true : false;
 
@@ -176,15 +183,16 @@ type Args<T> = T extends { input?: infer I extends Schema }
       : [input: z.input<I>]
   : [input?: Record<string, never>];
 /**
- * What a capability or program gives: per value for a stream. A program
- * that is a plain function gives what it returns, or what it yields.
+ * What a capability or program gives: per value when it gives many. A program
+ * that is a plain function gives what it returns, what it yields, or what its
+ * Observable emits; one that is an Observable gives what it emits.
  */
 export type OutputOf<T> = T extends { output: infer O extends Schema }
   ? z.output<O>
-  : T extends (...args: any[]) => AsyncIterable<infer R>
-    ? R
+  : T extends Subscribable<unknown>
+    ? EmittedBy<T>
     : T extends (...args: any[]) => infer R
-      ? Awaited<R>
+      ? ValueOf<R>
       : never;
 
 /**

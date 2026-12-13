@@ -449,6 +449,21 @@ export default () => combineLatest({ tick: ticks(), quote: quotes() }).pipe(map(
     assert.equal(run.taint.sensitive, true);
   });
 
+  test('an Observable exported as it is runs, and a view of it is typed by what it emits', async () => {
+    runtime.programStyle = 'rxjs';
+    await program('bare', `import { from, map, take } from 'rxjs';\nimport ticks from 'caps/live/ticks';\nexport default from(ticks()).pipe(map((t) => ({ doubled: t.n * 2 })), take(2));`);
+    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'bare', maxValues: 5 });
+    assert.deepEqual(run.values, [{ doubled: 0 }, { doubled: 2 }]);
+    const view = await checkView(agent.name, agent.groups, 'bare', `export default function View({ latest }: ViewProps) { return <div>{latest?.doubled}</div>; }`);
+    assert.ok(view.ok, view.ok ? '' : view.errors);
+  });
+
+  test('a view of a program returning an Observable is typed by what it emits', async () => {
+    await program('emits', `import { from, map } from 'rxjs';\nimport ticks from 'caps/live/ticks';\nexport default () => from(ticks()).pipe(map((t) => ({ doubled: t.n * 2 })));`);
+    const view = await checkView(agent.name, agent.groups, 'emits', `export default function View({ latest }: ViewProps) { return <div>{latest?.doubled}</div>; }`);
+    assert.ok(view.ok, view.ok ? '' : view.errors);
+  });
+
   test('with generators, a program may not import RxJS', async () => {
     await program('rx-anyway', `import { of } from 'rxjs';\nexport default () => of(1);`);
     const run = await runtime.collect({ who: ROOT, owner: agent.name, name: 'rx-anyway' });
