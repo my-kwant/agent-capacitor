@@ -18,7 +18,7 @@ const STT_LANGUAGE = process.env.AJIT_STT_LANGUAGE;
 
 export function startHttp({ terminal, shell, port }: { terminal: Terminal; shell: Shell; port: number }): Server {
   const server = createServer(async (req, res) => {
-    const json = (status: number, value: TranscribeReply) => {
+    const sendJson = (status: number, value: TranscribeReply) => {
       res.writeHead(status, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(value));
     };
@@ -40,25 +40,36 @@ export function startHttp({ terminal, shell, port }: { terminal: Terminal; shell
       if (req.method === 'POST' && req.url === '/input') {
         const { line, spoken } = JSON.parse(await body(req)) as InputBody;
         res.writeHead(204).end();
-        await (spoken ? shell.spoken(String(line ?? '')) : shell.command(String(line ?? '')));
+        const text = String(line ?? '');
+        if (spoken) {
+          await shell.spoken(text);
+        } else {
+          await shell.command(text);
+        }
         return;
       }
       if (req.method === 'POST' && req.url === '/answer') {
         const { id, answer, spoken } = JSON.parse(await body(req)) as AnswerBody;
         const settled = terminal.answer(String(id), String(answer), Boolean(spoken));
-        return res.writeHead(settled ? 204 : 409).end();
+        const status = settled ? 204 : 409;
+        return res.writeHead(status).end();
       }
       if (req.method === 'POST' && req.url === '/transcribe') {
         try {
-          return json(200, { text: await transcribe(await bytes(req, 10_000_000)) });
+          const audio = await bytes(req, 10_000_000);
+          const text = await transcribe(audio);
+          return sendJson(200, { text });
         } catch (err) {
-          return json(502, { error: `No speech server at ${STT_URL} (${err instanceof Error ? err.message : String(err)}). Set AJIT_STT_URL.` });
+          const message = err instanceof Error ? err.message : String(err);
+          return sendJson(502, { error: `No speech server at ${STT_URL} (${message}). Set AJIT_STT_URL.` });
         }
       }
       res.writeHead(404).end();
     } catch (err) {
       console.error(err);
-      if (!res.headersSent) res.writeHead(500).end();
+      if (!res.headersSent) {
+        res.writeHead(500).end();
+      }
     }
   });
   // Said only once the port is bound; a port in use fails the start instead.
@@ -73,9 +84,14 @@ async function transcribe(audio: Buffer): Promise<string> {
   form.append('model', STT_MODEL);
   form.append('response_format', 'json');
   form.append('temperature', '0');
-  if (STT_LANGUAGE) form.append('language', STT_LANGUAGE);
+  if (STT_LANGUAGE) {
+    form.append('language', STT_LANGUAGE);
+  }
   const reply = await fetch(STT_URL, { method: 'POST', body: form, signal: AbortSignal.timeout(30_000) });
-  if (!reply.ok) throw new Error(`${reply.status} ${(await reply.text()).slice(0, 200)}`);
+  if (!reply.ok) {
+    const replyText = await reply.text();
+    throw new Error(`${reply.status} ${replyText.slice(0, 200)}`);
+  }
   const { text = '' } = (await reply.json()) as { text?: string };
   return text.replace(/\s*\n\s*/g, ' ').trim();
 }
@@ -85,7 +101,9 @@ async function bytes(req: IncomingMessage, limit: number): Promise<Buffer> {
   let size = 0;
   for await (const chunk of req as AsyncIterable<Buffer>) {
     size += chunk.length;
-    if (size > limit) throw new Error('Too large.');
+    if (size > limit) {
+      throw new Error('Too large.');
+    }
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
@@ -95,7 +113,9 @@ async function body(req: IncomingMessage): Promise<string> {
   let text = '';
   for await (const chunk of req) {
     text += chunk;
-    if (text.length > 1_000_000) throw new Error('Too large.');
+    if (text.length > 1_000_000) {
+      throw new Error('Too large.');
+    }
   }
   return text;
 }

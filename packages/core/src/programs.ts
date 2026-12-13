@@ -20,6 +20,9 @@ const MODULES = dirname(dirname(require.resolve('zod/package.json')));
 
 export const PROGRAM_NAME = /^[a-z][a-z0-9-]{0,40}$/;
 
+/** A capability's file name; "_"-prefixed helpers and .mock.ts files don't match. */
+const CAP_FILE = /^[a-z][\w-]*\.ts$/;
+
 /** Where capabilities are loaded from and where agent homes are written. The app sets both before anything runs. */
 export type Dirs = { caps: string; homes: string };
 let current: Dirs | undefined;
@@ -29,17 +32,21 @@ export function configure(next: Dirs) {
 }
 
 export function dirs(): Dirs {
-  if (!current) throw new Error('@ajit/core: call configure({ caps, homes }) first.');
+  if (!current) {
+    throw new Error('@ajit/core: call configure({ caps, homes }) first.');
+  }
   return current;
 }
 
-export const programPath = (agent: string, name: string) => join(dirs().homes, agent, `${name}.ts`);
+export function programPath(agent: string, name: string): string {
+  return join(dirs().homes, agent, `${name}.ts`);
+}
 
 /** The tsconfig for one agent's home: real types for "a-jit" and only its own groups. */
 async function writeTsconfig(agent: string, groups: readonly string[], name: string, files: string[], options: object = {}) {
   const home = join(dirs().homes, agent);
-  const rel = (path: string) => relative(home, path);
-  const paths: Record<string, string[]> = { 'a-jit': [rel(join(HERE, 'define.ts'))] };
+  const definePath = relative(home, join(HERE, 'define.ts'));
+  const paths: Record<string, string[]> = { 'a-jit': [definePath] };
   for (const group of groups) {
     await writeCapStubs(home, group);
     paths[`caps/${group}/*`] = [`./.caps/${group}/*`];
@@ -49,7 +56,7 @@ async function writeTsconfig(agent: string, groups: readonly string[], name: str
       target: 'ES2022',
       module: 'preserve',
       moduleResolution: 'bundler',
-      // The standard strict setting. Turning noImplicitAny off made `[]` a never[], which cost more turns than untyped parameters did.
+      // Fully strict: without noImplicitAny, `[]` is typed never[], which models trip over more than untyped parameters.
       strict: true,
       noEmit: true,
       skipLibCheck: true,
@@ -71,19 +78,23 @@ async function writeTsconfig(agent: string, groups: readonly string[], name: str
  * each granted group into `<home>/.caps/`.
  */
 async function writeCapStubs(home: string, group: string) {
-  const dir = join(home, '.caps', group);
-  await mkdir(dir, { recursive: true });
-  const files = (await readdir(join(dirs().caps, group)).catch(() => [])).filter((f) => /^[a-z][\w-]*\.ts$/.test(f));
-  for (const file of files) {
-    const real = relative(dir, join(dirs().caps, group, file));
-    await writeFile(
-      join(dir, file.replace(/\.ts$/, '.d.ts')),
-      `import type cap from ${JSON.stringify(real.startsWith('.') ? real : `./${real}`)};
+  const stubDir = join(home, '.caps', group);
+  await mkdir(stubDir, { recursive: true });
+  const groupDir = join(dirs().caps, group);
+  const allFiles = await readdir(groupDir).catch(() => []);
+  const capFiles = allFiles.filter((file) => CAP_FILE.test(file));
+  for (const capFile of capFiles) {
+    let importPath = relative(stubDir, join(groupDir, capFile));
+    if (!importPath.startsWith('.')) {
+      importPath = `./${importPath}`;
+    }
+    const stubPath = join(stubDir, capFile.replace(/\.ts$/, '.d.ts'));
+    const stubSource = `import type cap from ${JSON.stringify(importPath)};
 import type { CapFn } from 'a-jit';
 declare const fn: CapFn<typeof cap>;
 export default fn;
-`,
-    );
+`;
+    await writeFile(stubPath, stubSource);
   }
 }
 
@@ -91,7 +102,10 @@ export type CheckResult = { ok: true } | { ok: false; errors: string };
 
 /** Programs whose last save didn't typecheck, as "<agent>/<name>". They don't run. */
 const broken = new Set<string>();
-export const isBroken = (agent: string, name: string) => broken.has(`${agent}/${name}`);
+
+export function isBroken(agent: string, name: string): boolean {
+  return broken.has(`${agent}/${name}`);
+}
 
 /** Saves a program and typechecks the agent's home. */
 export async function saveProgram(agent: string, groups: readonly string[], name: string, source: string): Promise<CheckResult> {
@@ -100,8 +114,12 @@ export async function saveProgram(agent: string, groups: readonly string[], name
   await writeTsconfig(agent, groups, name, [`${name}.ts`]);
   await writeFile(programPath(agent, name), source);
   const result = await typecheck(home, name);
-  if (result.ok) broken.delete(`${agent}/${name}`);
-  else broken.add(`${agent}/${name}`);
+  const key = `${agent}/${name}`;
+  if (result.ok) {
+    broken.delete(key);
+  } else {
+    broken.add(key);
+  }
   return result;
 }
 
@@ -113,11 +131,14 @@ export async function checkView(agent: string, groups: readonly string[], target
   const home = join(dirs().homes, agent);
   await mkdir(home, { recursive: true });
   const name = `view.${target.replace(/\//g, '-')}`;
-  const from = target.startsWith('caps/') ? target : `./${target}.ts`;
+  let sourceImport = `./${target}.ts`;
+  if (target.startsWith('caps/')) {
+    sourceImport = target;
+  }
   await writeFile(
     join(home, `${name}.props.d.ts`),
     `import type { OutputOf } from 'a-jit';
-import type Source from ${JSON.stringify(from)};
+import type Source from ${JSON.stringify(sourceImport)};
 type Value = OutputOf<typeof Source>;
 declare global {
   /**
@@ -159,50 +180,118 @@ async function typecheck(home: string, name: string): Promise<CheckResult> {
     return { ok: true };
   } catch (err) {
     const { stdout = '', stderr = '' } = err as { stdout?: string; stderr?: string };
-    const errors = `${stdout}${stderr}`
+    const output = `${stdout}${stderr}`;
+    // TypeScript prints whole zod types; the start of each line says what is wrong.
+    const shortened = output
       .split('\n')
-      // TypeScript prints whole zod types; the start of the line says what is wrong.
-      .map((line) => (line.length > 320 ? `${line.slice(0, 320)} …` : line))
+      .map((line) => shortenLine(line, 320))
       .slice(0, 12)
       .join('\n')
       .trim();
-    return { ok: false, errors: hint(errors || `${stdout}${stderr}`.trim()) };
+    const errors = shortened || output.trim();
+    return { ok: false, errors: withHints(errors) };
   }
 }
 
+function shortenLine(line: string, maxLength: number): string {
+  if (line.length <= maxLength) {
+    return line;
+  }
+  return `${line.slice(0, maxLength)} …`;
+}
+
+/**
+ * Plain-words fixes for errors models often make. `onlyInViews`: the hint
+ * applies only when the errors are in a view file.
+ */
+const HINTS: { pattern: RegExp; onlyInViews?: boolean; hint: string }[] = [
+  {
+    pattern: /to parameter of type '(undefined|Record<string, never>)'|to type 'never'/,
+    hint: 'That capability takes no input: call it with no argument, e.g. telemetry().',
+  },
+  {
+    pattern: /Cannot find module 'caps\//,
+    hint: "You can only import the capabilities listed in your prompt, as 'caps/<group>/<name>'.",
+  },
+  {
+    pattern: /does not exist on type 'Value'|possibly 'undefined'/,
+    onlyInViews: true,
+    hint: 'latest is undefined until the first value arrives: check it first, e.g. if (!latest) return <div>loading…</div>.',
+  },
+  {
+    pattern: /Cannot find module '(?!caps\/)/,
+    onlyInViews: true,
+    hint: 'Views can import only "react".',
+  },
+  {
+    pattern: /is not assignable to type 'ZodType/,
+    hint: "Schemas must be zod; reuse a capability's with x.output.",
+  },
+];
+
 /** Adds a plain-words fix after errors models often make. */
-function hint(errors: string): string {
-  const hints = new Set<string>();
-  if (/to parameter of type '(undefined|Record<string, never>)'|to type 'never'/.test(errors)) hints.add('That capability takes no input: call it with no argument, e.g. telemetry().');
-  if (/Cannot find module 'caps\//.test(errors)) hints.add("You can only import the capabilities listed in your prompt, as 'caps/<group>/<name>'.");
-  if (/does not exist on type 'Value'|possibly 'undefined'/.test(errors) && /view\./.test(errors)) hints.add('latest is undefined until the first value arrives: check it first, e.g. if (!latest) return <div>loading…</div>.');
-  if (/Cannot find module '(?!caps\/)/.test(errors) && /view\./.test(errors)) hints.add('Views can import only "react".');
-  if (/is not assignable to type 'ZodType/.test(errors)) hints.add('Schemas must be zod; reuse a capability\'s with x.output.');
-  return [errors, ...[...hints].map((h) => `Hint: ${h}`)].join('\n');
+function withHints(errors: string): string {
+  const isInView = /view\./.test(errors);
+  const lines = [errors];
+  for (const { pattern, onlyInViews, hint } of HINTS) {
+    if (onlyInViews && !isInView) {
+      continue;
+    }
+    if (pattern.test(errors)) {
+      lines.push(`Hint: ${hint}`);
+    }
+  }
+  return lines.join('\n');
 }
 
 /** Bundles a saved program, with zod and the sandbox runtime, into one script for QuickJS. */
 export async function bundleProgram(agent: string, name: string, caps: ReadonlyMap<string, Capability>): Promise<string> {
   const entry = programPath(agent, name);
+  const home = join(dirs().homes, agent) + sep;
+
   const plugin: esbuild.Plugin = {
     name: 'a-jit',
     setup(build) {
-      build.onResolve({ filter: /^a-jit$/ }, () => ({ path: RUNTIME }));
-      build.onResolve({ filter: /^caps\// }, (args) => ({ path: args.path.replace(/^caps\//, '').replace(/\.(ts|js)$/, ''), namespace: 'cap' }));
-      build.onLoad({ filter: /.*/, namespace: 'cap' }, (args) => {
-        const cap = caps.get(args.path);
-        // An unknown or ungranted capability still loads; the host refuses it when the program calls it.
-        return { contents: capModule(args.path, cap?.schemas ?? {}, cap?.invokable.type ?? 'request'), resolveDir: HERE, loader: 'js' };
+      build.onResolve({ filter: /^a-jit$/ }, () => {
+        return { path: RUNTIME };
       });
+
+      build.onResolve({ filter: /^caps\// }, (args) => {
+        const capName = args.path.replace(/^caps\//, '').replace(/\.(ts|js)$/, '');
+        return { path: capName, namespace: 'cap' };
+      });
+
+      build.onLoad({ filter: /.*/, namespace: 'cap' }, (args) => {
+        const capName = args.path;
+        const cap = caps.get(capName);
+        // An unknown or ungranted capability still loads; the host refuses it when the program calls it.
+        const schemas = cap?.schemas ?? {};
+        const type = cap?.invokable.type ?? 'request';
+        return { contents: capModule(capName, schemas, type), resolveDir: HERE, loader: 'js' };
+      });
+
       // Anything else a program imports must be zod or a file in its own home. Without this, a
       // relative path could bundle another agent's program, a capability's code, or any file on
       // disk, and its contents would reach the agent with no policy check and no taint.
-      const home = join(dirs().homes, agent) + sep;
       build.onResolve({ filter: /.*/ }, (args) => {
-        if (!args.importer.startsWith(home)) return undefined; // zod's and the runtime's own imports
-        if (/^zod(\/|$)/.test(args.path)) return undefined;
-        if (args.path.startsWith('.') && resolve(dirname(args.importer), args.path).startsWith(home)) return undefined;
-        return { errors: [{ text: `A program can import only "a-jit", "zod", "caps/<group>/<name>" and files in its own home, not "${args.path}".` }] };
+        const importedByProgram = args.importer.startsWith(home);
+        if (!importedByProgram) {
+          // zod's and the runtime's own imports.
+          return undefined;
+        }
+        const isZod = /^zod(\/|$)/.test(args.path);
+        if (isZod) {
+          return undefined;
+        }
+        const isRelative = args.path.startsWith('.');
+        if (isRelative) {
+          const resolvedPath = resolve(dirname(args.importer), args.path);
+          if (resolvedPath.startsWith(home)) {
+            return undefined;
+          }
+        }
+        const message = `A program can import only "a-jit", "zod", "caps/<group>/<name>" and files in its own home, not "${args.path}".`;
+        return { errors: [{ text: message }] };
       });
     },
   };

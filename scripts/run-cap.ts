@@ -21,7 +21,9 @@ if (!name || !/^[a-z][\w-]*[./][a-z][\w-]*$/.test(name)) {
   process.exit(1);
 }
 
-if (existsSync('.env')) loadEnvFile();
+if (existsSync('.env')) {
+  loadEnvFile();
+}
 
 const file = `${join(resolve('caps'), ...name.split(/[./]/))}.ts`;
 if (!existsSync(file)) {
@@ -29,10 +31,19 @@ if (!existsSync(file)) {
   process.exit(1);
 }
 const cap = (await import(pathToFileURL(file).href)).default as Invokable;
+
 const mockFile = file.replace(/\.ts$/, '.mock.ts');
-const mock: unknown = existsSync(mockFile) ? (await import(pathToFileURL(mockFile).href)).default : undefined;
-const input = typeof mock === 'function' ? await mock() : mock;
-if (cap.input && input === undefined) console.warn(`${name} takes input and has no ${mockFile}; trying it with none.`);
+let mock: unknown;
+if (existsSync(mockFile)) {
+  mock = (await import(pathToFileURL(mockFile).href)).default;
+}
+let input: unknown = mock;
+if (typeof mock === 'function') {
+  input = await mock();
+}
+if (cap.input && input === undefined) {
+  console.warn(`${name} takes input and has no ${mockFile}; trying it with none.`);
+}
 console.info(`${name} (${cap.type}) with`, input ?? '(no input)');
 
 const controller = new AbortController();
@@ -41,8 +52,9 @@ const started = Date.now();
 let count = 0;
 try {
   for await (const value of invoke(cap, input, controller.signal)) {
-    count++;
-    console.log(`[${((Date.now() - started) / 1000).toFixed(1)} s]`, JSON.stringify(value, null, 2));
+    count += 1;
+    const elapsedSeconds = ((Date.now() - started) / 1000).toFixed(1);
+    console.log(`[${elapsedSeconds} s]`, JSON.stringify(value, null, 2));
   }
 } catch (error) {
   if (!controller.signal.aborted) {
@@ -52,4 +64,8 @@ try {
 } finally {
   clearTimeout(timer);
 }
-console.info(controller.signal.aborted ? `stopped after ${limit} ms, ${count} value(s)` : `done, ${count} value(s)`);
+if (controller.signal.aborted) {
+  console.info(`stopped after ${limit} ms, ${count} value(s)`);
+} else {
+  console.info(`done, ${count} value(s)`);
+}

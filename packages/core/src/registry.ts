@@ -18,29 +18,66 @@ export type Capability = {
 
 export type Schemas = { input?: string; output?: string };
 
+/** A capability's file name; "_"-prefixed helpers and .mock.ts files don't match. */
+const CAP_FILE = /^[a-z][\w-]*\.ts$/;
+
 /** Loads /caps/<group>/<name>.ts. Files starting with "_" are helpers. */
-export async function loadCaps(dir: string): Promise<Map<string, Capability>> {
+export async function loadCaps(capsDir: string): Promise<Map<string, Capability>> {
   const caps = new Map<string, Capability>();
-  for (const group of (await readdir(dir, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name).sort()) {
-    for (const file of (await readdir(join(dir, group))).filter((f) => /^[a-z][\w-]*\.ts$/.test(f)).sort()) {
-      const path = join(dir, group, file);
-      const name = `${group}/${file.replace(/\.ts$/, '')}`;
+
+  const entries = await readdir(capsDir, { withFileTypes: true });
+  const groups = entries
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+
+  for (const group of groups) {
+    const groupFiles = await readdir(join(capsDir, group));
+    const capFiles = groupFiles.filter((file) => CAP_FILE.test(file)).sort();
+
+    for (const capFile of capFiles) {
+      const path = join(capsDir, group, capFile);
+      const name = `${group}/${capFile.replace(/\.ts$/, '')}`;
       try {
-        const { default: invokable } = (await import(pathToFileURL(path).href)) as { default: Invokable };
-        if (!invokable?.description || !isZod(invokable.output)) throw new Error('a capability needs a description and an output schema');
-        const schemas: Schemas = { ...(invokable.input ? { input: zodSource(invokable.input) } : {}), output: zodSource(invokable.output) };
-        caps.set(name, { name, group, invokable, schemas, schemaSource: joinSchemas(schemas) });
+        const cap = await loadCap(path, name, group);
+        caps.set(name, cap);
       } catch (err) {
-        console.error(`Skipped ${name}: ${err instanceof Error ? err.message : err}`);
+        const reason = err instanceof Error ? err.message : err;
+        console.error(`Skipped ${name}: ${reason}`);
       }
     }
   }
   return caps;
 }
 
-const isZod = (schema: unknown): schema is z.ZodType => typeof schema === 'object' && schema !== null && '_zod' in schema;
+async function loadCap(path: string, name: string, group: string): Promise<Capability> {
+  const module = (await import(pathToFileURL(path).href)) as { default: Invokable };
+  const invokable = module.default;
+  if (!invokable?.description || !isZod(invokable.output)) {
+    throw new Error('a capability needs a description and an output schema');
+  }
 
-const joinSchemas = ({ input, output }: Schemas) => [...(input ? [`input: ${input}`] : []), ...(output ? [`output: ${output}`] : [])].join('\n');
+  const schemas: Schemas = { output: zodSource(invokable.output) };
+  if (invokable.input) {
+    schemas.input = zodSource(invokable.input);
+  }
+  return { name, group, invokable, schemas, schemaSource: joinSchemas(schemas) };
+}
+
+function isZod(schema: unknown): schema is z.ZodType {
+  return typeof schema === 'object' && schema !== null && '_zod' in schema;
+}
+
+function joinSchemas(schemas: Schemas): string {
+  const lines: string[] = [];
+  if (schemas.input) {
+    lines.push(`input: ${schemas.input}`);
+  }
+  if (schemas.output) {
+    lines.push(`output: ${schemas.output}`);
+  }
+  return lines.join('\n');
+}
 
 /**
  * The module a program gets for `import x from "caps/<group>/<name>"` inside
@@ -49,7 +86,14 @@ const joinSchemas = ({ input, output }: Schemas) => [...(input ? [`input: ${inpu
  * the same source the agent reads, so a program can reuse them (`x.output`,
  * `z.array(x.output)`).
  */
-export const capModule = (name: string, { input, output }: Schemas, type: 'request' | 'stream' | 'event') =>
-  `import { z } from 'zod';
+export function capModule(name: string, schemas: Schemas, type: 'request' | 'stream' | 'event'): string {
+  const fields: string[] = [];
+  if (schemas.input) {
+    fields.push(`input: ${schemas.input}`);
+  }
+  fields.push(`output: ${schemas.output ?? 'z.unknown()'}`);
+
+  return `import { z } from 'zod';
 import { __cap } from 'a-jit';
-export default __cap(${JSON.stringify(name)}, ${JSON.stringify(type)}, { ${input ? `input: ${input}, ` : ''}output: ${output ?? 'z.unknown()'} });`;
+export default __cap(${JSON.stringify(name)}, ${JSON.stringify(type)}, { ${fields.join(', ')} });`;
+}

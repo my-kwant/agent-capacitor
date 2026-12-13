@@ -1,0 +1,681 @@
+{
+  "model": "qwen4-35b-a3b-compact",
+  "agents": {
+    "finance": [
+      "brave",
+      "finnapi"
+    ],
+    "sysadmin": [
+      "host",
+      "nas"
+    ],
+    "weather": [
+      "weather"
+    ],
+    "home": [
+      "lights",
+      "thermostat",
+      "cameras"
+    ],
+    "assistant": [
+      "calendar",
+      "mail",
+      "notes",
+      "music"
+    ],
+    "dev": [
+      "github",
+      "transit"
+    ]
+  },
+  "scores": [
+    {
+      "id": "weather-one",
+      "picked": "weather",
+      "correct": true,
+      "ms": 459
+    },
+    {
+      "id": "weather-one",
+      "picked": "weather",
+      "correct": true,
+      "ms": 440
+    },
+    {
+      "id": "weather-one",
+      "picked": "weather",
+      "correct": true,
+      "ms": 441
+    },
+    {
+      "id": "weather-two",
+      "picked": "weather",
+      "correct": true,
+      "ms": 452
+    },
+    {
+      "id": "weather-two",
+      "picked": "weather",
+      "correct": true,
+      "ms": 440
+    },
+    {
+      "id": "weather-two",
+      "picked": "weather",
+      "correct": true,
+      "ms": 442
+    },
+    {
+      "id": "rain",
+      "picked": "weather",
+      "correct": true,
+      "ms": 466
+    },
+    {
+      "id": "rain",
+      "picked": "weather",
+      "correct": true,
+      "ms": 456
+    },
+    {
+      "id": "rain",
+      "picked": "weather",
+      "correct": true,
+      "ms": 455
+    },
+    {
+      "id": "quote-two",
+      "picked": "finance",
+      "correct": true,
+      "ms": 441
+    },
+    {
+      "id": "quote-two",
+      "picked": "finance",
+      "correct": true,
+      "ms": 440
+    },
+    {
+      "id": "quote-two",
+      "picked": "finance",
+      "correct": true,
+      "ms": 441
+    },
+    {
+      "id": "quote-three",
+      "picked": "finance",
+      "correct": true,
+      "ms": 474
+    },
+    {
+      "id": "quote-three",
+      "picked": "finance",
+      "correct": true,
+      "ms": 464
+    },
+    {
+      "id": "quote-three",
+      "picked": "finance",
+      "correct": true,
+      "ms": 465
+    },
+    {
+      "id": "movers",
+      "picked": "finance",
+      "correct": true,
+      "ms": 440
+    },
+    {
+      "id": "movers",
+      "picked": "finance",
+      "correct": true,
+      "ms": 440
+    },
+    {
+      "id": "movers",
+      "picked": "finance",
+      "correct": true,
+      "ms": 441
+    },
+    {
+      "id": "news",
+      "picked": "finance",
+      "correct": true,
+      "ms": 449
+    },
+    {
+      "id": "news",
+      "picked": "finance",
+      "correct": true,
+      "ms": 439
+    },
+    {
+      "id": "news",
+      "picked": "finance",
+      "correct": true,
+      "ms": 439
+    },
+    {
+      "id": "news-two",
+      "picked": "finance",
+      "correct": true,
+      "ms": 466
+    },
+    {
+      "id": "news-two",
+      "picked": "finance",
+      "correct": true,
+      "ms": 465
+    },
+    {
+      "id": "news-two",
+      "picked": "finance",
+      "correct": true,
+      "ms": 466
+    },
+    {
+      "id": "oil",
+      "picked": "finance",
+      "correct": true,
+      "ms": 449
+    },
+    {
+      "id": "oil",
+      "picked": "finance",
+      "correct": true,
+      "ms": 449
+    },
+    {
+      "id": "oil",
+      "picked": "finance",
+      "correct": true,
+      "ms": 449
+    },
+    {
+      "id": "digest",
+      "picked": "finance",
+      "correct": true,
+      "ms": 448
+    },
+    {
+      "id": "digest",
+      "picked": "finance",
+      "correct": true,
+      "ms": 449
+    },
+    {
+      "id": "digest",
+      "picked": "finance",
+      "correct": true,
+      "ms": 448
+    },
+    {
+      "id": "movers-then-news",
+      "picked": "finance",
+      "correct": true,
+      "ms": 636
+    },
+    {
+      "id": "movers-then-news",
+      "picked": "finance",
+      "correct": true,
+      "ms": 626
+    },
+    {
+      "id": "movers-then-news",
+      "picked": "finance",
+      "correct": true,
+      "ms": 625
+    },
+    {
+      "id": "shares",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 448
+    },
+    {
+      "id": "shares",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 440
+    },
+    {
+      "id": "shares",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 440
+    },
+    {
+      "id": "nas-temp",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 440
+    },
+    {
+      "id": "nas-temp",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 441
+    },
+    {
+      "id": "nas-temp",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 440
+    },
+    {
+      "id": "host-load",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 475
+    },
+    {
+      "id": "host-load",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 473
+    },
+    {
+      "id": "host-load",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 473
+    },
+    {
+      "id": "both-machines",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 442
+    },
+    {
+      "id": "both-machines",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 442
+    },
+    {
+      "id": "both-machines",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 442
+    },
+    {
+      "id": "restart",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 449
+    },
+    {
+      "id": "restart",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 439
+    },
+    {
+      "id": "restart",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 440
+    },
+    {
+      "id": "view-host",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 458
+    },
+    {
+      "id": "view-host",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 457
+    },
+    {
+      "id": "view-host",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 457
+    },
+    {
+      "id": "view-nas",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 450
+    },
+    {
+      "id": "view-nas",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 441
+    },
+    {
+      "id": "view-nas",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 441
+    },
+    {
+      "id": "view-weather",
+      "picked": "weather",
+      "correct": true,
+      "ms": 449
+    },
+    {
+      "id": "view-weather",
+      "picked": "weather",
+      "correct": true,
+      "ms": 441
+    },
+    {
+      "id": "view-weather",
+      "picked": "weather",
+      "correct": true,
+      "ms": 441
+    },
+    {
+      "id": "view-shares",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 632
+    },
+    {
+      "id": "view-shares",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 617
+    },
+    {
+      "id": "view-shares",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 618
+    },
+    {
+      "id": "follow-tomorrow",
+      "picked": "weather",
+      "correct": true,
+      "ms": 458
+    },
+    {
+      "id": "follow-tomorrow",
+      "picked": "weather",
+      "correct": true,
+      "ms": 458
+    },
+    {
+      "id": "follow-tomorrow",
+      "picked": "weather",
+      "correct": true,
+      "ms": 458
+    },
+    {
+      "id": "follow-chart",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 450
+    },
+    {
+      "id": "follow-chart",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 450
+    },
+    {
+      "id": "follow-chart",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 450
+    },
+    {
+      "id": "follow-why",
+      "picked": "finance",
+      "correct": true,
+      "ms": 465
+    },
+    {
+      "id": "follow-why",
+      "picked": "finance",
+      "correct": true,
+      "ms": 466
+    },
+    {
+      "id": "follow-why",
+      "picked": "finance",
+      "correct": true,
+      "ms": 466
+    },
+    {
+      "id": "follow-more",
+      "picked": "finance",
+      "correct": true,
+      "ms": 736
+    },
+    {
+      "id": "follow-more",
+      "picked": "finance",
+      "correct": true,
+      "ms": 723
+    },
+    {
+      "id": "follow-more",
+      "picked": "finance",
+      "correct": true,
+      "ms": 723
+    },
+    {
+      "id": "switch-topic",
+      "picked": "home",
+      "correct": true,
+      "ms": 457
+    },
+    {
+      "id": "switch-topic",
+      "picked": "home",
+      "correct": true,
+      "ms": 450
+    },
+    {
+      "id": "switch-topic",
+      "picked": "home",
+      "correct": true,
+      "ms": 450
+    },
+    {
+      "id": "switch-topic-2",
+      "picked": "assistant",
+      "correct": true,
+      "ms": 466
+    },
+    {
+      "id": "switch-topic-2",
+      "picked": "assistant",
+      "correct": true,
+      "ms": 467
+    },
+    {
+      "id": "switch-topic-2",
+      "picked": "assistant",
+      "correct": true,
+      "ms": 466
+    },
+    {
+      "id": "lights",
+      "picked": "home",
+      "correct": true,
+      "ms": 449
+    },
+    {
+      "id": "lights",
+      "picked": "home",
+      "correct": true,
+      "ms": 441
+    },
+    {
+      "id": "lights",
+      "picked": "home",
+      "correct": true,
+      "ms": 441
+    },
+    {
+      "id": "thermostat",
+      "picked": "home",
+      "correct": true,
+      "ms": 441
+    },
+    {
+      "id": "thermostat",
+      "picked": "home",
+      "correct": true,
+      "ms": 441
+    },
+    {
+      "id": "thermostat",
+      "picked": "home",
+      "correct": true,
+      "ms": 441
+    },
+    {
+      "id": "mail",
+      "picked": "assistant",
+      "correct": true,
+      "ms": 465
+    },
+    {
+      "id": "mail",
+      "picked": "assistant",
+      "correct": true,
+      "ms": 456
+    },
+    {
+      "id": "mail",
+      "picked": "assistant",
+      "correct": true,
+      "ms": 457
+    },
+    {
+      "id": "prs",
+      "picked": "dev",
+      "correct": true,
+      "ms": 445
+    },
+    {
+      "id": "prs",
+      "picked": "dev",
+      "correct": true,
+      "ms": 442
+    },
+    {
+      "id": "prs",
+      "picked": "dev",
+      "correct": true,
+      "ms": 441
+    },
+    {
+      "id": "span-nas-stock",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 442
+    },
+    {
+      "id": "span-nas-stock",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 442
+    },
+    {
+      "id": "span-nas-stock",
+      "picked": "sysadmin",
+      "correct": true,
+      "ms": 442
+    },
+    {
+      "id": "span-weather-cal",
+      "picked": "assistant",
+      "correct": true,
+      "ms": 466
+    },
+    {
+      "id": "span-weather-cal",
+      "picked": "assistant",
+      "correct": true,
+      "ms": 467
+    },
+    {
+      "id": "span-weather-cal",
+      "picked": "assistant",
+      "correct": true,
+      "ms": 466
+    },
+    {
+      "id": "indoor-temp",
+      "picked": "home",
+      "correct": true,
+      "ms": 441
+    },
+    {
+      "id": "indoor-temp",
+      "picked": "home",
+      "correct": true,
+      "ms": 442
+    },
+    {
+      "id": "indoor-temp",
+      "picked": "home",
+      "correct": true,
+      "ms": 441
+    },
+    {
+      "id": "outdoor-temp",
+      "picked": "weather",
+      "correct": true,
+      "ms": 424
+    },
+    {
+      "id": "outdoor-temp",
+      "picked": "weather",
+      "correct": true,
+      "ms": 425
+    },
+    {
+      "id": "outdoor-temp",
+      "picked": "weather",
+      "correct": true,
+      "ms": 425
+    },
+    {
+      "id": "none-flight",
+      "picked": "finance",
+      "correct": false,
+      "ms": 1010
+    },
+    {
+      "id": "none-flight",
+      "picked": "finance",
+      "correct": false,
+      "ms": 992
+    },
+    {
+      "id": "none-flight",
+      "picked": "finance",
+      "correct": false,
+      "ms": 983
+    },
+    {
+      "id": "none-pizza",
+      "picked": "finance",
+      "correct": false,
+      "ms": 906
+    },
+    {
+      "id": "none-pizza",
+      "picked": "finance",
+      "correct": false,
+      "ms": 886
+    },
+    {
+      "id": "none-pizza",
+      "picked": "finance",
+      "correct": false,
+      "ms": 895
+    }
+  ]
+}

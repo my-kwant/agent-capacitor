@@ -18,6 +18,15 @@ const HELP = `commands
   ps, kill <id>                       live views
   clear                               clear the screen`;
 
+const POLICY_USAGE = 'Usage: policy <agent> <read|read-sensitive|mutating> <allow|ask|deny>';
+
+function errorMessage(err: unknown): string {
+  if (err instanceof Error) {
+    return err.message;
+  }
+  return String(err);
+}
+
 export class Shell {
   constructor(
     private readonly runtime: Runtime,
@@ -29,175 +38,283 @@ export class Shell {
     this.terminal.say('system', text);
   }
 
+  private groups(): string[] {
+    const groupNames = [...this.runtime.caps.values()].map((cap) => cap.group);
+    return [...new Set(groupNames)];
+  }
+
   /**
    * A spoken line is always a message, never a command: a misheard phrase
    * mustn't change a policy or kill a view. "at finance …" addresses finance.
    */
   async spoken(line: string) {
     const text = line.trim();
-    if (!text) return;
+    if (!text) {
+      return;
+    }
     const addressed = text.match(/^(?:at|@)\s*([a-z][a-z0-9-]*)[,.:]?\s+(.+)$/i);
-    const name = addressed?.[1]!.toLowerCase();
-    if (addressed && name && this.runtime.agents.has(name)) {
-      this.terminal.say('user', `🎙 @${name} ${addressed[2]}`);
-      return this.conversations.send(name, addressed[2]!);
+    if (addressed) {
+      const agentName = addressed[1]!.toLowerCase();
+      const message = addressed[2]!;
+      if (this.runtime.agents.has(agentName)) {
+        this.terminal.say('user', `🎙 @${agentName} ${message}`);
+        return this.conversations.send(agentName, message);
+      }
     }
     this.terminal.say('user', `🎙 ${text}`);
     return this.conversations.route(text);
   }
 
   async command(line: string) {
-    const { runtime, terminal } = this;
-    const say = (text: string) => this.say(text);
-    terminal.say('user', line);
-    const [word = '', ...rest] = line.trim().split(/\s+/);
+    this.terminal.say('user', line);
+    const trimmed = line.trim();
+    const [word = '', ...rest] = trimmed.split(/\s+/);
 
     if (word.startsWith('@')) {
-      const name = word.slice(1);
-      if (!runtime.agents.has(name)) return say(`No agent "${name}". Make one with: create agent ${name || '<name>'} <groups>`);
-      const text = line.trim().slice(word.length).trim();
-      if (text) this.conversations.send(name, text);
-      return;
+      return this.sendToAgent(word.slice(1), trimmed.slice(word.length).trim());
     }
-
     // Anything that isn't a command is a message for whichever agent fits.
-    const isCommand =
-      (word === 'help' && !rest.length) ||
-      (word === 'create' && rest[0] === 'agent') ||
-      ['agents', 'policy', 'ps', 'kill', 'clear', ''].includes(word) ||
-      (['ls', 'cat'].includes(word) && (!rest.length || rest[0]!.startsWith('/'))) ||
-      (word === 'run' && /^[\w-]+\/[\w-]+/.test(rest[0] ?? ''));
-    if (!isCommand) return this.conversations.route(line.trim());
-
-    const groups = () => [...new Set([...runtime.caps.values()].map((c) => c.group))];
+    if (!isCommand(word, rest)) {
+      return this.conversations.route(trimmed);
+    }
 
     switch (word) {
       case 'help':
-        return say(HELP);
-
-      case 'create': {
-        const [, name = '', groupList = ''] = rest;
-        if (!PROGRAM_NAME.test(name)) return say('Usage: create agent <name> <group,group>');
-        if (RESERVED_NAMES.has(name)) return say(`"${name}" is reserved: pick another name.`);
-        if (runtime.agents.has(name)) return say(`"${name}" already exists.`);
-        const known = new Set(groups());
-        const wanted = groupList.split(',').filter(Boolean);
-        if (!wanted.length) return say(`Give ${name} at least one group: create agent ${name} <group,group>. Groups: ${[...known].join(', ')}`);
-        const unknown = wanted.filter((g) => !known.has(g));
-        if (unknown.length) return say(`No such group: ${unknown.join(', ')}. Groups: ${[...known].join(', ')}`);
-        runtime.agents.set(name, { name, groups: wanted, policy: { ...DEFAULT_POLICY } });
-        const caps = runtime.capsFor(name);
-        const changes = caps.filter((c) => c.invokable.effect !== 'none').map((c) => c.name);
-        const outside = caps.filter((c) => c.invokable.external).map((c) => c.name);
-        return say(
-          [
-            `Created ${name} with ${caps.length} capabilities: ${caps.map((c) => c.name).join(', ')}.`,
-            `It reads non-sensitive output freely, asks before reading sensitive output, and asks before any change.`,
-            changes.length && outside.length
-              ? `Note: it can both make changes (${changes.join(', ')}) and read outside content (${outside.join(', ')}). Outside content could try to steer it.`
-              : '',
-          ]
-            .filter(Boolean)
-            .join('\n'),
-        );
-      }
-
-      case 'agents': {
-        if (!runtime.agents.size) return say('No agents yet. Try: create agent finance brave,finnapi');
-        return say(
-          [...runtime.agents.values()]
-            .map((a) => `${a.name.padEnd(12)} ${a.groups.join(',').padEnd(20)} read ${a.policy.read}, read-sensitive ${a.policy.readSensitive}, mutating ${a.policy.mutating}`)
-            .join('\n'),
-        );
-      }
-
-      case 'policy': {
-        const [name = '', rule, value] = rest;
-        const agent = runtime.agents.get(name);
-        if (!agent) return say('Usage: policy <agent> <read|read-sensitive|mutating> <allow|ask|deny>');
-        if (!rule) return say(`${name}: read ${agent.policy.read}, read-sensitive ${agent.policy.readSensitive}, mutating ${agent.policy.mutating}`);
-        if (rule === 'mutating' && (value === 'allow' || value === 'ask')) agent.policy.mutating = value;
-        else if ((rule === 'read' || rule === 'read-sensitive') && ['allow', 'ask', 'deny'].includes(value ?? ''))
-          agent.policy[rule === 'read' ? 'read' : 'readSensitive'] = value as Rule;
-        else return say('Usage: policy <agent> <read|read-sensitive|mutating> <allow|ask|deny>');
-        return say(`${name}: ${rule} ${value}`);
-      }
-
-      case 'ls': {
-        const path = (rest[0] ?? '/').replace(/\/+$/, '') || '/';
-        if (path === '/') return say('caps/\nhome/');
-        if (path === '/caps') return say(groups().map((g) => `${g}/`).join('\n'));
-        if (path.startsWith('/caps/')) {
-          const group = path.slice(6);
-          const caps = [...runtime.caps.values()].filter((c) => c.group === group);
-          if (!caps.length) return say(`ls: ${path}: no such group`);
-          return say(
-            caps
-              .map((c) => {
-                const { type, effect, sensitive, description } = c.invokable;
-                return `${c.name.split('/')[1]!.padEnd(12)} ${type.padEnd(8)} ${(effect === 'none' ? '' : effect).padEnd(10)} ${(sensitive ? 'sensitive' : '').padEnd(10)} ${description}`;
-              })
-              .join('\n'),
-          );
-        }
-        if (path === '/home') return say([...runtime.agents.keys()].map((a) => `${a}/`).join('\n') || '(empty)');
-        if (path.startsWith('/home/')) {
-          const files = await readdir(join(dirs().homes, path.slice(6))).catch(() => []);
-          return say(files.filter((f) => f.endsWith('.ts')).join('\n') || '(empty)');
-        }
-        return say(`ls: ${path}: not found`);
-      }
-
-      case 'cat': {
-        const path = rest[0] ?? '';
-        const cap = path.match(/^\/caps\/([\w-]+\/[\w-]+?)(\.ts)?$/);
-        if (cap) return say(this.describeCap(cap[1]!) ?? `cat: ${path}: not found`);
-        const program = path.match(/^\/home\/([\w-]+)\/([\w-]+?)(\.ts)?$/);
-        if (program) {
-          const source = await readFile(programPath(program[1]!, program[2]!), 'utf8').catch(() => undefined);
-          return say(source ?? `cat: ${path}: not found`);
-        }
-        return say(`cat: ${path}: not found`);
-      }
-
-      case 'run': {
-        const [target = '', ...json] = rest;
-        const [owner = '', name = ''] = target.replace(/^\/home\//, '').replace(/\.ts$/, '').split('/');
-        if (!runtime.agents.has(owner) || !PROGRAM_NAME.test(name)) return say('Usage: run <agent>/<program> [json input]');
-        let input: unknown;
-        try {
-          input = json.length ? JSON.parse(json.join(' ')) : undefined;
-        } catch {
-          return say('The input is not valid JSON.');
-        }
-        // The user is root: they see the error whatever it carries.
-        const { values, timedOut, error } = await runtime.collect(ROOT, owner, name, input);
-        if (error !== undefined) return say(`run: ${error instanceof Error ? error.message : String(error)}`);
-        if (timedOut && values.length === 0) return say(`run: ${owner}/${name} gave nothing within 4 s.`);
-        return terminal.json(`${owner}/${name}`, values.length === 1 ? values[0] : values);
-      }
-
+        return this.say(HELP);
+      case 'create':
+        return this.createAgent(rest[1] ?? '', rest[2] ?? '');
+      case 'agents':
+        return this.listAgents();
+      case 'policy':
+        return this.setPolicy(rest[0] ?? '', rest[1], rest[2]);
+      case 'ls':
+        return this.list(rest[0] ?? '/');
+      case 'cat':
+        return this.show(rest[0] ?? '');
+      case 'run':
+        return this.runAsRoot(rest[0] ?? '', rest.slice(1));
       case 'ps':
-        return say([...terminal.live.values()].map((l) => `${l.id.padEnd(5)} ${l.who.padEnd(12)} ${l.title}`).join('\n') || 'Nothing is running.');
-
-      case 'kill': {
-        const live = terminal.live.get(rest[0] ?? '');
-        if (!live) return say(`kill: no view ${rest[0] ?? ''}`);
-        live.stop();
-        return say(`Stopped ${live.id}.`);
-      }
-
+        return this.listViews();
+      case 'kill':
+        return this.killView(rest[0] ?? '');
       default:
         // "clear" is handled by the page; an empty line does nothing.
         return;
     }
   }
 
+  private sendToAgent(agentName: string, text: string) {
+    if (!this.runtime.agents.has(agentName)) {
+      return this.say(`No agent "${agentName}". Make one with: create agent ${agentName || '<name>'} <groups>`);
+    }
+    if (text) {
+      this.conversations.send(agentName, text);
+    }
+  }
+
+  private createAgent(name: string, groupList: string) {
+    const { runtime } = this;
+    if (!PROGRAM_NAME.test(name)) {
+      return this.say('Usage: create agent <name> <group,group>');
+    }
+    if (RESERVED_NAMES.has(name)) {
+      return this.say(`"${name}" is reserved: pick another name.`);
+    }
+    if (runtime.agents.has(name)) {
+      return this.say(`"${name}" already exists.`);
+    }
+
+    const knownGroups = this.groups();
+    const wantedGroups = groupList.split(',').filter(Boolean);
+    if (wantedGroups.length === 0) {
+      return this.say(`Give ${name} at least one group: create agent ${name} <group,group>. Groups: ${knownGroups.join(', ')}`);
+    }
+    const unknownGroups = wantedGroups.filter((group) => !knownGroups.includes(group));
+    if (unknownGroups.length > 0) {
+      return this.say(`No such group: ${unknownGroups.join(', ')}. Groups: ${knownGroups.join(', ')}`);
+    }
+
+    runtime.agents.set(name, { name, groups: wantedGroups, policy: { ...DEFAULT_POLICY } });
+
+    const caps = runtime.capsFor(name);
+    const capNames = caps.map((cap) => cap.name);
+    const changingCaps = caps.filter((cap) => cap.invokable.effect !== 'none').map((cap) => cap.name);
+    const externalCaps = caps.filter((cap) => cap.invokable.external).map((cap) => cap.name);
+
+    const lines = [
+      `Created ${name} with ${caps.length} capabilities: ${capNames.join(', ')}.`,
+      'It reads non-sensitive output freely, asks before reading sensitive output, and asks before any change.',
+    ];
+    if (changingCaps.length > 0 && externalCaps.length > 0) {
+      lines.push(
+        `Note: it can both make changes (${changingCaps.join(', ')}) and read outside content (${externalCaps.join(', ')}). Outside content could try to steer it.`,
+      );
+    }
+    return this.say(lines.join('\n'));
+  }
+
+  private listAgents() {
+    const agents = [...this.runtime.agents.values()];
+    if (agents.length === 0) {
+      return this.say('No agents yet. Try: create agent finance brave,finnhub');
+    }
+    const rows = agents.map((agent) => {
+      const { read, readSensitive, mutating } = agent.policy;
+      const groups = agent.groups.join(',');
+      return `${agent.name.padEnd(12)} ${groups.padEnd(20)} read ${read}, read-sensitive ${readSensitive}, mutating ${mutating}`;
+    });
+    return this.say(rows.join('\n'));
+  }
+
+  private setPolicy(agentName: string, rule: string | undefined, value: string | undefined) {
+    const agent = this.runtime.agents.get(agentName);
+    if (!agent) {
+      return this.say(POLICY_USAGE);
+    }
+    if (!rule) {
+      const { read, readSensitive, mutating } = agent.policy;
+      return this.say(`${agentName}: read ${read}, read-sensitive ${readSensitive}, mutating ${mutating}`);
+    }
+
+    const isReadRule = rule === 'read' || rule === 'read-sensitive';
+    const isReadValue = value === 'allow' || value === 'ask' || value === 'deny';
+    if (rule === 'mutating' && (value === 'allow' || value === 'ask')) {
+      agent.policy.mutating = value;
+    } else if (isReadRule && isReadValue) {
+      const policyKey = rule === 'read' ? 'read' : 'readSensitive';
+      agent.policy[policyKey] = value as Rule;
+    } else {
+      return this.say(POLICY_USAGE);
+    }
+    return this.say(`${agentName}: ${rule} ${value}`);
+  }
+
+  private async list(rawPath: string) {
+    const path = rawPath.replace(/\/+$/, '') || '/';
+
+    if (path === '/') {
+      return this.say('caps/\nhome/');
+    }
+    if (path === '/caps') {
+      return this.say(this.groups().map((group) => `${group}/`).join('\n'));
+    }
+    if (path.startsWith('/caps/')) {
+      return this.listGroup(path, path.slice('/caps/'.length));
+    }
+    if (path === '/home') {
+      const homes = [...this.runtime.agents.keys()].map((agentName) => `${agentName}/`);
+      return this.say(homes.join('\n') || '(empty)');
+    }
+    if (path.startsWith('/home/')) {
+      const agentName = path.slice('/home/'.length);
+      const files = await readdir(join(dirs().homes, agentName)).catch(() => []);
+      const programs = files.filter((file) => file.endsWith('.ts'));
+      return this.say(programs.join('\n') || '(empty)');
+    }
+    return this.say(`ls: ${path}: not found`);
+  }
+
+  private listGroup(path: string, group: string) {
+    const caps = [...this.runtime.caps.values()].filter((cap) => cap.group === group);
+    if (caps.length === 0) {
+      return this.say(`ls: ${path}: no such group`);
+    }
+    const rows = caps.map((cap) => {
+      const { type, effect, sensitive, description } = cap.invokable;
+      const shortName = cap.name.split('/')[1]!;
+      const effectColumn = effect === 'none' ? '' : effect;
+      const sensitiveColumn = sensitive ? 'sensitive' : '';
+      return `${shortName.padEnd(12)} ${type.padEnd(8)} ${effectColumn.padEnd(10)} ${sensitiveColumn.padEnd(10)} ${description}`;
+    });
+    return this.say(rows.join('\n'));
+  }
+
+  private async show(path: string) {
+    const capMatch = path.match(/^\/caps\/([\w-]+\/[\w-]+?)(\.ts)?$/);
+    if (capMatch) {
+      const description = this.describeCap(capMatch[1]!);
+      return this.say(description ?? `cat: ${path}: not found`);
+    }
+    const programMatch = path.match(/^\/home\/([\w-]+)\/([\w-]+?)(\.ts)?$/);
+    if (programMatch) {
+      const owner = programMatch[1]!;
+      const programName = programMatch[2]!;
+      const source = await readFile(programPath(owner, programName), 'utf8').catch(() => undefined);
+      return this.say(source ?? `cat: ${path}: not found`);
+    }
+    return this.say(`cat: ${path}: not found`);
+  }
+
+  private async runAsRoot(target: string, jsonWords: string[]) {
+    const [owner = '', name = ''] = target.replace(/^\/home\//, '').replace(/\.ts$/, '').split('/');
+    if (!this.runtime.agents.has(owner) || !PROGRAM_NAME.test(name)) {
+      return this.say('Usage: run <agent>/<program> [json input]');
+    }
+    let input: unknown;
+    try {
+      if (jsonWords.length > 0) {
+        input = JSON.parse(jsonWords.join(' '));
+      }
+    } catch {
+      return this.say('The input is not valid JSON.');
+    }
+
+    const run = await this.runtime.collect({ who: ROOT, owner, name, input });
+    // The user is root: they see the error whatever it carries.
+    if (run.ending.kind === 'failed') {
+      return this.say(`run: ${errorMessage(run.ending.error)}`);
+    }
+    if (run.ending.kind === 'timed-out' && run.values.length === 0) {
+      return this.say(`run: ${owner}/${name} gave nothing within 4 s.`);
+    }
+    const output = run.values.length === 1 ? run.values[0] : run.values;
+    return this.terminal.json(`${owner}/${name}`, output);
+  }
+
+  private listViews() {
+    const rows = [...this.terminal.live.values()].map((view) => `${view.id.padEnd(5)} ${view.who.padEnd(12)} ${view.title}`);
+    return this.say(rows.join('\n') || 'Nothing is running.');
+  }
+
+  private killView(id: string) {
+    const view = this.terminal.live.get(id);
+    if (!view) {
+      return this.say(`kill: no view ${id}`);
+    }
+    view.stop();
+    return this.say(`Stopped ${view.id}.`);
+  }
+
   /** For `cat /caps/...`: the capability's flags and schema, as an agent sees it. */
   private describeCap(name: string): string | undefined {
     const cap = this.runtime.caps.get(name);
-    if (!cap) return undefined;
+    if (!cap) {
+      return undefined;
+    }
     const { type, effect, sensitive, external, description } = cap.invokable;
-    return `${description}\n${type} · effect ${effect} · ${sensitive ? 'sensitive' : 'not sensitive'} · ${external ? 'external' : 'local'}\n\n${cap.schemaSource}`;
+    const sensitivity = sensitive ? 'sensitive' : 'not sensitive';
+    const reach = external ? 'external' : 'local';
+    return `${description}\n${type} · effect ${effect} · ${sensitivity} · ${reach}\n\n${cap.schemaSource}`;
   }
+}
+
+/** Whether a line starting with `word` is a shell command rather than a message. */
+function isCommand(word: string, rest: string[]): boolean {
+  const firstArgument = rest[0];
+  if (word === 'help') {
+    return rest.length === 0;
+  }
+  if (word === 'create') {
+    return firstArgument === 'agent';
+  }
+  if (['agents', 'policy', 'ps', 'kill', 'clear', ''].includes(word)) {
+    return true;
+  }
+  if (word === 'ls' || word === 'cat') {
+    return firstArgument === undefined || firstArgument.startsWith('/');
+  }
+  if (word === 'run') {
+    return /^[\w-]+\/[\w-]+/.test(firstArgument ?? '');
+  }
+  return false;
 }

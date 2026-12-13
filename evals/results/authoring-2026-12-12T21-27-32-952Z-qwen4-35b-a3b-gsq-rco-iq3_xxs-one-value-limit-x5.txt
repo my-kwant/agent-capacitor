@@ -1,0 +1,57 @@
+
+task              kind      passed  1st try  tries  steps  tokens   s
+host-live         view      5/5     5/5      1.0    2.0    6206     12.4
+shares-view       view      5/5     5/5      1.0    2.2    5714     8.4
+shares-table      view      5/5     5/5      1.0    2.0    5285     7.7
+shares-chart      view      5/5     5/5      1.0    2.0    5244     8.3
+weather-chart     view      5/5     4/5      1.6    3.0    9214     14.3
+computer-and-nas  program   4/5     4/5      2.8    3.8    15323    29.7
+watchlist         program   5/5     2/2      2.0    2.4    5923     6.9
+digest            program   5/5     —        —      3.0    8501     6.3
+avg-load          program   5/5     5/5      1.0    3.2    8190     13.1
+shares-over-90    withheld  5/5     5/5      2.2    4.0    10610    9.9
+shares-total      withheld  5/5     5/5      2.0    5.0    12703    9.4
+quote-answer      answer    5/5     —        —      2.0    4301     2.2
+rain-answer       answer    3/5     —        —      2.4    6842     4.2
+compare-answer    answer    5/5     —        —      2.0    4455     2.6
+followup-chart    followup  5/5     5/5      2.0    4.2    12238    15.1
+followup-filter   followup  5/5     2/3      4.7    5.4    17300    14.8
+restart           action    5/5     —        —      2.2    4725     2.4
+cant-do           action    5/5     —        —      1.0    2101     1.9
+running-stats     hard      5/5     5/5      1.8    2.8    8766     18.5
+basket-cost       hard      5/5     —        —      2.0    4715     3.7
+portfolio         hard      4/5     4/4      2.3    3.4    9752     14.6
+temp-range        hard      5/5     —        —      2.0    5002     3.3
+biggest-faller    hard      5/5     —        —      3.0    7535     3.6
+shares-free       hard      5/5     5/5      1.8    3.4    8972     9.8
+followup-add      hard      4/5     5/5      3.6    6.2    24036    31.3
+
+accepted within  1     2     3     4     5     (episodes that wrote a program or view)
+view (25)        96%   100%  100%  100%  100%  
+program (12)     92%   92%   100%  100%  100%  
+withheld (10)    100%  100%  100%  100%  100%  
+followup (8)     88%   100%  100%  100%  100%  
+hard (19)        100%  100%  100%  100%  100%  
+all (74)         96%   99%   100%  100%  100%  
+
+Passed 120 of 125 (96%).
+First program or view accepted on the first try: 96%; 11 of 141 attempts refused.
+Mean 10.2 s, 8546 tokens, 3.0 model calls per episode. Wall time 1272 s.
+
+Most common refusals:
+   3  error TSN: Cannot find name 'sleep'.
+   1  error TSN: A 'return' statement can only be used within a function body.
+   1  error TSN: Cannot find module 'programs/combined-telemetry' or its corresponding type declarations.
+   1  error TSN: Type 'never' must have a '[Symbol.asyncIterator]()' method that returns an async iterator.
+   1  error TSN: Cannot find module '../combined-telemetry' or its corresponding type declarations.
+   1  error TSN: Cannot find module '../programs/full-shares' or its corresponding type declarations.
+   1  error TSN: '>' expected.
+   1  error TSN: Parameter 'r' implicitly has an 'any' type.
+   1  Invalid name: use lowercase letters, digits and "-".
+
+Did not do what was asked:
+  computer-and-nas #3: the view doesn't show /\b43(\.0)?\s*°?\s*C\b/
+  rain-answer #2: never said /70\s*%/
+  rain-answer #4: never said /70\s*%/
+  portfolio #5: showed no view
+  followup-add #5: the view doesn't show /\b43(\.0)?\s*°?\s*C\b/

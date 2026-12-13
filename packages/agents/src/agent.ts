@@ -1,4 +1,5 @@
-import { PROGRAM_NAME, checkView, newTaint, saveProgram, type Agent, type Capability, type Choice, type Runtime } from '@ajit/core';
+import { PROGRAM_NAME, checkView, newTaint, saveProgram, type Agent, type Choice, type Runtime, type Taint } from '@ajit/core';
+import { systemPrompt } from './prompt.ts';
 import { compileView } from './views.ts';
 
 // One agent's conversation: a model, four tools, and a prompt that says what
@@ -38,7 +39,21 @@ const MAX_STEPS = 16;
 
 /** What run_program and show_view take: a program's name, or a capability as "caps/<group>/<name>". */
 const TARGET = /^(caps\/[\w-]+\/[\w-]+|[a-z][a-z0-9-]{0,40})$/;
-const label = (target: string) => (target.startsWith('caps/') ? target : `~/${target}.ts`);
+
+/** How a target is named to the user: a capability as itself, a program as its file. */
+function label(target: string): string {
+  if (target.startsWith('caps/')) {
+    return target;
+  }
+  return `~/${target}.ts`;
+}
+
+function errorMessage(err: unknown): string {
+  if (err instanceof Error) {
+    return err.message;
+  }
+  return String(err);
+}
 
 export const TOOLS: ToolSpec[] = [
   {
@@ -92,102 +107,6 @@ export const TOOLS: ToolSpec[] = [
   },
 ];
 
-/**
- * How capabilities are listed: `full` gives each one's usage and zod source;
- * `slim` gives only its description and how to run it directly.
- */
-export type Listing = 'full' | 'slim';
-
-export async function systemPrompt(runtime: Runtime, agent: Agent, listingStyle: Listing = 'full'): Promise<string> {
-  const caps = runtime.capsFor(agent.name);
-  const listing = caps
-    .map((cap) => {
-      const { type, effect, sensitive, external, description } = cap.invokable;
-      const flags = [type, effect !== 'none' ? effect : '', sensitive ? 'sensitive' : '', external ? 'external' : ''].filter(Boolean).join(', ');
-      if (listingStyle === 'slim') return `- caps/${cap.name} (${flags}): ${description}. ${usage(cap).split('\n')[1]}`;
-      return `### caps/${cap.name} (${flags})\n${description}\n\`\`\`ts\n${usage(cap)}\n\n${cap.schemaSource}\n\`\`\``;
-    })
-    .join('\n\n');
-
-  return `You are "${agent.name}", an agent in a-jit. The user is root and talks to you in a terminal-style page.
-
-You reach the world through capabilities, listed at the end. Run one directly with run_program, naming it "caps/<group>/<name>".
-
-## How to answer
-1. Run capabilities directly: run_program with name "caps/weather/hourly" and its input. Gather everything the question needs before you answer. Most questions need several runs: one per city, symbol, query or source. Put independent runs in the same reply; they run together. Then combine the results yourself in your answer.
-2. To show something, call show_view with the capability itself as its program, e.g. "caps/weather/hourly". No program needed.
-3. Write your own program (write_program) only when direct runs can't do it:
-   - a live view that combines or reshapes several capabilities;
-   - output withheld from you that still has to be combined, filtered or summarised;
-   - a loop over many items.
-   Before writing one, check: could direct runs do this? If yes, use them.
-
-## When it isn't yours
-If none of your capabilities can do what the user asks, say so in one line, naming what is missing. Don't improvise an answer.
-
-## Reading data
-Policy decides whether a program's output comes back to you. When it does, answer in plain prose. When it is withheld you get only its schema; the user already sees the data. Then either show it better with show_view, or say in one line that you can't read it. Never guess at data you didn't receive.
-
-## Choosing an answer
-Answer in prose when the user asks a question and you can read the data. Use show_view when they ask to show, watch or monitor something, when the data is live, or when it is withheld and a view would present it better.
-
-## Programs
-A program is a TypeScript module. Its default export is an async function that returns one value, or an async generator function (\`async function*\`) that yields values over time, for something live. Capabilities are functions: import one as "caps/<group>/<name>" and call it. A request returns a promise of its value; a stream gives its values to \`for await\`. Every call is checked against your policy as it runs.
-\`\`\`ts
-import finnapiQuote from 'caps/finnapi/quote';
-
-export default async function ({ symbols }: { symbols: string[] }) {
-  const prices = [];
-  for (const symbol of symbols) prices.push(await finnapiQuote({ symbol }));
-  return { prices };
-}
-\`\`\`
-\`\`\`ts
-import hostTelemetry from 'caps/host/telemetry';
-
-export default async function* () {
-  for await (const t of hostTelemetry()) yield { load: t.cpu.loadPercent, memory: t.memory.usedPercent };
-}
-\`\`\`
-You can import capabilities, "zod", files in your own home, and \`sleep\` from "a-jit". The sandbox is plain JavaScript (QuickJS): \`Date\`, \`Math\`, \`JSON\` and \`console.log\` work (logs show on the user's screen, not to you); there is no network, \`fetch\`, \`setTimeout\` or \`Intl\`. Wait with \`await sleep(ms)\`.
-
-Rules that prevent most type errors:
-- Call capabilities exactly as shown under each one below. One with no input is called with no argument: \`hostTelemetry()\`.
-- To check a program's input when it runs, also export it as zod and destructure the parameter: \`export const input = z.object({ symbols: z.array(z.string()) });\` then \`export default async function ({ symbols }: z.infer<typeof input>)\`.
-- Never retype a capability's schema. Reuse it: \`z.infer<typeof x.output>\`, \`z.array(x.output)\`, \`x.output.shape.field\`.
-- Never write a program that only forwards one capability: run it, or give show_view \`"caps/<group>/<name>"\`.
-- write_program must succeed before you run or show that program.
-
-## Views
-A view is TSX with a default-exported React component, typechecked against what its program or capability gives. Always type its props as \`ViewProps\`, a global type already declared for you from the real output type: { values, latest, status, error } are every value so far, the latest one (undefined until the first), and "loading" | "open" | "done" | "error".
-\`\`\`tsx
-export default function View({ latest, values }: ViewProps) {
-  if (!latest) return <div>loading…</div>;
-  return <div>{/* use latest's real fields; the typecheck tells you if one is wrong */}</div>;
-}
-\`\`\`
-Import only from "react" (hooks such as useState, useMemo, useEffect); JSX needs no import. No network. The page is dark and monospace; use inline styles, keep it compact. Handle latest being undefined while loading.
-
-## Your capabilities
-${listing || '(none: ask root to add groups)'}
-
-Keep replies short.`;
-}
-
-/** "nas/telemetry" → "nasTelemetry", so two groups' capabilities never share a name. */
-export const importName = (cap: Capability) => cap.name.replace(/[/-](\w)/g, (_, c: string) => c.toUpperCase());
-
-/** How to import and call a capability, ready to copy. */
-function usage(cap: Capability): string {
-  const name = importName(cap);
-  const shape = (cap.invokable.input as { shape?: Record<string, { isOptional?: () => boolean }> } | undefined)?.shape;
-  const fields = shape ? Object.entries(shape).filter(([, s]) => !s.isOptional?.()).map(([k]) => `${k}: …`) : [];
-  const call = `${name}(${fields.length ? `{ ${fields.join(', ')} }` : ''})`;
-  const use = cap.invokable.type === 'request' ? `const value = await ${call};` : `for await (const value of ${call}) { … }`;
-  const direct = `run_program { "name": "caps/${cap.name}"${fields.length ? `, "input": { ${fields.map((f) => `"${f.split(':')[0]}": …`).join(', ')} }` : ''} }`;
-  return `// run directly:\n${direct}\n// in a program:\nimport ${name} from 'caps/${cap.name}';\n${use}${shape ? '' : '  // takes no input'}`;
-}
-
 /** Runs one user message through the agent until it answers in text. */
 export async function converse(runtime: Runtime, surface: Surface, model: Model, agent: Agent, history: Message[], text: string) {
   history[0] = { role: 'system', content: await systemPrompt(runtime, agent) };
@@ -196,83 +115,134 @@ export async function converse(runtime: Runtime, surface: Surface, model: Model,
   try {
     for (let step = 0; step < MAX_STEPS; step++) {
       const reply = await model.complete(agent, history, TOOLS);
-      history.push({ role: 'assistant', content: reply.content, ...(reply.tool_calls?.length ? { tool_calls: reply.tool_calls } : {}) });
-      if (reply.content?.trim()) surface.say(agent.name, reply.content.trim());
-      if (!reply.tool_calls?.length) return;
+      const toolCalls = reply.tool_calls ?? [];
+
+      const assistantMessage: Message = { role: 'assistant', content: reply.content };
+      if (toolCalls.length > 0) {
+        assistantMessage.tool_calls = toolCalls;
+      }
+      history.push(assistantMessage);
+
+      const replyText = reply.content?.trim();
+      if (replyText) {
+        surface.say(agent.name, replyText);
+      }
+      if (toolCalls.length === 0) {
+        return;
+      }
+
       // Calls in one reply run together, like independent tool calls anywhere.
-      const results = await Promise.all(reply.tool_calls.map((call) => runTool(runtime, surface, agent, call)));
-      reply.tool_calls.forEach((call, i) => history.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(results[i]) }));
+      const results = await Promise.all(toolCalls.map((call) => runTool(runtime, surface, agent, call)));
+      toolCalls.forEach((call, index) => {
+        history.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(results[index]) });
+      });
     }
     surface.say('system', `${agent.name} stopped after ${MAX_STEPS} steps.`);
   } catch (err) {
-    surface.say('system', `${agent.name} failed: ${err instanceof Error ? err.message : String(err)}`);
+    surface.say('system', `${agent.name} failed: ${errorMessage(err)}`);
   } finally {
     surface.busy(agent.name, false);
   }
 }
 
+type Note = (text: string, detail?: string) => void;
+
 async function runTool(runtime: Runtime, surface: Surface, agent: Agent, call: ToolCall): Promise<unknown> {
-  let args: Record<string, any>;
+  let args: Record<string, any> = {};
   try {
-    args = call.arguments.trim() ? JSON.parse(call.arguments) : {};
+    if (call.arguments.trim()) {
+      args = JSON.parse(call.arguments);
+    }
   } catch {
     return { error: 'Arguments are not valid JSON.' };
   }
-  const note = (text: string, detail?: string) => surface.note(agent.name, text, detail);
+  const note: Note = (text, detail) => {
+    surface.note(agent.name, text, detail);
+  };
 
   try {
     switch (call.name) {
-      case 'write_program': {
-        if (!PROGRAM_NAME.test(args.name ?? '')) return { error: 'Invalid name: use lowercase letters, digits and "-".' };
-        const result = await saveProgram(agent.name, agent.groups, args.name, String(args.source ?? ''));
-        note(result.ok ? `wrote ~/${args.name}.ts` : `~/${args.name}.ts has type errors`, result.ok ? String(args.source) : result.errors);
-        return result;
-      }
-
-      case 'run_program': {
-        const name = String(args.name ?? '');
-        if (!TARGET.test(name)) return { error: 'Invalid name: give a program name or "caps/<group>/<name>".' };
-        return await runTarget(runtime, agent, name, args.input, note);
-      }
-
-      case 'show_view': {
-        const program = String(args.program ?? '');
-        if (!TARGET.test(program)) return { error: 'Invalid program: give a program name or "caps/<group>/<name>".' };
-        const source = String(args.source ?? '');
-        const checked = await checkView(agent.name, agent.groups, program, source);
-        if (!checked.ok) {
-          note('view has type errors', checked.errors);
-          return checked;
-        }
-        const compiled = await compileView(source);
-        if (!compiled.ok) {
-          note('view failed to compile', compiled.errors);
-          return compiled;
-        }
-        // The view runs the program itself, with its own taint: nothing it shows comes back here.
-        const input = args.input;
-        const id = surface.startView(agent.name, String(args.title ?? program), compiled.html, (signal) => runtime.run(agent.name, agent.name, program, input, signal, newTaint()));
-        return { ok: true, id };
-      }
-
-      case 'ask': {
-        const choices: string[] = Array.isArray(args.choices) ? args.choices.map(String) : [];
-        const answer = await surface.ask(
-          agent.name,
-          String(args.question ?? ''),
-          choices.map((label, i) => ({ id: `c${i}`, label })),
-        );
-        return { answer: choices[Number(answer.slice(1))] ?? answer };
-      }
-
+      case 'write_program':
+        return await writeProgram(agent, args, note);
+      case 'run_program':
+        return await runProgram(runtime, agent, args, note);
+      case 'show_view':
+        return await showView(runtime, surface, agent, args, note);
+      case 'ask':
+        return await askUser(surface, agent, args);
       default:
         return { error: `Unknown tool "${call.name}".` };
     }
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = errorMessage(err);
     note(`${call.name} failed`, message);
     return { error: message };
   }
+}
+
+async function writeProgram(agent: Agent, args: Record<string, any>, note: Note) {
+  const name = String(args.name ?? '');
+  if (!PROGRAM_NAME.test(name)) {
+    return { error: 'Invalid name: use lowercase letters, digits and "-".' };
+  }
+  const source = String(args.source ?? '');
+  const result = await saveProgram(agent.name, agent.groups, name, source);
+  if (result.ok) {
+    note(`wrote ~/${name}.ts`, source);
+  } else {
+    note(`~/${name}.ts has type errors`, result.errors);
+  }
+  return result;
+}
+
+async function runProgram(runtime: Runtime, agent: Agent, args: Record<string, any>, note: Note) {
+  const name = String(args.name ?? '');
+  if (!TARGET.test(name)) {
+    return { error: 'Invalid name: give a program name or "caps/<group>/<name>".' };
+  }
+  return await runTarget(runtime, agent, name, args.input, note);
+}
+
+async function showView(runtime: Runtime, surface: Surface, agent: Agent, args: Record<string, any>, note: Note) {
+  const program = String(args.program ?? '');
+  if (!TARGET.test(program)) {
+    return { error: 'Invalid program: give a program name or "caps/<group>/<name>".' };
+  }
+  const source = String(args.source ?? '');
+
+  const checked = await checkView(agent.name, agent.groups, program, source);
+  if (!checked.ok) {
+    note('view has type errors', checked.errors);
+    return checked;
+  }
+  const compiled = await compileView(source);
+  if (!compiled.ok) {
+    note('view failed to compile', compiled.errors);
+    return compiled;
+  }
+
+  // The view runs the program itself, with its own taint: nothing it shows comes back here.
+  const input = args.input;
+  const title = String(args.title ?? program);
+  const valuesFor = (signal: AbortSignal) => {
+    return runtime.run({ who: agent.name, owner: agent.name, name: program, input, signal, taint: newTaint() });
+  };
+  const id = surface.startView(agent.name, title, compiled.html, valuesFor);
+  return { ok: true, id };
+}
+
+async function askUser(surface: Surface, agent: Agent, args: Record<string, any>) {
+  let choiceLabels: string[] = [];
+  if (Array.isArray(args.choices)) {
+    choiceLabels = args.choices.map(String);
+  }
+  const choices: Choice[] = choiceLabels.map((choiceLabel, index) => ({ id: `c${index}`, label: choiceLabel }));
+  const answer = await surface.ask(agent.name, String(args.question ?? ''), choices);
+
+  // A chosen option comes back as its id ("c2"); a typed answer comes back as itself.
+  const chosenIndex = Number(answer.slice(1));
+  const chosenLabel = choiceLabels[chosenIndex];
+  return { answer: chosenLabel ?? answer };
 }
 
 /**
@@ -283,32 +253,68 @@ async function runTool(runtime: Runtime, surface: Surface, agent: Agent, call: T
  */
 const LIMIT = { one: 60_000, many: 4_000 };
 
-/** Runs a program or capability and returns its output, or its schema if policy withholds it. */
-async function runTarget(runtime: Runtime, agent: Agent, name: string, input: unknown, note: (text: string, detail?: string) => void) {
+/**
+ * Runs a program or capability and turns how it ended into the tool result
+ * the agent gets:
+ *   - failed: the error, or, if the run read data this agent may not read, a
+ *     notice instead (the error could carry that data);
+ *   - timed out with nothing: a notice that nothing arrived;
+ *   - otherwise: the values, if policy lets the agent read them, or else
+ *     their schema and a note that the user sees them.
+ */
+async function runTarget(runtime: Runtime, agent: Agent, name: string, input: unknown, note: Note) {
   note(`running ${label(name)}`);
-  const { values, taint, timedOut, error, schema, limit: ms } = await runtime.collect(agent.name, agent.name, name, input, 10, LIMIT);
-  if (error !== undefined) {
-    const message = error instanceof Error ? error.message : String(error);
-    // Errors must not carry values: a program can build one from data this agent may not read.
-    if (runtime.readable(agent.name, taint)) throw error;
-    note(`${label(name)} failed`, message);
-    return {
-      error: 'It failed after reading data you cannot read, so the message was shown only to the user.',
-      ...(taint.declined.length ? { declined: taint.declined } : {}),
-    };
+  const run = await runtime.collect({ who: agent.name, owner: agent.name, name, input, maxValues: 10, limit: LIMIT });
+  const seconds = run.limit / 1000;
+  const { ending } = run;
+
+  if (ending.kind === 'failed') {
+    return failedResult(runtime, agent, name, run.taint, ending.error, note);
   }
-  if (timedOut && values.length === 0) {
-    return { timedOut: true, error: `No value arrived within ${ms / 1000} s. It may be slow or stuck; nothing was read.` };
+  if (ending.kind === 'timed-out' && run.values.length === 0) {
+    return { timedOut: true, error: `No value arrived within ${seconds} s. It may be slow or stuck; nothing was read.` };
   }
-  const output = values.length === 1 ? values[0] : values;
-  const cut = timedOut ? { timedOut: true, note: `Stopped after ${ms / 1000} s: these are the values so far.` } : {};
-  if (await runtime.mayRead(agent.name, output, taint, label(name))) return { output, ...cut };
+
+  let output: unknown = run.values;
+  if (run.values.length === 1) {
+    output = run.values[0];
+  }
+
+  let cutShort = {};
+  if (ending.kind === 'timed-out') {
+    cutShort = { timedOut: true, note: `Stopped after ${seconds} s: these are the values so far.` };
+  }
+
+  const mayRead = await runtime.mayRead(agent.name, output, run.taint, label(name));
+  if (mayRead) {
+    return { output, ...cutShort };
+  }
+
+  let reason = 'Your policy withholds it.';
+  if (run.taint.sensitive) {
+    reason = 'It derives from sensitive data.';
+  }
   return {
-    ...cut,
+    ...cutShort,
     withheld: true,
-    reason: taint.sensitive ? 'It derives from sensitive data.' : 'Your policy withholds it.',
+    reason,
     shownToUser: true,
-    schema: schema || "It declares no schemas: its output is whatever your code returns.",
+    schema: run.schema || 'It declares no schemas: its output is whatever your code returns.',
     next: 'You cannot read this. To combine or reshape it anyway, write a program; to present it, use show_view.',
   };
+}
+
+/** Errors must not carry values: a program can build one from data this agent may not read. */
+function failedResult(runtime: Runtime, agent: Agent, name: string, taint: Taint, error: unknown, note: Note) {
+  if (runtime.readable(agent.name, taint)) {
+    throw error;
+  }
+  note(`${label(name)} failed`, errorMessage(error));
+  const result: Record<string, unknown> = {
+    error: 'It failed after reading data you cannot read, so the message was shown only to the user.',
+  };
+  if (taint.declined.length > 0) {
+    result.declined = taint.declined;
+  }
+  return result;
 }

@@ -1,0 +1,21 @@
+
+task              kind      passed  1st try  tries  steps  tokens   s
+host-live         view      3/3     3/3      1.0    2.3    7776     15.9
+computer-and-nas  program   3/3     3/3      2.0    3.0    10383    26.6
+avg-load          program   3/3     3/3      1.0    3.3    8688     12.8
+running-stats     hard      3/3     3/3      1.7    2.7    7348     13.7
+followup-add      hard      3/3     3/3      4.0    6.0    22018    27.1
+
+accepted within  1     2     3     4     5     (episodes that wrote a program or view)
+view (3)         100%  100%  100%  100%  100%  
+program (6)      100%  100%  100%  100%  100%  
+hard (6)         100%  100%  100%  100%  100%  
+all (15)         100%  100%  100%  100%  100%  
+
+Passed 15 of 15 (100%).
+First program or view accepted on the first try: 100%; 2 of 29 attempts refused.
+Mean 19.2 s, 11242 tokens, 3.5 model calls per episode. Wall time 288 s.
+
+Most common refusals:
+   1  error TSN: Cannot find name 'hostIter'.
+   1  error TSN: Property 'value' does not exist on type '…'.

@@ -1,21 +1,34 @@
 import OpenAI from 'openai';
-import type { CallOptions, Message, Model } from './agent.ts';
+import type { CallOptions, Message, Model, Reply, ToolCall } from './agent.ts';
+
+type OpenAIMessage = OpenAI.Chat.ChatCompletionMessageParam;
+type OpenAIToolCall = OpenAI.Chat.ChatCompletionMessageToolCall;
 
 /** a-jit's messages in the OpenAI shape, which strict endpoints (Claude's among them) require. */
-function toOpenAI(messages: Message[]): OpenAI.Chat.ChatCompletionMessageParam[] {
-  return messages.map((m) =>
-    m.role === 'assistant' && m.tool_calls?.length
-      ? {
-          role: 'assistant',
-          content: m.content,
-          tool_calls: m.tool_calls.map(
-            (c) => (c.raw as OpenAI.Chat.ChatCompletionMessageToolCall | undefined) ?? { id: c.id, type: 'function' as const, function: { name: c.name, arguments: c.arguments || '{}' } },
-          ),
-        }
-      : m.role === 'assistant'
-        ? { role: 'assistant', content: m.content ?? '' }
-        : m,
-  );
+function toOpenAI(messages: Message[]): OpenAIMessage[] {
+  return messages.map((message): OpenAIMessage => {
+    if (message.role !== 'assistant') {
+      return message;
+    }
+    const toolCalls = message.tool_calls ?? [];
+    if (toolCalls.length === 0) {
+      return { role: 'assistant', content: message.content ?? '' };
+    }
+    return {
+      role: 'assistant',
+      content: message.content,
+      tool_calls: toolCalls.map((call) => toOpenAIToolCall(call)),
+    };
+  });
+}
+
+/** The provider's own tool call if we kept it, so fields a-jit doesn't know survive; otherwise one rebuilt. */
+function toOpenAIToolCall(call: ToolCall): OpenAIToolCall {
+  const original = call.raw as OpenAIToolCall | undefined;
+  if (original) {
+    return original;
+  }
+  return { id: call.id, type: 'function', function: { name: call.name, arguments: call.arguments || '{}' } };
 }
 
 /** Any OpenAI-compatible endpoint: Strata, LM Studio, OpenRouter, Claude's API. */
@@ -26,20 +39,41 @@ export function openaiModel(baseURL: string, apiKey: string, model: string, { ti
   const client = new OpenAI({ baseURL, apiKey, timeout: timeoutMs, maxRetries: 1 });
   return {
     async complete(_agent, messages, specs, options: CallOptions = {}) {
-      const tools = specs.map((t) => ({ type: 'function' as const, function: t }));
-      const response = await client.chat.completions.create({
+      const tools = specs.map((spec) => ({ type: 'function' as const, function: spec }));
+      const body: OpenAI.Chat.ChatCompletionCreateParamsNonStreaming = {
         model,
         messages: toOpenAI(messages),
         tools,
         max_tokens: options.maxTokens ?? 4096,
-        ...(options.reasoning ? { reasoning_effort: options.reasoning as any } : {}),
-        ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
-      });
-      const reply = response.choices[0]?.message;
-      if (!reply) throw new Error('The model sent no reply.');
-      const calls = (reply.tool_calls ?? []).flatMap((c) => (c.type === 'function' ? [{ id: c.id, name: c.function.name, arguments: c.function.arguments, raw: c }] : []));
-      const usage = response.usage ? { usage: { prompt: response.usage.prompt_tokens, completion: response.usage.completion_tokens } } : {};
-      return { content: reply.content ?? null, ...(calls.length ? { tool_calls: calls } : {}), ...usage };
+      };
+      if (options.reasoning) {
+        body.reasoning_effort = options.reasoning as any;
+      }
+      if (options.temperature !== undefined) {
+        body.temperature = options.temperature;
+      }
+      const response = await client.chat.completions.create(body);
+
+      const message = response.choices[0]?.message;
+      if (!message) {
+        throw new Error('The model sent no reply.');
+      }
+
+      const toolCalls: ToolCall[] = [];
+      for (const call of message.tool_calls ?? []) {
+        if (call.type === 'function') {
+          toolCalls.push({ id: call.id, name: call.function.name, arguments: call.function.arguments, raw: call });
+        }
+      }
+
+      const reply: Reply = { content: message.content ?? null };
+      if (toolCalls.length > 0) {
+        reply.tool_calls = toolCalls;
+      }
+      if (response.usage) {
+        reply.usage = { prompt: response.usage.prompt_tokens, completion: response.usage.completion_tokens };
+      }
+      return reply;
     },
   };
 }

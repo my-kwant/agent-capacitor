@@ -3,57 +3,67 @@ import { ROUTER, type Message, type Model, type Reply } from '@ajit/agents';
 // Stands in for a model, so the product can be seen and tested without one.
 // Each script is a list of steps; a step sees the last tool result.
 
-type Step = (last: any) => Reply;
-type Script = { match: RegExp; agent?: RegExp; steps: Step[] };
+/** One step of a script: given the last tool result, what the model replies. */
+type Step = (toolResult: any) => Reply;
+type Script = { match: RegExp; steps: Step[] };
 
-let calls = 0;
-const tool = (name: string, args: unknown): Reply => ({ content: null, tool_calls: [{ id: `call_${++calls}`, name, arguments: JSON.stringify(args) }] });
-const say = (content: string): Reply => ({ content });
+let toolCallCount = 0;
 
-const DIGEST = `import { request, call } from 'a-jit';
-import { z } from 'zod';
-import news from 'caps/brave/news';
-import movers from 'caps/finnapi/movers';
+function tool(name: string, args: unknown): Reply {
+  toolCallCount += 1;
+  return { content: null, tool_calls: [{ id: `call_${toolCallCount}`, name, arguments: JSON.stringify(args) }] };
+}
 
-export default request({
-  description: "This morning's biggest movers and the headline behind each",
-  output: z.object({
-    movers: z.array(z.object({ symbol: z.string(), changePercent: z.number(), price: z.number(), headline: z.string(), source: z.string() })),
-  }),
-  run: async () => {
-    const { movers: top } = await call(movers, { count: 5 });
-    const rows: { symbol: string; changePercent: number; price: number; headline: string; source: string }[] = [];
-    for (const m of top) {
-      const { grounding } = await call(news, { query: m.symbol, count: 3 });
-      const top1 = grounding.generic[0];
-      rows.push({ ...m, headline: top1?.title ?? '', source: top1 ? top1.url.replace(/^https?:\\/\\/(www\\.)?/, '').split('/')[0]! : '' });
+function say(content: string): Reply {
+  return { content };
+}
+
+const DIGEST = `import braveWebSearch from 'caps/brave/web-search';
+import finnhubMovers from 'caps/finnhub/movers';
+
+/** This morning's biggest movers and the headline behind each. */
+export default async function () {
+  const { movers } = await finnhubMovers({ count: 5 });
+  const rows = [];
+  for (const mover of movers) {
+    const { results } = await braveWebSearch({ query: mover.symbol, count: 3 });
+    const topStory = results[0];
+    let source = '';
+    if (topStory) {
+      source = topStory.url.replace(/^https?:\\/\\/(www\\.)?/, '').split('/')[0]!;
     }
-    return { movers: rows };
-  },
-});
+    rows.push({ ...mover, headline: topStory?.title ?? '', source });
+  }
+  return { movers: rows };
+}
 `;
 
-const HEALTH = `import { stream, call, values } from 'a-jit';
-import { z } from 'zod';
-import telemetry from 'caps/host/telemetry';
-import nas from 'caps/nas/telemetry';
+const HEALTH = `import hostTelemetry from 'caps/host/telemetry';
+import nasTelemetry from 'caps/nas/telemetry';
 
-export default stream({
-  description: 'This computer and the NAS, every two seconds',
-  output: z.object({
-    host: z.object({ name: z.string(), cpu: z.number(), memory: z.number(), memoryGiB: z.string() }),
-    nas: z.object({ cpu: z.number(), memory: z.number(), tempC: z.number() }),
-  }),
-  run: async function* () {
-    for await (const h of values(telemetry, { pollIntervalMs: 2000 })) {
-      const n = await call(nas);
-      yield {
-        host: { name: h.os.hostName, cpu: h.cpu.loadPercent, memory: h.memory.usedPercent, memoryGiB: \`\${h.memory.usedGiB} / \${h.memory.totalGiB} GiB\` },
-        nas: { cpu: n.cpuPercent, memory: n.memoryPercent, tempC: n.tempC },
-      };
-    }
-  },
-});
+/** The NAS's current reading: the first value of its stream. */
+async function readNas() {
+  for await (const reading of nasTelemetry()) {
+    return reading;
+  }
+  throw new Error('The NAS gave no reading.');
+}
+
+/** This computer and the NAS, every two seconds. */
+export default async function* () {
+  for await (const host of hostTelemetry({ pollIntervalMs: 2000 })) {
+    const nas = await readNas();
+    yield {
+      host: {
+        name: host.os.hostName,
+        cpu: host.cpu.loadPercent,
+        memory: host.memory.usedPercent,
+        memoryGiB: \`\${host.memory.usedGiB} / \${host.memory.totalGiB} GiB\`,
+      },
+      nas: { cpu: nas.cpuPercent, memory: nas.memoryPercent, tempC: nas.tempC },
+    };
+  }
+}
 `;
 
 const HEALTH_VIEW = `
@@ -98,70 +108,100 @@ export default function Health({ values, latest, status, error }: ViewProps) {
 }
 `;
 
-const SHARES = `import { request, call } from 'a-jit';
-import { z } from 'zod';
-import shares from 'caps/nas/shares';
+const SHARES = `import nasShares from 'caps/nas/shares';
 
-export default request({
-  description: 'NAS shares, fullest first',
-  output: z.object({ shares: z.array(z.object({ name: z.string(), percent: z.number(), freeGB: z.number() })) }),
-  run: async () => {
-    const { shares: all } = await call(shares);
-    return {
-      shares: all
-        .map((s) => ({ name: s.name, percent: Math.round((s.usedGB / s.quotaGB) * 100), freeGB: s.quotaGB - s.usedGB }))
-        .sort((a, b) => b.percent - a.percent),
-    };
-  },
-});
+/** NAS shares, fullest first. */
+export default async function () {
+  const { shares } = await nasShares();
+  const withUsage = shares.map((share) => ({
+    name: share.name,
+    percent: Math.round((share.usedGB / share.quotaGB) * 100),
+    freeGB: share.quotaGB - share.usedGB,
+  }));
+  withUsage.sort((a, b) => b.percent - a.percent);
+  return { shares: withUsage };
+}
 `;
 
-const RESTART = `import { request, call } from 'a-jit';
-import { z } from 'zod';
-import restart from 'caps/nas/restart';
+const QUOTE = `import { z } from 'zod';
+import finnhubQuote from 'caps/finnhub/quote';
 
-export default request({
-  description: 'Restart the NAS',
-  output: z.object({ restarted: z.boolean() }),
-  run: async () => call(restart),
-});
+export const input = z.object({ symbol: z.string() });
+
+/** Latest price for one symbol. */
+export default async function ({ symbol }: z.infer<typeof input>) {
+  const quote = await finnhubQuote({ symbol });
+  return { symbol: quote.symbol, price: quote.price, changePercent: quote.changePercent };
+}
 `;
 
-const QUOTE = `import { request, call } from 'a-jit';
-import { z } from 'zod';
-import quote from 'caps/finnapi/quote';
+/** "+1.2%", "-0.4%". */
+function percent(value: number): string {
+  const sign = value > 0 ? '+' : '';
+  return `${sign}${value.toFixed(1)}%`;
+}
 
-export default request({
-  description: 'Latest price for one symbol',
-  input: z.object({ symbol: z.string() }),
-  output: z.object({ symbol: z.string(), price: z.number(), changePercent: z.number() }),
-  run: async ({ symbol }) => {
-    const q = await call(quote, { symbol });
-    return { symbol: q.symbol, price: q.price, changePercent: q.changePercent };
-  },
-});
-`;
+/** The error a tool result carries, if it failed. */
+function failure(result: any): string | undefined {
+  return result?.error ?? result?.errors;
+}
 
-const pct = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(1)}%`;
-const failed = (last: any) => last?.error ?? last?.errors;
+type MoverRow = { symbol: string; changePercent: number; headline: string; source: string };
+type ShareRow = { name: string; percent: number; freeGB: number };
+
+function answerDigest(result: any): Reply {
+  if (result.error) {
+    return say(`The digest failed: ${result.error}`);
+  }
+  if (result.withheld) {
+    return say("It's on your screen, but I'm not allowed to read it, so I can't point out catalysts.");
+  }
+  const rows = result.output.movers as MoverRow[];
+  const risingCount = rows.filter((row) => row.changePercent > 0).length;
+  const lines = rows.map((row) => {
+    return `  ${row.symbol.padEnd(6)} ${percent(row.changePercent).padStart(6)}  ${row.headline} (${row.source})`;
+  });
+  return say(
+    `${risingCount} of the ${rows.length} biggest movers are up this morning.\n` +
+      lines.join('\n') +
+      `\nThe largest move is ${rows[0]!.symbol}; its headline is the first catalyst to check.`,
+  );
+}
+
+function answerQuote(result: any): Reply {
+  if (!result.output) {
+    return say(`That didn't work: ${result.error ?? 'withheld'}`);
+  }
+  const { symbol, price, changePercent } = result.output;
+  return say(`${symbol} is at ${price} (${percent(changePercent)} today).`);
+}
+
+function answerShares(result: any): Reply {
+  if (result.error) {
+    return say(`That failed: ${result.error}`);
+  }
+  if (result.withheld) {
+    return say("Your NAS shares are on screen. I can't read them, so I can't say which needs attention.");
+  }
+  const [fullest, next] = result.output.shares as ShareRow[];
+  return say(`${fullest!.name} is ${fullest!.percent}% full, with ${fullest!.freeGB} GB left. ${next!.name} is next at ${next!.percent}%.`);
+}
+
+/** The symbol the user picked when asked; the quote script runs with it. */
+let pendingSymbol = 'NVDA';
 
 const SCRIPTS: Script[] = [
   {
     match: /digest|catalyst|morning|market/i,
     steps: [
       () => tool('write_program', { name: 'digest', source: DIGEST }),
-      (last) => (failed(last) ? say(`I couldn't write the program: ${failed(last)}`) : tool('run_program', { name: 'digest' })),
-      (last) => {
-        if (last.error) return say(`The digest failed: ${last.error}`);
-        if (last.withheld) return say("It's on your screen, but I'm not allowed to read it, so I can't point out catalysts.");
-        const rows = last.output.movers as { symbol: string; changePercent: number; headline: string; source: string }[];
-        const up = rows.filter((r) => r.changePercent > 0).length;
-        return say(
-          `${up} of the ${rows.length} biggest movers are up this morning.\n` +
-            rows.map((r) => `  ${r.symbol.padEnd(6)} ${pct(r.changePercent).padStart(6)}  ${r.headline} (${r.source})`).join('\n') +
-            `\nThe largest move is ${rows[0]!.symbol}; its headline is the first catalyst to check.`,
-        );
+      (result) => {
+        if (failure(result)) {
+          return say(`I couldn't write the program: ${failure(result)}`);
+        }
+        return tool('run_program', { name: 'digest' });
       },
+      answerDigest,
     ],
   },
   {
@@ -170,7 +210,7 @@ const SCRIPTS: Script[] = [
       () => tool('ask', { question: 'Which symbol?', choices: ['NVDA', 'AAPL', 'MSFT', 'TSLA'] }),
       () => tool('write_program', { name: 'quote', source: QUOTE }),
       () => tool('run_program', { name: 'quote', input: { symbol: pendingSymbol } }),
-      (last) => (last.output ? say(`${last.output.symbol} is at ${last.output.price} (${pct(last.output.changePercent)} today).`) : say(`That didn't work: ${last.error ?? 'withheld'}`)),
+      answerQuote,
     ],
   },
   {
@@ -178,77 +218,131 @@ const SCRIPTS: Script[] = [
     steps: [
       () => tool('write_program', { name: 'shares', source: SHARES }),
       () => tool('run_program', { name: 'shares' }),
-      (last) => {
-        if (last.error) return say(`That failed: ${last.error}`);
-        if (last.withheld) return say("Your NAS shares are on screen. I can't read them, so I can't say which needs attention.");
-        const [top, next] = last.output.shares as { name: string; percent: number; freeGB: number }[];
-        return say(`${top!.name} is ${top!.percent}% full, with ${top!.freeGB} GB left. ${next!.name} is next at ${next!.percent}%.`);
-      },
+      answerShares,
     ],
   },
   {
+    // Run directly: a program that only forwards one capability isn't worth writing.
     match: /restart|reboot/i,
     steps: [
-      () => tool('write_program', { name: 'restart-nas', source: RESTART }),
-      () => tool('run_program', { name: 'restart-nas' }),
-      (last) => say(last.error ? `Not restarted: ${last.error}` : 'The NAS restarted.'),
+      () => tool('run_program', { name: 'caps/nas/restart' }),
+      (result) => {
+        if (result.error) {
+          return say(`Not restarted: ${result.error}`);
+        }
+        return say('The NAS restarted.');
+      },
     ],
   },
   {
     match: /show|going on|computer|monitor|watch|health/i,
     steps: [
       () => tool('write_program', { name: 'health', source: HEALTH }),
-      (last) =>
-        failed(last) ? say(`I couldn't write the program: ${failed(last)}`) : tool('show_view', { program: 'health', title: 'computer and NAS', source: HEALTH_VIEW }),
-      (last) => say(last.ok ? "Here's a live view of both. I can't see the numbers myself." : `The view failed: ${failed(last)}`),
+      (result) => {
+        if (failure(result)) {
+          return say(`I couldn't write the program: ${failure(result)}`);
+        }
+        return tool('show_view', { program: 'health', title: 'computer and NAS', source: HEALTH_VIEW });
+      },
+      (result) => {
+        if (result.ok) {
+          return say("Here's a live view of both. I can't see the numbers myself.");
+        }
+        return say(`The view failed: ${failure(result)}`);
+      },
     ],
   },
 ];
 
-let pendingSymbol = 'NVDA';
+const HELP_TEXT =
+  '(scripted demo) Try: "morning digest", "show me my computer and NAS", "how full are my shares?", "a quote", or "restart the NAS". Set AJIT_MODEL to use a real model.';
 
 /** Picks a script by the latest user message and plays it step by step. */
 export function scriptedModel(): Model {
-  const playing = new Map<string, { script: Script; step: number }>();
+  const playing = new Map<string, { script: Script; nextStep: number }>();
   return {
     async complete(agent, messages: Message[]) {
-      await new Promise((r) => setTimeout(r, 350));
-      const last = messages[messages.length - 1]!;
-      if (agent.name === ROUTER) return scriptedRoute(messages);
-      if (last.role === 'user') {
-        const script = SCRIPTS.find((s) => s.match.test(last.content) && (!s.agent || s.agent.test(agent.name)));
-        if (!script) {
-          return say('(scripted demo) Try: "morning digest", "show me my computer and NAS", "how full are my shares?", "a quote", or "restart the NAS". Set AJIT_MODEL to use a real model.');
-        }
-        playing.set(agent.name, { script, step: 0 });
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      if (agent.name === ROUTER) {
+        return scriptedRoute(messages);
       }
+
+      const lastMessage = messages[messages.length - 1]!;
+      if (lastMessage.role === 'user') {
+        const script = SCRIPTS.find((candidate) => candidate.match.test(lastMessage.content));
+        if (!script) {
+          return say(HELP_TEXT);
+        }
+        playing.set(agent.name, { script, nextStep: 0 });
+      }
+
       const state = playing.get(agent.name);
-      if (!state) return say('…');
-      const result = last.role === 'tool' ? JSON.parse(last.content) : undefined;
-      if (result?.answer) pendingSymbol = result.answer;
-      const step = state.script.steps[state.step++];
-      if (!step) return say('Done.');
-      const reply = step(result);
-      return { content: reply.content, ...(reply.tool_calls ? { tool_calls: reply.tool_calls } : {}) };
+      if (!state) {
+        return say('…');
+      }
+
+      let toolResult: any;
+      if (lastMessage.role === 'tool') {
+        toolResult = JSON.parse(lastMessage.content);
+      }
+      if (toolResult?.answer) {
+        pendingSymbol = toolResult.answer;
+      }
+
+      const step = state.script.steps[state.nextStep];
+      state.nextStep += 1;
+      if (!step) {
+        return say('Done.');
+      }
+      return step(toolResult);
     },
   };
 }
 
+const SYNONYMS: Record<string, string> = {
+  computer: 'machine',
+  load: 'load',
+  forecast: 'weather',
+  price: 'quote',
+  stock: 'stocks',
+  market: 'stocks',
+  headlines: 'news',
+};
+
+/** Words of four letters or more, lowercased. */
+function words(text: string): Set<string> {
+  return new Set(text.toLowerCase().match(/[a-z]{4,}/g) ?? []);
+}
+
 /** Routes by shared words between the message and each agent's capabilities; a follow-up stays put. */
 function scriptedRoute(messages: Message[]): Reply {
-  const system = messages[0]!.content ?? '';
-  const user = messages[messages.length - 1]!.content ?? '';
-  const last = user.match(/answered last: ([\w-]+)/)?.[1];
-  const words = (text: string) => new Set(text.toLowerCase().match(/[a-z]{4,}/g) ?? []);
-  const asked = words(user.replace(/^\(.*\)\n/, ''));
-  const synonyms: Record<string, string> = { computer: 'machine', load: 'load', forecast: 'weather', price: 'quote', stock: 'stocks', market: 'stocks', headlines: 'news' };
-  for (const w of [...asked]) if (synonyms[w]) asked.add(synonyms[w]!);
-  let best = { agent: last ?? 'none', score: 0 };
-  for (const line of system.split('\n')) {
-    const m = line.match(/^- ([\w-]+): (.*)$/);
-    if (!m) continue;
-    const score = [...words(`${m[1]} ${m[2]}`)].filter((w) => asked.has(w)).length;
-    if (score > best.score) best = { agent: m[1]!, score };
+  const systemPrompt = messages[0]!.content ?? '';
+  const userMessage = messages[messages.length - 1]!.content ?? '';
+  const lastAgent = userMessage.match(/answered last: ([\w-]+)/)?.[1];
+
+  // The router's note about who answered last is in parentheses on the first line.
+  const askedWords = words(userMessage.replace(/^\(.*\)\n/, ''));
+  for (const word of [...askedWords]) {
+    const synonym = SYNONYMS[word];
+    if (synonym) {
+      askedWords.add(synonym);
+    }
   }
-  return tool('route', { agent: best.agent });
+
+  let bestAgent = lastAgent ?? 'none';
+  let bestScore = 0;
+  for (const line of systemPrompt.split('\n')) {
+    const agentLine = line.match(/^- ([\w-]+): (.*)$/);
+    if (!agentLine) {
+      continue;
+    }
+    const [, agentName, capabilities] = agentLine;
+    const agentWords = words(`${agentName} ${capabilities}`);
+    const score = [...agentWords].filter((word) => askedWords.has(word)).length;
+    if (score > bestScore) {
+      bestAgent = agentName!;
+      bestScore = score;
+    }
+  }
+  return tool('route', { agent: bestAgent });
 }

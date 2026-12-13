@@ -16,7 +16,13 @@ import {
 
 const SYNC = variant as unknown as QuickJSSyncVariant;
 let loaded: Promise<QuickJSWASMModule> | undefined;
-const quickjs = () => (loaded ??= newQuickJSWASMModuleFromVariant(SYNC));
+
+function quickjs(): Promise<QuickJSWASMModule> {
+  if (!loaded) {
+    loaded = newQuickJSWASMModuleFromVariant(SYNC);
+  }
+  return loaded;
+}
 
 /** CPU time per entry into the sandbox, not wall time: live programs wait a lot. */
 const SLICE_MS = 2_000;
@@ -37,27 +43,63 @@ export type Shape = { many: boolean; schema?: string };
 /** The longest a program may sleep in one call. */
 const MAX_SLEEP_MS = 60_000;
 
-/** Runs `bundle` with `input` and gives the program's values until it ends or `signal` aborts. */
+/**
+ * Whether the program's background jobs have failed. It only ever moves from
+ * running to failed, and keeps the first error: later ones are usually caused
+ * by it.
+ */
+type SandboxHealth = { kind: 'running' } | { kind: 'failed'; error: Error };
+
+function afterJobError(health: SandboxHealth, error: Error): SandboxHealth {
+  if (health.kind === 'failed') {
+    return health;
+  }
+  return { kind: 'failed', error };
+}
+
+/**
+ * Runs `bundle` with `input` and gives the program's values until it ends or `signal` aborts.
+ *
+ * The flow:
+ *   1. Make a QuickJS runtime with memory, stack and CPU-time limits.
+ *   2. Build `hostObject`: open/next/close a capability, sleep, and log. Each
+ *      asynchronous one returns a QuickJS promise settled by a host promise
+ *      (`promise`), and settling it runs the program's pending jobs (`pump`).
+ *   3. Evaluate the bundle, call its `start` with the program and the host
+ *      object, and tell the host the program's shape.
+ *   4. Loop: call `pull` and wait for its promise (`awaitCall`), yielding
+ *      each value, until the program ends or the signal aborts.
+ *   5. `finally` disposes every handle, closes open capabilities, and frees
+ *      the runtime.
+ */
 export async function* runInSandbox(bundle: string, input: unknown, host: Host, signal: AbortSignal): AsyncGenerator<unknown> {
   const module = await quickjs();
   const runtime = module.newRuntime();
   runtime.setMemoryLimit(MEMORY_BYTES);
   runtime.setMaxStackSize(1024 * 1024);
-  let deadline = 0;
-  runtime.setInterruptHandler(() => Date.now() > deadline);
+  /** When the current slice of CPU time runs out. QuickJS checks it as it runs. */
+  let sliceEndsAt = 0;
+  runtime.setInterruptHandler(() => Date.now() > sliceEndsAt);
   const ctx = runtime.newContext({ intrinsics: DefaultIntrinsics });
 
   const iterators = new Map<number, AsyncIterator<unknown>>();
   const deferreds = new Set<QuickJSDeferredPromise>();
   let nextId = 1;
-  let failure: unknown;
+  let health: SandboxHealth = { kind: 'running' };
 
+  const startSlice = () => {
+    sliceEndsAt = Date.now() + SLICE_MS;
+  };
+
+  /** Runs the program's pending jobs, such as code waiting on a promise that just settled. */
   const pump = () => {
-    if (!runtime.alive) return;
-    deadline = Date.now() + SLICE_MS;
+    if (!runtime.alive) {
+      return;
+    }
+    startSlice();
     const result = runtime.executePendingJobs();
     if (result.error) {
-      failure ??= new Error(describe(ctx, result.error));
+      health = afterJobError(health, new Error(describe(ctx, result.error)));
       result.error.dispose();
     }
   };
@@ -74,14 +116,20 @@ export async function* runInSandbox(bundle: string, input: unknown, host: Host, 
     };
     work().then(
       (value) => {
-        if (!deferred.alive) return value?.dispose();
+        if (!deferred.alive) {
+          value?.dispose();
+          return;
+        }
         deferred.resolve(value);
         value?.dispose();
         settle();
       },
       (err: unknown) => {
-        if (!deferred.alive) return;
-        const error = ctx.newError(err instanceof Error ? err.message : String(err));
+        if (!deferred.alive) {
+          return;
+        }
+        const message = err instanceof Error ? err.message : String(err);
+        const error = ctx.newError(message);
         deferred.reject(error);
         error.dispose();
         settle();
@@ -92,7 +140,10 @@ export async function* runInSandbox(bundle: string, input: unknown, host: Host, 
 
   /** Handles to dispose before the context. */
   const owned: QuickJSHandle[] = [];
-  const keep = (handle: QuickJSHandle) => (owned.push(handle), handle);
+  const keep = (handle: QuickJSHandle) => {
+    owned.push(handle);
+    return handle;
+  };
 
   const hostObject = keep(ctx.newObject());
   const define = (name: string, fn: (...args: QuickJSHandle[]) => QuickJSHandle | undefined) => {
@@ -101,9 +152,9 @@ export async function* runInSandbox(bundle: string, input: unknown, host: Host, 
     handle.dispose();
   };
 
-  define('open', (nameH, inputH) => {
-    const name = ctx.getString(nameH);
-    const input = JSON.parse(ctx.getString(inputH));
+  define('open', (nameHandle, inputHandle) => {
+    const name = ctx.getString(nameHandle);
+    const input = JSON.parse(ctx.getString(inputHandle));
     return promise(async () => {
       const iterator = await host.open(name, input);
       const id = nextId++;
@@ -111,33 +162,44 @@ export async function* runInSandbox(bundle: string, input: unknown, host: Host, 
       return ctx.newNumber(id);
     });
   });
-  define('next', (idH) => {
-    const iterator = iterators.get(ctx.getNumber(idH));
+  define('next', (idHandle) => {
+    const iterator = iterators.get(ctx.getNumber(idHandle));
     return promise(async () => {
-      if (!iterator) throw new Error('That capability is closed.');
+      if (!iterator) {
+        throw new Error('That capability is closed.');
+      }
       const result = await iterator.next();
-      return result.done ? ctx.null : ctx.newString(JSON.stringify(result.value ?? null));
+      if (result.done) {
+        return ctx.null;
+      }
+      return ctx.newString(JSON.stringify(result.value ?? null));
     });
   });
-  define('close', (idH) => {
-    const id = ctx.getNumber(idH);
+  define('close', (idHandle) => {
+    const id = ctx.getNumber(idHandle);
     void iterators.get(id)?.return?.();
     iterators.delete(id);
     return undefined;
   });
-  define('sleep', (msH) => {
-    const ms = Math.max(0, Math.min(MAX_SLEEP_MS, ctx.getNumber(msH) || 0));
-    return promise(
-      () =>
-        new Promise<undefined>((resolve) => {
-          const onAbort = () => (clearTimeout(timer), resolve(undefined));
-          const timer = setTimeout(() => (signal.removeEventListener('abort', onAbort), resolve(undefined)), ms);
-          signal.addEventListener('abort', onAbort, { once: true });
-        }),
-    );
+  define('sleep', (msHandle) => {
+    const requestedMs = ctx.getNumber(msHandle) || 0;
+    const sleepMs = Math.max(0, Math.min(MAX_SLEEP_MS, requestedMs));
+    return promise(() => {
+      return new Promise<undefined>((resolve) => {
+        const onAbort = () => {
+          clearTimeout(timer);
+          resolve(undefined);
+        };
+        const timer = setTimeout(() => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(undefined);
+        }, sleepMs);
+        signal.addEventListener('abort', onAbort, { once: true });
+      });
+    });
   });
-  define('log', (textH) => {
-    host.log(ctx.getString(textH));
+  define('log', (textHandle) => {
+    host.log(ctx.getString(textHandle));
     return undefined;
   });
 
@@ -150,18 +212,21 @@ export async function* runInSandbox(bundle: string, input: unknown, host: Host, 
     return result.value;
   };
   const evaluate = (code: string, filename: string) => {
-    deadline = Date.now() + SLICE_MS;
+    startSlice();
     return unwrap(ctx.evalCode(code, filename, { type: 'global' }));
   };
   const callIn = (fn: QuickJSHandle, self: QuickJSHandle, ...args: QuickJSHandle[]) => {
-    deadline = Date.now() + SLICE_MS;
+    startSlice();
     return unwrap(ctx.callFunction(fn, self, ...args));
   };
 
   // One listener for the whole run, not one per pull.
   const aborted = new Promise<'aborted'>((resolve) => {
-    if (signal.aborted) resolve('aborted');
-    else signal.addEventListener('abort', () => resolve('aborted'), { once: true });
+    if (signal.aborted) {
+      resolve('aborted');
+    } else {
+      signal.addEventListener('abort', () => resolve('aborted'), { once: true });
+    }
   });
 
   /** Calls an async function handle and waits for it, pumping jobs as host promises settle. */
@@ -171,21 +236,29 @@ export async function* runInSandbox(bundle: string, input: unknown, host: Host, 
     handle.dispose();
     pump();
     const result = await Promise.race([settled, aborted]);
-    if (failure) throw failure;
-    if (result === 'aborted') return null;
+    if (health.kind === 'failed') {
+      throw health.error;
+    }
+    if (result === 'aborted') {
+      return null;
+    }
     if (result.error) {
       const message = describe(ctx, result.error);
       result.error.dispose();
       throw new Error(message);
     }
-    const value = ctx.typeof(result.value) === 'string' ? ctx.getString(result.value) : null;
+    let value: string | null = null;
+    if (ctx.typeof(result.value) === 'string') {
+      value = ctx.getString(result.value);
+    }
     result.value.dispose();
     return value;
   };
 
   try {
     // Wrapped in a function, the CommonJS bundle evaluates to its exports and declares nothing global.
-    const exports = keep(evaluate(`(function (module, exports) {\n${bundle}\nreturn module.exports;\n})({ exports: {} }, {})`, 'program.js'));
+    const wrappedBundle = `(function (module, exports) {\n${bundle}\nreturn module.exports;\n})({ exports: {} }, {})`;
+    const exports = keep(evaluate(wrappedBundle, 'program.js'));
     const start = keep(ctx.getProp(exports, 'start'));
     const program = keep(ctx.getProp(exports, 'program'));
     const inputJson = keep(ctx.newString(JSON.stringify(input ?? null)));
@@ -193,17 +266,33 @@ export async function* runInSandbox(bundle: string, input: unknown, host: Host, 
     const pull = keep(ctx.getProp(puller, 'pull'));
     const many = keep(ctx.getProp(puller, 'many'));
     const schema = keep(ctx.getProp(puller, 'schema'));
-    host.started?.({ many: ctx.dump(many) === true, ...(ctx.typeof(schema) === 'string' ? { schema: ctx.getString(schema) } : {}) });
+    if (host.started) {
+      const shape: Shape = { many: ctx.dump(many) === true };
+      if (ctx.typeof(schema) === 'string') {
+        shape.schema = ctx.getString(schema);
+      }
+      host.started(shape);
+    }
     while (!signal.aborted) {
       const json = await awaitCall(pull, puller);
-      if (json === null) return;
+      if (json === null) {
+        return;
+      }
       yield JSON.parse(json);
     }
   } finally {
-    for (const handle of owned) if (handle.alive) handle.dispose();
-    for (const iterator of iterators.values()) void iterator.return?.();
+    for (const handle of owned) {
+      if (handle.alive) {
+        handle.dispose();
+      }
+    }
+    for (const iterator of iterators.values()) {
+      void iterator.return?.();
+    }
     iterators.clear();
-    for (const deferred of deferreds) deferred.dispose();
+    for (const deferred of deferreds) {
+      deferred.dispose();
+    }
     try {
       ctx.dispose();
       runtime.dispose();
@@ -216,7 +305,14 @@ export async function* runInSandbox(bundle: string, input: unknown, host: Host, 
 
 function describe(ctx: QuickJSContext, handle: QuickJSHandle): string {
   const error = ctx.dump(handle) as { name?: string; message?: string } | string;
-  if (typeof error !== 'object' || error === null) return String(error);
-  if (error.message === 'interrupted') return 'The program used too much CPU and was stopped.';
-  return error.name ? `${error.name}: ${error.message}` : String(error.message);
+  if (typeof error !== 'object' || error === null) {
+    return String(error);
+  }
+  if (error.message === 'interrupted') {
+    return 'The program used too much CPU and was stopped.';
+  }
+  if (error.name) {
+    return `${error.name}: ${error.message}`;
+  }
+  return String(error.message);
 }

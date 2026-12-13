@@ -14,9 +14,11 @@ export type Route = { agent: string } | { none: true; reason: string };
 
 /** The agents and what each can do. Changes only when an agent is created. */
 export function routerPrompt(runtime: Runtime): string {
-  const agents = [...runtime.agents.values()]
-    .map((agent) => `- ${agent.name}: ${runtime.capsFor(agent.name).map((c) => c.invokable.description).join('; ')}`)
-    .join('\n');
+  const agentLines = [...runtime.agents.values()].map((agent) => {
+    const descriptions = runtime.capsFor(agent.name).map((cap) => cap.invokable.description);
+    return `- ${agent.name}: ${descriptions.join('; ')}`;
+  });
+  const agents = agentLines.join('\n');
   return `You route the user's messages to the agent that can handle them. Call route exactly once.
 
 Agents and what each can do:
@@ -44,33 +46,53 @@ const routeTool = (names: string[]): ToolSpec => ({
   },
 });
 
-export async function route(runtime: Runtime, model: Model, text: string, last: string | undefined): Promise<Route> {
+export async function route(runtime: Runtime, model: Model, text: string, lastAgent: string | undefined): Promise<Route> {
   const names = [...runtime.agents.keys()];
-  if (names.length === 1) return { agent: names[0]! };
-  // `last` goes in the message, not the system prompt, so the prompt stays the same and stays cached.
+  if (names.length === 1) {
+    return { agent: names[0]! };
+  }
+
+  // The last agent goes in the message, not the system prompt, so the prompt stays the same and stays cached.
+  let userMessage = text;
+  if (lastAgent) {
+    userMessage = `(The agent that answered last: ${lastAgent}.)\n${text}`;
+  }
   const messages: Message[] = [
     { role: 'system', content: routerPrompt(runtime) },
-    { role: 'user', content: `${last ? `(The agent that answered last: ${last}.)\n` : ''}${text}` },
+    { role: 'user', content: userMessage },
   ];
-  // Routing is a small side request: no reasoning, a short reply, the same answer each time.
   const reply = await model.complete(routerAgent, messages, [routeTool(names)], ROUTING);
-  const call = reply.tool_calls?.find((c) => c.name === 'route');
+  const routeCall = reply.tool_calls?.find((call) => call.name === 'route');
+
   let picked: string | undefined;
   let reason = '';
-  if (call) {
+  if (routeCall) {
     try {
-      const args = JSON.parse(call.arguments || '{}') as { agent?: string; reason?: string };
+      const args = JSON.parse(routeCall.arguments || '{}') as { agent?: string; reason?: string };
       picked = args.agent?.trim().toLowerCase();
       reason = args.reason ?? '';
-    } catch {}
+    } catch {
+      // Unreadable arguments: reported below as a reply that named no agent.
+    }
   } else {
     // A model that answers in text: take the first agent it names.
-    picked = names.find((n) => new RegExp(`\\b${n}\\b`, 'i').test(reply.content ?? ''));
+    const replyText = reply.content ?? '';
+    picked = names.find((name) => new RegExp(`\\b${name}\\b`, 'i').test(replyText));
   }
-  const agent = names.find((n) => n.toLowerCase() === picked);
-  if (agent) return { agent };
+
+  const agent = names.find((name) => name.toLowerCase() === picked);
+  if (agent) {
+    return { agent };
+  }
+
   // Say which way it failed, so a wrong "none" can be told from a reply that couldn't be read.
-  if (picked === 'none') return { none: true, reason: reason || 'the router said none, without a reason' };
-  const said = (call ? call.arguments : reply.content ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
-  return { none: true, reason: said ? `the router's reply named no agent: ${said}` : 'the router gave no reply' };
+  if (picked === 'none') {
+    return { none: true, reason: reason || 'the router said none, without a reason' };
+  }
+  const rawReply = routeCall ? routeCall.arguments : (reply.content ?? '');
+  const said = rawReply.replace(/\s+/g, ' ').trim().slice(0, 120);
+  if (said) {
+    return { none: true, reason: `the router's reply named no agent: ${said}` };
+  }
+  return { none: true, reason: 'the router gave no reply' };
 }

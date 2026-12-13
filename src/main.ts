@@ -14,7 +14,9 @@ import { Terminal } from './terminal.ts';
 
 try {
   loadEnvFile();
-} catch {}
+} catch {
+  // No .env file: settings come from the environment alone.
+}
 
 const PROJECT = join(import.meta.dirname, '..');
 const port = Number(process.env.AJIT_PROTO_PORT || 4321);
@@ -29,14 +31,22 @@ const caps = await loadCaps(dirs.caps);
 const terminal = new Terminal();
 const runtime = new Runtime(caps, terminal.runtimeUi);
 const { AJIT_BASE_URL, AJIT_API_KEY, AJIT_MODEL } = process.env;
-const model = AJIT_MODEL ? openaiModel(AJIT_BASE_URL || 'http://localhost:1234/v1', AJIT_API_KEY || 'lm-studio', AJIT_MODEL) : scriptedModel();
+let model = scriptedModel();
+let modelDescription = 'scripted model (set AJIT_MODEL for a real one)';
+if (AJIT_MODEL) {
+  const baseUrl = AJIT_BASE_URL || 'http://localhost:1234/v1';
+  const apiKey = AJIT_API_KEY || 'lm-studio';
+  model = openaiModel(baseUrl, apiKey, AJIT_MODEL);
+  modelDescription = `model ${AJIT_MODEL}`;
+}
 const conversations = new Conversations(runtime, terminal, model);
 const shell = new Shell(runtime, terminal, conversations);
 
+const groupCount = new Set([...caps.values()].map((cap) => cap.group)).size;
 terminal.say(
   'system',
-  `a-jit · ${caps.size} capabilities in ${new Set([...caps.values()].map((c) => c.group)).size} groups · ${AJIT_MODEL ? `model ${AJIT_MODEL}` : 'scripted model (set AJIT_MODEL for a real one)'}
-Try:  create agent finance brave,finnapi
+  `a-jit · ${caps.size} capabilities in ${groupCount} groups · ${modelDescription}
+Try:  create agent finance brave,finnhub
       @finance morning digest, potential catalysts
       create agent sysadmin host,nas
       @sysadmin show me what's going on with my computer and NAS

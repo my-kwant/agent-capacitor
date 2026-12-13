@@ -22,14 +22,26 @@ const MOUNT = `
 import { createElement as h, render } from 'preact/compat';
 import View from 'view';
 const state = { values: [], latest: undefined, status: 'loading' };
-const draw = () => render(h(View, { ...state }), document.getElementById('root'));
-const resize = () => parent.postMessage({ type: 'height', height: document.getElementById('root').offsetHeight + 20 }, '*');
+const root = document.getElementById('root');
+const draw = () => render(h(View, { ...state }), root);
+const resize = () => parent.postMessage({ type: 'height', height: root.offsetHeight + 20 }, '*');
 new ResizeObserver(resize).observe(document.body);
-addEventListener('message', (e) => {
-  const m = e.data;
-  if (m.type === 'value') { state.values = [...state.values, m.value].slice(-200); state.latest = m.value; state.status = 'open'; }
-  if (m.type === 'status') { state.status = m.status; state.error = m.error; }
-  try { draw(); } catch (err) { document.getElementById('root').textContent = 'View error: ' + err.message; }
+addEventListener('message', (event) => {
+  const message = event.data;
+  if (message.type === 'value') {
+    state.values = [...state.values, message.value].slice(-200);
+    state.latest = message.value;
+    state.status = 'open';
+  }
+  if (message.type === 'status') {
+    state.status = message.status;
+    state.error = message.error;
+  }
+  try {
+    draw();
+  } catch (err) {
+    root.textContent = 'View error: ' + err.message;
+  }
   resize();
 });
 draw();
@@ -69,9 +81,12 @@ export async function compileView(source: string): Promise<CompileResult> {
             build.onResolve({ filter: /^view$/ }, () => ({ path: 'view', namespace: 'view' }));
             build.onLoad({ filter: /.*/, namespace: 'view' }, () => ({ contents: source, loader: 'tsx', resolveDir: ROOT }));
             // React (as preact/compat) is the only library a view may import.
-            build.onResolve({ filter: /^[^./]/ }, (args) =>
-              ALLOWED.test(args.path) ? undefined : { errors: [{ text: `Views may only import "react", not "${args.path}".` }] },
-            );
+            build.onResolve({ filter: /^[^./]/ }, (args) => {
+              if (ALLOWED.test(args.path)) {
+                return undefined;
+              }
+              return { errors: [{ text: `Views may only import "react", not "${args.path}".` }] };
+            });
           },
         },
       ],
@@ -82,7 +97,15 @@ export async function compileView(source: string): Promise<CompileResult> {
 <style>${STYLE}</style></head><body><div id="root"></div><script>${script}</script></body></html>`;
     return { ok: true, html };
   } catch (err) {
-    const errors = (err as esbuild.BuildFailure).errors?.map((e) => `${e.location ? `${e.location.line}:${e.location.column} ` : ''}${e.text}`).join('\n');
+    const buildErrors = (err as esbuild.BuildFailure).errors ?? [];
+    const lines = buildErrors.map((buildError) => {
+      const location = buildError.location;
+      if (location) {
+        return `${location.line}:${location.column} ${buildError.text}`;
+      }
+      return buildError.text;
+    });
+    const errors = lines.join('\n');
     return { ok: false, errors: errors || String(err) };
   }
 }

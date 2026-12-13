@@ -8,6 +8,30 @@ import type { Option, PageEvent } from '@ajit/protocol';
 
 type Live = { id: string; who: string; title: string; stop: () => void };
 
+/** Which answers a prompt takes. Changes and private data leaving the network need a key or a click. */
+type Accepts = 'spoken-or-typed' | 'typed-only';
+
+type OpenPrompt = { accepts: Accepts; close: (answer: string) => void };
+
+/** How an answer arrived: by voice, or by a key or a click. */
+type AnswerChannel = 'spoken' | 'typed';
+
+function mayAnswer(prompt: OpenPrompt, channel: AnswerChannel): boolean {
+  if (prompt.accepts === 'typed-only') {
+    return channel === 'typed';
+  }
+  return true;
+}
+
+type PromptSettings = {
+  /** What is being sent or changed, shown with the question. */
+  detail?: string;
+  /** Aborting it answers "no". */
+  signal?: AbortSignal;
+  /** Whether a spoken answer may settle it. */
+  voice?: boolean;
+};
+
 /** Who may speak as what: the runtime's prompts come from "system", and no agent may take these names. */
 export const RESERVED_NAMES = new Set(['system', 'user', 'root', 'router']);
 
@@ -15,26 +39,37 @@ export class Terminal implements Surface {
   readonly live = new Map<string, Live>();
   private readonly listeners = new Set<(event: PageEvent) => void>();
   private readonly history: PageEvent[] = [];
-  private readonly prompts = new Map<string, { done: (answer: string) => void; voice: boolean }>();
-  private ids = 0;
+  /** Prompts waiting for an answer. Answering or aborting one removes it: a prompt not here is closed. */
+  private readonly openPrompts = new Map<string, OpenPrompt>();
+  private lastId = 0;
 
   private nextId(prefix: string) {
-    return `${prefix}${++this.ids}`;
+    this.lastId += 1;
+    return `${prefix}${this.lastId}`;
   }
 
   // ─── The event log ─────────────────────────────────────────────────────────
 
   subscribe(listener: (event: PageEvent) => void) {
     // A view whose program has ended would come back empty: its values aren't replayed.
-    for (const event of this.history) if (event.kind !== 'view' || this.live.has(event.id)) listener(event);
+    for (const event of this.history) {
+      const isEndedView = event.kind === 'view' && !this.live.has(event.id);
+      if (!isEndedView) {
+        listener(event);
+      }
+    }
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
 
   emit(event: PageEvent) {
     // Live values aren't replayed to a reloaded page; everything else is.
-    if (event.kind !== 'view-value') this.history.push(event);
-    for (const listener of this.listeners) listener(event);
+    if (event.kind !== 'view-value') {
+      this.history.push(event);
+    }
+    for (const listener of this.listeners) {
+      listener(event);
+    }
   }
 
   say(who: string, text: string) {
@@ -42,7 +77,11 @@ export class Terminal implements Surface {
   }
 
   note(who: string, text: string, detail?: string) {
-    this.emit({ kind: 'note', who, text, ...(detail ? { detail } : {}) });
+    if (detail) {
+      this.emit({ kind: 'note', who, text, detail });
+    } else {
+      this.emit({ kind: 'note', who, text });
+    }
   }
 
   busy(who: string, busy: boolean) {
@@ -51,34 +90,68 @@ export class Terminal implements Surface {
 
   /** Shows a value in the JSON view, collapsed when an agent read it too. */
   json(title: string, value: unknown, readBy?: string) {
-    this.emit({ kind: 'json', id: this.nextId('j'), title: readBy ? `${title} (read by ${readBy})` : title, value, ...(readBy ? { collapsed: true } : {}) });
+    const id = this.nextId('j');
+    if (readBy) {
+      this.emit({ kind: 'json', id, title: `${title} (read by ${readBy})`, value, collapsed: true });
+    } else {
+      this.emit({ kind: 'json', id, title, value });
+    }
   }
 
   // ─── Prompts ───────────────────────────────────────────────────────────────
 
-  /** Shows a prompt and waits for the user's answer, the id of one option. An aborted `signal` answers "no". */
-  prompt(from: string, text: string, options: Option[], { detail, signal, voice = true }: { detail?: string; signal?: AbortSignal; voice?: boolean } = {}): Promise<string> {
+  /**
+   * Shows a prompt and waits for the user's answer, the id of one option.
+   *
+   * A prompt is open from when it is shown until the first of these closes it:
+   *   - `answer` is called with its id, by a channel it accepts;
+   *   - `signal` aborts, which answers "no".
+   * Closing removes it from `openPrompts`, tells the page, and resolves the
+   * promise. Anything after that finds it gone and does nothing.
+   */
+  prompt(from: string, text: string, options: Option[], settings: PromptSettings = {}): Promise<string> {
+    const { detail, signal, voice = true } = settings;
     const id = this.nextId('p');
-    this.emit({ kind: 'prompt', id, from, text, options, voice, ...(detail ? { detail } : {}) });
+    const accepts: Accepts = voice ? 'spoken-or-typed' : 'typed-only';
+
+    if (detail) {
+      this.emit({ kind: 'prompt', id, from, text, options, voice, detail });
+    } else {
+      this.emit({ kind: 'prompt', id, from, text, options, voice });
+    }
+
     return new Promise((resolve) => {
-      const onAbort = () => done('no');
-      const done = (answer: string) => {
-        if (!this.prompts.delete(id)) return;
+      const onAbort = () => close('no');
+      const close = (answer: string) => {
+        const wasOpen = this.openPrompts.delete(id);
+        if (!wasOpen) {
+          return;
+        }
         signal?.removeEventListener('abort', onAbort);
         this.emit({ kind: 'prompt-done', id, answer });
         resolve(answer);
       };
-      this.prompts.set(id, { done, voice });
-      if (signal?.aborted) return done('no');
+
+      this.openPrompts.set(id, { accepts, close });
+      if (signal?.aborted) {
+        close('no');
+        return;
+      }
       signal?.addEventListener('abort', onAbort, { once: true });
     });
   }
 
-  /** Settles a prompt. A spoken answer is refused where the prompt needs a key or a click. */
+  /** Settles an open prompt. Returns false if it is closed, or doesn't take answers from this channel. */
   answer(id: string, answer: string, spoken = false): boolean {
-    const prompt = this.prompts.get(id);
-    if (!prompt || (spoken && !prompt.voice)) return false;
-    prompt.done(answer);
+    const prompt = this.openPrompts.get(id);
+    if (!prompt) {
+      return false;
+    }
+    const channel: AnswerChannel = spoken ? 'spoken' : 'typed';
+    if (!mayAnswer(prompt, channel)) {
+      return false;
+    }
+    prompt.close(answer);
     return true;
   }
 
@@ -96,11 +169,14 @@ export class Terminal implements Surface {
     this.live.set(id, { id, who, title, stop: () => controller.abort() });
     void (async () => {
       try {
-        for await (const value of values(controller.signal)) this.emit({ kind: 'view-value', id, value });
+        for await (const value of values(controller.signal)) {
+          this.emit({ kind: 'view-value', id, value });
+        }
         this.emit({ kind: 'view-status', id, status: 'done' });
       } catch (err) {
         // Shown in the view, to the user only.
-        this.emit({ kind: 'view-status', id, status: 'error', error: err instanceof Error ? err.message : String(err) });
+        const message = err instanceof Error ? err.message : String(err);
+        this.emit({ kind: 'view-status', id, status: 'error', error: message });
       } finally {
         this.live.delete(id);
       }
@@ -112,8 +188,16 @@ export class Terminal implements Surface {
 
   /** How the runtime reaches the user: its prompts come from "system", which only it can use. */
   readonly runtimeUi: RuntimeUi = {
-    ask: (approval, signal) =>
-      this.prompt('system', approval.text, approval.choices, { ...(approval.detail ? { detail: approval.detail } : {}), ...(signal ? { signal } : {}), voice: approval.voice }),
+    ask: (approval, signal) => {
+      const settings: PromptSettings = { voice: approval.voice };
+      if (approval.detail) {
+        settings.detail = approval.detail;
+      }
+      if (signal) {
+        settings.signal = signal;
+      }
+      return this.prompt('system', approval.text, approval.choices, settings);
+    },
     show: (title, value, readBy) => this.json(title, value, readBy),
     say: (text) => this.say('system', text),
     log: (who, text) => this.note(who, text),
