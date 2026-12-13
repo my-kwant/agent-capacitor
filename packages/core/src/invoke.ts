@@ -1,12 +1,13 @@
-import type { Invokable, Subscribable } from './define.ts';
+import type { Gives, Invokable, Subscribable } from './define.ts';
 
 // How any invokable runs, on the host and inside the sandbox alike: no RxJS
 // here, so the sandbox can bundle it.
 
 /**
  * Whether what `run` returned gives many values: an async iterable does, and
- * so does an Observable, which a program (not a capability) may return. A
- * promise doesn't, nor does an array or a string, though they are iterable.
+ * so does an Observable, which a program may return. A promise doesn't, nor
+ * does an array or a string, though they are iterable. A capability says
+ * which in `gives`; a program that is a plain function says it this way.
  */
 export function givesMany(result: unknown): boolean {
   return isAsyncIterable(result) || isSubscribable(result);
@@ -27,24 +28,22 @@ function isSubscribable(value: unknown): value is Subscribable<unknown> {
  * has ended, not failed.
  *
  * `onKind` hears whether it gives many values as soon as `run` returns, before
- * any value: that is during the first `next()`, before its first await. With
- * `expectMany`, a run that gives the other kind fails instead.
+ * any value: that is during the first `next()`, before its first await. If
+ * the invokable says what it `gives` and `run` returns the other kind, the
+ * run fails.
  */
 export async function* invoke(
   invokable: Invokable,
   raw: unknown,
   signal: AbortSignal,
   onKind?: (many: boolean) => void,
-  expectMany?: boolean,
 ): AsyncGenerator<unknown> {
   const input = invokable.input ? invokable.input.parse(raw ?? {}) : undefined;
   const parse = (value: unknown) => invokable.output.parse(value);
-  const result = invokable.run(input, { signal });
+  const result: unknown = invokable.run(input, { signal });
   const many = givesMany(result);
   onKind?.(many);
-  if (expectMany === true && !many) {
-    throw new Error('run is not async, so it must return an async iterable (an async function* gives many). To give one value, make run async.');
-  }
+  checkGives((invokable as { gives?: Gives }).gives, many);
 
   try {
     if (!many) {
@@ -64,6 +63,16 @@ export async function* invoke(
       return;
     }
     throw error;
+  }
+}
+
+/** Fails a run whose result is not the kind its `gives` says. */
+function checkGives(gives: Gives | undefined, many: boolean): void {
+  if (gives === 'many' && !many) {
+    throw new Error('gives is "many", so run must return an async iterable, such as an async function*.');
+  }
+  if (gives === 'one' && many) {
+    throw new Error('gives is "one", so run must return a promise: make it an async function.');
   }
 }
 

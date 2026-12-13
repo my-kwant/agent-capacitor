@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import { capability } from '@ajit/core/define';
+import { stream } from '@ajit/core/define';
 import { FIXTURE_START_MS, QUOTES, pause, tradePrice } from '../_data.ts';
 
-export default capability({
+export default stream({
   description: 'Stream real-time trades for a list of symbols',
   external: true, // the symbols are sent to the market data provider
   input: z.object({

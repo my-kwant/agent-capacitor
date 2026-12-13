@@ -68,20 +68,28 @@ The one unit of execution: an input schema, an output schema, and code that
 runs. Capabilities and programs are both invokables, written the same way.
 
 ```ts
-type Invokable<I extends z.ZodType, O extends z.ZodType> = {
+capability({
   description: string;
-  input: I;
+  input?: I;
   output: O;
-  effect: 'none' | 'mutating' | 'destructive';
-  sensitive: boolean;
-  external: boolean;
-  run(input: z.output<I>, opts: { signal: AbortSignal }): AsyncIterable<z.input<O>>;
-};
+  gives: 'one' | 'many';
+  run(input: z.output<I>, opts: { signal: AbortSignal }):
+    Promise<z.input<O>>        // gives: 'one'
+    | AsyncIterable<z.input<O>>; // gives: 'many'
+  effect?: 'none' | 'mutating' | 'destructive'; // default 'none'
+  sensitive?: boolean; // default false
+  external?: boolean;  // default true
+})
 ```
 
-- Written with `capability`. What `run` returns says how values are produced:
-  a promise gives one; an async iterable gives many. (`request` and `stream`
-  remain as aliases; `event()` is gone.)
+- One function, one signature. `gives` says which kind `run` is, and the
+  types check `run` against it; the loader reads it to list the capability
+  and set its time limit, and a run that returns the other kind fails.
+- `request(def)` and `stream(def)` are what developers write: thin wrappers
+  that fill in `gives`, each with a single `run` type (`RunOne`, `RunMany`),
+  so a mismatch reads as "a generator is not a promise" rather than as a
+  conditional type. `event()` is gone: an emitter is a `stream` over Node's
+  `on(emitter, name, { signal })`.
 - A run ends when its `signal` aborts, and only then: the runtime aborts it
   when the last reader leaves or a limit passes. A rejection the abort causes
   (an AbortError from `on`, `fetch` or a timer) is an ending, not a failure.

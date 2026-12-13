@@ -38,10 +38,11 @@ const HOMES = join(ROOT, '.proto-home', 'bench-homes');
 // The definers come from the checkout being measured, not from whichever
 // @ajit/core node_modules resolves to: the contract itself may differ.
 const DEFINE = join(ROOT, 'packages', 'core', 'src', 'define.ts');
-const HEADER = `import { z } from 'zod';\nimport { request, stream } from ${JSON.stringify(DEFINE)};\nconst counters = (globalThis as any).__bench;\n`;
+// Works against a checkout with capability({ gives }) and one with request()/stream(), for comparisons.
+const HEADER = `import { z } from 'zod';\nimport * as define from ${JSON.stringify(DEFINE)};\nconst define_ = define as any;\nconst one = (d: any) => (define_.request ? define_.request(d) : define_.capability({ ...d, gives: 'one' }));\nconst many = (d: any) => (define_.stream ? define_.stream(d) : define_.capability({ ...d, gives: 'many' }));\nconst counters = (globalThis as any).__bench;\n`;
 const CAP_SOURCES: Record<string, string> = {
   poll: `${HEADER}
-export default stream({
+export default many({
   description: 'Polls every 50 ms; each poll costs about 2 ms of CPU',
   external: false,
   output: z.object({ i: z.number(), load: z.number() }),
@@ -58,7 +59,7 @@ export default stream({
   },
 });`,
   fetch: `${HEADER}
-export default request({
+export default one({
   description: 'Answers after 100 ms, like a network call',
   external: false,
   output: z.object({ ok: z.boolean() }),
@@ -69,7 +70,7 @@ export default request({
   },
 });`,
   fast: `${HEADER}
-export default stream({
+export default many({
   description: 'Gives values as fast as it can',
   external: false,
   output: z.object({ i: z.number() }),

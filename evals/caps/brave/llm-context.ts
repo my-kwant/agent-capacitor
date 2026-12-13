@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import { capability } from '@ajit/core/define';
+import { request } from '@ajit/core/define';
 import { searchHits } from '../_data.ts';
 
-export default capability({
+export default request({
   description: 'Search LLM-Context focused news',
   external: true, // the query is sent to Brave
   input: z.object({

@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { capability } from '@ajit/core/define';
+import { request } from '@ajit/core/define';
 
-export default capability({
+export default request({
   description: 'Private shares',
   sensitive: true,
   external: false,

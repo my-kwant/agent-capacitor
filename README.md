@@ -123,9 +123,9 @@ Then open the address it prints. Type `help` for the commands.
 ```ts
 // caps/nas/shares.ts
 import { z } from 'zod';
-import { capability } from '@ajit/core/define';
+import { request } from '@ajit/core/define';
 
-export default capability({
+export default request({
   description: 'Shared folders on the NAS and how full each is',
   sensitive: true, // an agent must be allowed before it reads this
   output: z.object({
@@ -135,13 +135,15 @@ export default capability({
 });
 ```
 
-- What `run` returns says what it gives: an `async` function gives one
-  value; an `async function*`, or any function returning an async iterable,
-  gives many. `run(input, { signal })`: when `signal` aborts, the run is over.
-  Pass it to what you wait on (`fetch`, `setTimeout` from `node:timers/promises`)
-  and clean up in `finally`. An event emitter or `EventTarget` is
+- `request` gives one value: `run` is an `async` function. `stream` gives
+  many: `run` is an `async function*`, or returns an async iterable. Both are
+  `capability({ …, gives: 'one' | 'many' })`, which you can write directly.
+- `run(input, { signal })`: when `signal` aborts, the run is over. Pass it to
+  what you wait on (`fetch`, `setTimeout` from `node:timers/promises`) and
+  clean up in `finally`. An event emitter or `EventTarget` is
   `for await (const [e] of on(emitter, 'name', { signal })) yield e`.
-  (`request` and `stream` still work.)
+- A string literal in the output needs `as const` (`type: 'trade' as const`):
+  TypeScript types `run` before it knows the schema.
 - Readers of the same capability with the same input share one run, unless it
   has an `effect`: three agents and a view watching telemetry cause one poll.
 - `effect: 'mutating' | 'destructive'` makes a call ask before it runs (a

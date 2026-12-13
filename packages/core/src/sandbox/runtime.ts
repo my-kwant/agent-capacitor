@@ -31,13 +31,18 @@ type ProgramInvokable = {
   __cap?: string;
 };
 
-/** Whether it gives one value or many follows from what `run` returns, as on the host. */
-export function capability(config: any): ProgramInvokable {
-  return { effect: 'none', sensitive: false, external: true, ...config };
+/** As on the host: `gives` says whether `run` returns a promise or an async iterable. */
+export function capability(definition: any): ProgramInvokable {
+  return { effect: 'none', sensitive: false, external: true, ...definition };
 }
 
-export const request = capability;
-export const stream = capability;
+export function request(definition: any): ProgramInvokable {
+  return capability({ ...definition, gives: 'one' });
+}
+
+export function stream(definition: any): ProgramInvokable {
+  return capability({ ...definition, gives: 'many' });
+}
 
 /**
  * Made by the bundler for `import x from "caps/<group>/<name>"`: the

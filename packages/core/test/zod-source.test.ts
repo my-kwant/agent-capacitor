@@ -40,7 +40,7 @@ test('capabilities load however their schemas are written', async () => {
     await mkdir(join(dir, 'g'));
     await writeFile(
       join(dir, 'g', 'named.ts'),
-      `import { z } from 'zod';\nimport { request } from '../../../src/define.ts';\nconst Row = z.object({ n: z.number() })\nexport const Out = z.array(Row)\nexport default request({ description: 'd', output: Out, run: async () => [] });\n`,
+      `import { z } from 'zod';\nimport { capability } from '../../../src/define.ts';\nconst Row = z.object({ n: z.number() })\nexport const Out = z.array(Row)\nexport default capability({ description: 'd', output: Out, gives: 'one', run: async () => [] });\n`,
     );
     const caps = await loadCaps(dir);
     assert.equal(caps.get('g/named')?.schemaSource, 'output: z.array(z.object({\n  n: z.number(),\n}))');

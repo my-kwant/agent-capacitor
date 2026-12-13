@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import { capability } from '@ajit/core/define';
+import { request } from '@ajit/core/define';
 import { MARKET_NEWS } from '../_data.ts';
 
-export default capability({
+export default request({
   description: 'Get market news from Finnhub',
   external: true,
   input: z.object({

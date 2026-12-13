@@ -14,7 +14,7 @@ export type Capability = {
   schemaSource: string;
   /** The same, as parts. */
   schemas: Schemas;
-  /** Whether it gives many values: see `givesMany`. */
+  /** Whether it gives many values: its `gives` is "many". */
   many: boolean;
 };
 
@@ -52,29 +52,21 @@ export async function loadCaps(capsDir: string): Promise<Map<string, Capability>
   return caps;
 }
 
-/**
- * Whether a capability gives many values, from its `run` function, before
- * it runs: the listing and time limits need it then. An async function always
- * returns a promise, so it gives one value; an async generator function gives
- * many. Any other function must return an async iterable, such as Node's
- * `on(emitter, name, { signal })`, so it gives many too; the runtime fails a run that returns anything else.
- */
-export function givesMany(run: unknown): boolean {
-  return Object.prototype.toString.call(run) !== '[object AsyncFunction]';
-}
-
 async function loadCap(path: string, name: string, group: string): Promise<Capability> {
   const module = (await import(pathToFileURL(path).href)) as { default: Invokable };
   const invokable = module.default;
   if (!invokable?.description || !isZod(invokable.output)) {
     throw new Error('a capability needs a description and an output schema');
   }
+  if (invokable.gives !== 'one' && invokable.gives !== 'many') {
+    throw new Error('a capability needs gives: "one" (run returns a promise) or "many" (run returns an async iterable)');
+  }
 
   const schemas: Schemas = { output: zodSource(invokable.output) };
   if (invokable.input) {
     schemas.input = zodSource(invokable.input);
   }
-  return { name, group, invokable, schemas, schemaSource: joinSchemas(schemas), many: givesMany(invokable.run) };
+  return { name, group, invokable, schemas, schemaSource: joinSchemas(schemas), many: invokable.gives === 'many' };
 }
 
 function isZod(schema: unknown): schema is z.ZodType {

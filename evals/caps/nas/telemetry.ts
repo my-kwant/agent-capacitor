@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import { capability } from '@ajit/core/define';
+import { stream } from '@ajit/core/define';
 import { nasReading, pause } from '../_data.ts';
 
-export default capability({
+export default stream({
   description: 'Live load and temperature of the NAS',
   sensitive: true,
   external: false,
