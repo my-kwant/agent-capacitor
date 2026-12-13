@@ -56,7 +56,8 @@ describe('startHttp', () => {
     command: async (line: string) => void commands.push(line),
     spoken: async (line: string) => void commands.push(line),
   } as unknown as Shell;
-  const server = startHttp({ terminal: new Terminal(), shell, port: 0 });
+  const terminal = new Terminal();
+  const server = startHttp({ terminal, shell, port: 0 });
   let port = 0;
 
   before(async () => {
@@ -66,6 +67,7 @@ describe('startHttp', () => {
     port = (server.address() as AddressInfo).port;
   });
   after(() => {
+    server.closeAllConnections();
     server.close();
   });
 
@@ -97,5 +99,33 @@ describe('startHttp', () => {
     assert.equal(status, 204);
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(commands, ['ls']);
+  });
+
+  test('a body that isn\'t an InputBody is refused before the shell', async () => {
+    const status = await send(
+      { Host: `localhost:${port}`, Origin: `http://localhost:${port}`, 'Content-Type': 'application/json' },
+      JSON.stringify({ text: 'ls' }),
+    );
+    assert.equal(status, 400);
+    assert.deepEqual(commands, ['ls']);
+  });
+
+  test('the event stream carries what the terminal says', async () => {
+    const received = await new Promise<string>((resolve, reject) => {
+      const req = request({ host: '127.0.0.1', port, method: 'GET', path: '/events', headers: { Host: `127.0.0.1:${port}` } }, (res) => {
+        let text = '';
+        res.on('data', (chunk) => {
+          text += chunk;
+          if (text.includes('hello from the test')) {
+            req.destroy();
+            resolve(text);
+          }
+        });
+        terminal.say('system', 'hello from the test');
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    assert.match(received, /^data: \{"kind":"line","who":"system","text":"hello from the test"\}/m);
   });
 });

@@ -1,8 +1,12 @@
 import { readFile } from 'node:fs/promises';
-import { createServer, type IncomingMessage, type Server } from 'node:http';
+import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import type { AnswerBody, InputBody, TranscribeReply } from '@ajit/protocol';
+import { serve } from '@hono/node-server';
+import { AnswerBody, InputBody, type TranscribeReply } from '@ajit/protocol';
+import { Hono, type MiddlewareHandler } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { streamSSE } from 'hono/streaming';
 import type { Shell } from './commands.ts';
 import type { Terminal } from './terminal.ts';
 
@@ -10,9 +14,13 @@ import type { Terminal } from './terminal.ts';
 // decides anything: lines go to the shell, answers to the terminal.
 
 const WEB = join(import.meta.dirname, '..', '..', 'web', 'src');
-const PAGE = join(WEB, 'page.html');
-const VOICE = join(WEB, 'voice.js');
-const MARKDOWN = join(WEB, 'markdown.js');
+
+/** The page's files, by the path the page asks for. Nothing else on disk is served. */
+const ASSETS: Record<string, { file: string; type: string }> = {
+  '/': { file: join(WEB, 'page.html'), type: 'text/html; charset=utf-8' },
+  '/voice.js': { file: join(WEB, 'voice.js'), type: 'text/javascript; charset=utf-8' },
+  '/markdown.js': { file: join(WEB, 'markdown.js'), type: 'text/javascript; charset=utf-8' },
+};
 
 /** Any Whisper server: whisper.cpp's /inference, or an OpenAI-compatible /v1/audio/transcriptions. */
 const STT_URL = process.env.AJIT_STT_URL || 'http://127.0.0.1:8178/inference';
@@ -66,84 +74,101 @@ function hostsFor(port: number): string[] {
   return [`127.0.0.1:${port}`, `localhost:${port}`, ...EXTRA_HOSTS.map((h) => h.toLowerCase())];
 }
 
-export function startHttp({ terminal, shell, port }: { terminal: Terminal; shell: Shell; port: number }): Server {
-  const server = createServer(async (req, res) => {
-    const sendJson = (status: number, value: TranscribeReply) => {
-      res.writeHead(status, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(value));
-    };
-    const boundPort = (server.address() as AddressInfo).port;
+/** Refuses what `checkRequest` refuses, before any route runs. */
+function onlyOwnPage(boundPort: () => number): MiddlewareHandler {
+  return async (c, next) => {
     const verdict = checkRequest(
-      { method: req.method, url: req.url, host: req.headers.host, origin: req.headers.origin, contentType: req.headers['content-type'] },
-      hostsFor(boundPort),
+      {
+        method: c.req.method,
+        url: c.req.path,
+        host: c.req.header('host'),
+        origin: c.req.header('origin'),
+        contentType: c.req.header('content-type'),
+      },
+      hostsFor(boundPort()),
     );
     if (verdict.kind === 'refused') {
-      console.warn(`Refused ${req.method} ${req.url}: ${verdict.reason}`);
-      return res.writeHead(verdict.status).end();
+      console.warn(`Refused ${c.req.method} ${c.req.path}: ${verdict.reason}`);
+      return c.body(null, verdict.status);
     }
+    await next();
+  };
+}
+
+/** The routes. `boundPort` is read per request, since the port is known only once listening. */
+export function createApp({ terminal, shell, boundPort }: { terminal: Terminal; shell: Shell; boundPort: () => number }): Hono {
+  const app = new Hono();
+  app.use(onlyOwnPage(boundPort));
+
+  for (const [path, asset] of Object.entries(ASSETS)) {
+    app.get(path, async (c) => c.body(await readFile(asset.file), 200, { 'Content-Type': asset.type }));
+  }
+
+  app.get('/events', (c) =>
+    streamSSE(c, async (stream) => {
+      const unsubscribe = terminal.subscribe((event) => void stream.writeSSE({ data: JSON.stringify(event) }));
+      // Held open until the page goes away.
+      await new Promise<void>((resolve) =>
+        stream.onAbort(() => {
+          unsubscribe();
+          resolve();
+        }),
+      );
+    }),
+  );
+
+  app.post('/input', bodyLimit({ maxSize: 1_000_000 }), async (c) => {
+    const parsed = InputBody.safeParse(await c.req.json().catch(() => undefined));
+    if (!parsed.success) {
+      return c.body(null, 400);
+    }
+    const { line, spoken } = parsed.data;
+    // Answered at once: what the line does arrives on the event stream.
+    (spoken ? shell.spoken(line) : shell.command(line)).catch((err: unknown) => console.error(err));
+    return c.body(null, 204);
+  });
+
+  app.post('/answer', bodyLimit({ maxSize: 100_000 }), async (c) => {
+    const parsed = AnswerBody.safeParse(await c.req.json().catch(() => undefined));
+    if (!parsed.success) {
+      return c.body(null, 400);
+    }
+    const { id, answer, spoken } = parsed.data;
+    const settled = terminal.answer(id, answer, Boolean(spoken));
+    return c.body(null, settled ? 204 : 409);
+  });
+
+  app.post('/transcribe', bodyLimit({ maxSize: 10_000_000 }), async (c) => {
     try {
-      if (req.method === 'GET' && req.url === '/') {
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        return res.end(await readFile(PAGE));
-      }
-      if (req.method === 'GET' && req.url === '/markdown.js') {
-        res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
-        return res.end(await readFile(MARKDOWN));
-      }
-      if (req.method === 'GET' && req.url === '/voice.js') {
-        res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
-        return res.end(await readFile(VOICE));
-      }
-      if (req.method === 'GET' && req.url === '/events') {
-        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
-        const unsubscribe = terminal.subscribe((event) => res.write(`data: ${JSON.stringify(event)}\n\n`));
-        req.on('close', unsubscribe);
-        return;
-      }
-      if (req.method === 'POST' && req.url === '/input') {
-        const { line, spoken } = JSON.parse(await body(req)) as InputBody;
-        res.writeHead(204).end();
-        const text = String(line ?? '');
-        if (spoken) {
-          await shell.spoken(text);
-        } else {
-          await shell.command(text);
-        }
-        return;
-      }
-      if (req.method === 'POST' && req.url === '/answer') {
-        const { id, answer, spoken } = JSON.parse(await body(req)) as AnswerBody;
-        const settled = terminal.answer(String(id), String(answer), Boolean(spoken));
-        const status = settled ? 204 : 409;
-        return res.writeHead(status).end();
-      }
-      if (req.method === 'POST' && req.url === '/transcribe') {
-        try {
-          const audio = await bytes(req, 10_000_000);
-          const text = await transcribe(audio);
-          return sendJson(200, { text });
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          return sendJson(502, { error: `No speech server at ${STT_URL} (${message}). Set AJIT_STT_URL.` });
-        }
-      }
-      res.writeHead(404).end();
+      const text = await transcribe(new Uint8Array(await c.req.arrayBuffer()));
+      return c.json({ text } satisfies TranscribeReply);
     } catch (err) {
-      console.error(err);
-      if (!res.headersSent) {
-        res.writeHead(500).end();
-      }
+      const message = err instanceof Error ? err.message : String(err);
+      return c.json({ error: `No speech server at ${STT_URL} (${message}). Set AJIT_STT_URL.` } satisfies TranscribeReply, 502);
     }
   });
+
+  app.onError((err, c) => {
+    console.error(err);
+    return c.body(null, 500);
+  });
+
+  return app;
+}
+
+export function startHttp({ terminal, shell, port }: { terminal: Terminal; shell: Shell; port: number }): Server {
+  let server: Server | undefined;
+  const boundPort = () => (server!.address() as AddressInfo).port;
+  const app = createApp({ terminal, shell, boundPort });
   // Said only once the port is bound; a port in use fails the start instead.
-  server.listen(port, '127.0.0.1', () => console.log(`a-jit on http://127.0.0.1:${(server.address() as AddressInfo).port}`));
+  server = serve({ fetch: app.fetch, port, hostname: '127.0.0.1' }, (info) => console.log(`a-jit on http://127.0.0.1:${info.port}`)) as Server;
   return server;
 }
 
 /** Sends recorded speech to the Whisper server. Audio goes nowhere else. */
-async function transcribe(audio: Buffer): Promise<string> {
+async function transcribe(audio: Uint8Array<ArrayBuffer>): Promise<string> {
   const form = new FormData();
-  form.append('file', new Blob([new Uint8Array(audio)], { type: 'audio/wav' }), 'speech.wav');
+  form.append('file', new Blob([audio], { type: 'audio/wav' }), 'speech.wav');
   form.append('model', STT_MODEL);
   form.append('response_format', 'json');
   form.append('temperature', '0');
@@ -157,28 +182,4 @@ async function transcribe(audio: Buffer): Promise<string> {
   }
   const { text = '' } = (await reply.json()) as { text?: string };
   return text.replace(/\s*\n\s*/g, ' ').trim();
-}
-
-async function bytes(req: IncomingMessage, limit: number): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req as AsyncIterable<Buffer>) {
-    size += chunk.length;
-    if (size > limit) {
-      throw new Error('Too large.');
-    }
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks);
-}
-
-async function body(req: IncomingMessage): Promise<string> {
-  let text = '';
-  for await (const chunk of req) {
-    text += chunk;
-    if (text.length > 1_000_000) {
-      throw new Error('Too large.');
-    }
-  }
-  return text;
 }

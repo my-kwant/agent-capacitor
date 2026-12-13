@@ -15,7 +15,9 @@
   "dependencies": {
     "@ajit/agents": "*",
     "@ajit/core": "*",
-    "@ajit/protocol": "*"
+    "@ajit/protocol": "*",
+    "@hono/node-server": "^2.1.11",
+    "hono": "^5.0.2"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",
