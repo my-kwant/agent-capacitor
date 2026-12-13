@@ -53,10 +53,17 @@ export function event(config: any): ProgramInvokable {
  * parsed again here.
  */
 export function __cap(name: string, schemas: { input?: Schema; output: Schema }) {
+  // Everything a Promise offers, as the types promise one: then, catch, finally.
   const fn = (input?: unknown) => ({
     [Symbol.asyncIterator]: () => fromHost(name, input),
-    then(resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) {
+    then(resolve?: (value: unknown) => unknown, reject?: (error: unknown) => unknown) {
       return firstFromHost(name, input).then(resolve, reject);
+    },
+    catch(reject?: (error: unknown) => unknown) {
+      return firstFromHost(name, input).catch(reject);
+    },
+    finally(settled?: () => void) {
+      return firstFromHost(name, input).finally(settled);
     },
   });
   return Object.assign(fn, schemas, { __cap: name });

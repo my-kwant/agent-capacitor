@@ -379,6 +379,23 @@ export default async function* () {
     assert.deepEqual(run.values, [102, 103]);
   });
 
+  test('a capability call works as a Promise: then, catch and finally', async () => {
+    await program(
+      'chained',
+      `import shares from 'caps/secret/shares';
+import send from 'caps/out/send';
+export default async function () {
+  let settled = false;
+  const count = await shares().then((s) => s.shares.length).finally(() => { settled = true; });
+  const refused = await send({ text: 'x' }).catch(() => 'refused');
+  return { count, settled, refused };
+}`,
+    );
+    reply.answer = (approval) => (approval.text.includes('send') ? 'no' : 'once');
+    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'chained' });
+    assert.deepEqual(run.values, [{ count: 2, settled: true, refused: 'refused' }]);
+  });
+
   test('awaiting a capability that gives many is a type error', async () => {
     const result = await saveProgram(agent.name, agent.groups, 'wrong-await', `import quotes from 'caps/live/quotes';\nexport default async function () { return (await quotes()).price; }`);
     assert.equal(result.ok, false);
