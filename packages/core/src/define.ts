@@ -7,8 +7,13 @@ import type { z } from 'zod';
 export type Effect = 'none' | 'mutating' | 'destructive';
 type Schema = z.ZodType;
 
+/**
+ * Given to every run. When `signal` aborts, the run is over: release
+ * everything (timers, sockets, listeners). The runtime aborts it when the
+ * last reader leaves or a time limit passes, and a rejection caused by the
+ * abort, such as an AbortError, ends the run quietly.
+ */
 export type RunOptions = { signal: AbortSignal };
-export type Teardown = () => void | Promise<void>;
 
 type Common<I extends Schema, O extends Schema> = {
   description: string;
@@ -21,21 +26,20 @@ type Common<I extends Schema, O extends Schema> = {
   external: boolean;
 };
 
-/** Anything with a `subscribe`, an RxJS Observable included. */
+/** Anything with a `subscribe`, an RxJS Observable included. Programs may return one; capabilities don't. */
 export type Subscribable<T> = {
   subscribe(observer: { next: (value: T) => void; error: (error: unknown) => void; complete: () => void }): { unsubscribe(): void };
 };
 
 /**
- * What `run` may return. A value or a promise of one gives one value; an
- * async iterable (an async generator) or an Observable gives many. Arrays and
- * strings are one value: only those two kinds give many.
+ * What `run` returns: a promise gives one value, an async iterable (an async
+ * generator, or Node's `on(emitter, name, { signal })`) gives many. Arrays
+ * and strings are one value.
  *
- * For a capability, the function says which before it runs (registry.ts): an
- * `async` run gives one value, an `async function*` many, and any other
- * function must return an async iterable or an Observable.
+ * The function says which before it runs (registry.ts): an `async` run gives
+ * one value, and any other must return an async iterable.
  */
-export type Gives<T> = T | Promise<T> | AsyncIterable<T> | Subscribable<T>;
+export type Gives<T> = Promise<T> | AsyncIterable<T>;
 
 /**
  * What a Subscribable emits. RxJS overloads `subscribe`, and inference reads
@@ -49,6 +53,10 @@ export type ValueOf<R> = R extends AsyncIterable<infer V> ? V : R extends Subscr
 /** Whether a run giving `R` gives many values. */
 export type Many<R> = R extends AsyncIterable<unknown> | Subscribable<unknown> ? true : false;
 
+/**
+ * Input first, options last. Without an `input` schema, `input` is
+ * `undefined`: write `async () => …`, or `(_, { signal })` to use the signal.
+ */
 type Run<I extends Schema, R> = (input: z.output<I>, opts: RunOptions) => R;
 
 /**
@@ -57,7 +65,9 @@ type Run<I extends Schema, R> = (input: z.output<I>, opts: RunOptions) => R;
  * `output`. `R` is what `run` returns, which says whether it gives one value
  * or many.
  */
-export type Invokable<I extends Schema = Schema, O extends Schema = Schema, R = unknown> = Common<I, O> & { run: Run<I, R> };
+export type Invokable<I extends Schema = Schema, O extends Schema = Schema, R extends Gives<unknown> = Gives<unknown>> = Common<I, O> & {
+  run: Run<I, R>;
+};
 
 type Config<I extends Schema, O extends Schema, Run> = {
   /** Required of capabilities by the loader; optional for programs. */
@@ -94,7 +104,7 @@ type NoOutput = { output?: undefined };
  * gives, inferred from its code; nothing is parsed. With `output`, values are
  * parsed with it. Capabilities must use the second.
  */
-export function capability<R, I extends Schema = z.ZodUndefined>(
+export function capability<R extends Gives<unknown>, I extends Schema = z.ZodUndefined>(
   config: Config<I, never, Run<I, R>> & NoOutput,
 ): Invokable<I, z.ZodType<ValueOf<R>>, R>;
 // With `output`, one form per kind, so what `run` returns is checked against
@@ -103,7 +113,7 @@ export function capability<R, I extends Schema = z.ZodUndefined>(
 // arrow is typed before the schema is known. One value last, as the commonest:
 // a call that matches no form reports the last form's error.
 export function capability<O extends Schema, I extends Schema = z.ZodUndefined>(
-  config: Config<I, O, Run<I, AsyncIterable<NoInfer<z.input<O>>> | Subscribable<NoInfer<z.input<O>>>>> & { output: O },
+  config: Config<I, O, Run<I, AsyncIterable<NoInfer<z.input<O>>>>> & { output: O },
 ): Invokable<I, O, AsyncIterable<z.input<O>>>;
 export function capability<O extends Schema, I extends Schema = z.ZodUndefined>(
   config: Config<I, O, Run<I, Promise<NoInfer<z.input<O>>>>> & { output: O },
@@ -116,58 +126,6 @@ export function capability(config: Config<Schema, Schema, any>): Invokable {
 export const request = capability;
 /** The same as `capability`, kept for code written before it. */
 export const stream = capability;
-
-type EventRun<I extends Schema, R> = (input: z.output<I>, opts: RunOptions & { emit: (value: R) => void }) => Promise<Teardown>;
-
-/**
- * A run that calls `emit` until stopped, then tears down: kept for code
- * written before `capability`, where returning an Observable does the same.
- */
-export function event<O extends Schema, I extends Schema = z.ZodUndefined>(
-  config: Config<I, O, EventRun<I, z.input<O>>> & { output: O },
-): Invokable<I, O, Subscribable<z.input<O>>>;
-export function event<R = unknown, I extends Schema = z.ZodUndefined>(
-  config: Config<I, never, EventRun<I, R>> & NoOutput,
-): Invokable<I, z.ZodType<R>, Subscribable<R>>;
-export function event(config: Config<Schema, Schema, any>): Invokable {
-  return { ...common(config), run: fromEmitter(config.run) };
-}
-
-/** Turns an emit-and-teardown run into one that returns a Subscribable. */
-export function fromEmitter<I, R>(
-  run: (input: I, opts: RunOptions & { emit: (value: R) => void }) => Promise<Teardown>,
-): (input: I, opts: RunOptions) => Subscribable<R> {
-  return (input, opts) => ({
-    subscribe(observer) {
-      let closed = false;
-      let teardown: Teardown | undefined;
-      const emit = (value: R) => {
-        if (!closed) {
-          observer.next(value);
-        }
-      };
-      run(input, { ...opts, emit }).then(
-        (givenTeardown) => {
-          if (closed) {
-            void givenTeardown();
-          } else {
-            teardown = givenTeardown;
-          }
-        },
-        (error: unknown) => observer.error(error),
-      );
-      return {
-        unsubscribe() {
-          if (closed) {
-            return;
-          }
-          closed = true;
-          void teardown?.();
-        },
-      };
-    },
-  });
-}
 
 // ─── For programs ────────────────────────────────────────────────────────────
 

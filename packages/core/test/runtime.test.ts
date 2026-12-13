@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { invoke } from '../src/invoke.ts';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { DEFAULT_POLICY, ROOT, Runtime, bundleProgram, checkView, configure, loadCaps, saveProgram, type Agent, type Approval, type Capability, type CollectResult } from '../src/index.ts';
 
@@ -354,18 +355,34 @@ describe('inferred kinds', () => {
     assert.equal(caps.get('live/mistaken')!.many, true);
   });
 
-  test('a run returning an Observable gives its values, and leaving tears it down', async () => {
+  test('a polling run gives its values, and leaving ends it through its signal', async () => {
     const run = await read('live/quotes', 3);
     assert.deepEqual(run.values, [{ price: 100 }, { price: 101 }, { price: 102 }]);
+    assert.equal(run.ending.kind, 'complete');
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(counter('__quotesOpen'), 0);
   });
 
-  test('event() still works, as an Observable underneath', async () => {
+  test('an event emitter read with on() gives its events, and leaving ends it', async () => {
     const run = await read('live/alerts', 2);
     assert.deepEqual(run.values, [{ level: 'info' }, { level: 'warn' }]);
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(counter('__alertsOpen'), 0);
+  });
+
+  test('a run that rejects because its signal aborted has ended, not failed', async () => {
+    const controller = new AbortController();
+    const values = invoke(caps.get('live/alerts')!.invokable, undefined, controller.signal);
+    assert.deepEqual((await values.next()).value, { level: 'info' });
+    // Waiting inside on() for the next alert, which the abort rejects with an AbortError.
+    const waiting = values.next();
+    controller.abort();
+    assert.deepEqual(await waiting, { done: true, value: undefined });
+    assert.equal(counter('__alertsOpen'), 0);
+
+    const timed = await runtime.collect({ who: agent.name, owner: agent.name, name: 'caps/live/quotes', maxValues: 1000, limit: { one: 1000, many: 60 } });
+    assert.equal(timed.ending.kind, 'timed-out');
+    assert.ok(timed.values.length > 1);
   });
 
   test('a plain run that returns a promise fails, saying to make it async', async () => {

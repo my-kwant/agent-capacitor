@@ -56,8 +56,8 @@ export async function loadCaps(capsDir: string): Promise<Map<string, Capability>
  * Whether a capability gives many values, from its `run` function, before
  * it runs: the listing and time limits need it then. An async function always
  * returns a promise, so it gives one value; an async generator function gives
- * many. Any other function must return an async iterable or an Observable, so
- * it gives many too; the runtime fails a run that returns anything else.
+ * many. Any other function must return an async iterable, such as Node's
+ * `on(emitter, name, { signal })`, so it gives many too; the runtime fails a run that returns anything else.
  */
 export function givesMany(run: unknown): boolean {
   return Object.prototype.toString.call(run) !== '[object AsyncFunction]';

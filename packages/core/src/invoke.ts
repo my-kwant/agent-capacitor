@@ -4,9 +4,9 @@ import type { Invokable, Subscribable } from './define.ts';
 // here, so the sandbox can bundle it.
 
 /**
- * Whether what `run` returned gives many values: an async iterable or an
- * Observable does. A value or a promise of one doesn't, nor does an array or
- * a string, though they are iterable.
+ * Whether what `run` returned gives many values: an async iterable does, and
+ * so does an Observable, which a program (not a capability) may return. A
+ * promise doesn't, nor does an array or a string, though they are iterable.
  */
 export function givesMany(result: unknown): boolean {
   return isAsyncIterable(result) || isSubscribable(result);
@@ -22,7 +22,9 @@ function isSubscribable(value: unknown): value is Subscribable<unknown> {
 
 /**
  * Runs any invokable as a stream of parsed values. Parses input before `run`
- * and each value after it. Stops when `signal` aborts.
+ * and each value after it. Stops when `signal` aborts; a run that then fails,
+ * as `on(…, { signal })` and `fetch(…, { signal })` do with an AbortError,
+ * has ended, not failed.
  *
  * `onKind` hears whether it gives many values as soon as `run` returns, before
  * any value: that is during the first `next()`, before its first await. With
@@ -41,19 +43,27 @@ export async function* invoke(
   const many = givesMany(result);
   onKind?.(many);
   if (expectMany === true && !many) {
-    throw new Error('run is not async, so it must return an async iterable or an Observable. To give one value, make run async.');
+    throw new Error('run is not async, so it must return an async iterable (an async function* gives many). To give one value, make run async.');
   }
 
-  if (!many) {
-    yield parse(await result);
-    return;
-  }
-  const source = isAsyncIterable(result) ? result : valuesOf(result as Subscribable<unknown>, signal);
-  for await (const value of source) {
+  try {
+    if (!many) {
+      yield parse(await result);
+      return;
+    }
+    const source = isAsyncIterable(result) ? result : valuesOf(result as unknown as Subscribable<unknown>, signal);
+    // Leaving this loop calls the source's return(), which runs its finally.
+    for await (const value of source) {
+      if (signal.aborted) {
+        return;
+      }
+      yield parse(value);
+    }
+  } catch (error) {
     if (signal.aborted) {
       return;
     }
-    yield parse(value);
+    throw error;
   }
 }
 

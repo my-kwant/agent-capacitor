@@ -5,7 +5,7 @@
 // The host hands its functions to `start`, which keeps them in this module's
 // scope. Nothing is on globalThis, so a program can't reach or replace them.
 
-import { fromEmitter, type Invokable, type Subscribable } from '../define.ts';
+import type { Invokable, Subscribable } from '../define.ts';
 import { invoke } from '../invoke.ts';
 import { zodSource } from '../zod-source.ts';
 
@@ -38,10 +38,6 @@ export function capability(config: any): ProgramInvokable {
 
 export const request = capability;
 export const stream = capability;
-
-export function event(config: any): ProgramInvokable {
-  return capability({ ...config, run: fromEmitter(config.run) });
-}
 
 /**
  * Made by the bundler for `import x from "caps/<group>/<name>"`: the

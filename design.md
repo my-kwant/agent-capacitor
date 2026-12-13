@@ -80,8 +80,14 @@ type Invokable<I extends z.ZodType, O extends z.ZodType> = {
 ```
 
 - Written with `capability`. What `run` returns says how values are produced:
-  a promise gives one; an async iterable or an Observable gives many.
-  (`request`, `stream` and `event` remain as aliases.)
+  a promise gives one; an async iterable gives many. (`request` and `stream`
+  remain as aliases; `event()` is gone.)
+- A run ends when its `signal` aborts, and only then: the runtime aborts it
+  when the last reader leaves or a limit passes. A rejection the abort causes
+  (an AbortError from `on`, `fetch` or a timer) is an ending, not a failure.
+  An emitter is read with Node's `on(emitter, name, { signal })`, so there is
+  no emit-and-teardown form. Inside, the runtime wraps each run in an
+  Observable; programs may return Observables, capabilities don't.
 - Everything is a stream. A request yields one value.
 - The runtime parses input before `run` and parses each yielded value after
   it, so `run` receives `z.output<I>` and yields `z.input<O>`.

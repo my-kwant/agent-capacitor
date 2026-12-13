@@ -136,9 +136,12 @@ export default capability({
 ```
 
 - What `run` returns says what it gives: an `async` function gives one
-  value; an `async function*`, or any function returning an async iterable or
-  an RxJS Observable, gives many. Wrap an event emitter in an Observable, with
-  its teardown. (`request`, `stream` and `event` still work.)
+  value; an `async function*`, or any function returning an async iterable,
+  gives many. `run(input, { signal })`: when `signal` aborts, the run is over.
+  Pass it to what you wait on (`fetch`, `setTimeout` from `node:timers/promises`)
+  and clean up in `finally`. An event emitter or `EventTarget` is
+  `for await (const [e] of on(emitter, 'name', { signal })) yield e`.
+  (`request` and `stream` still work.)
 - Readers of the same capability with the same input share one run, unless it
   has an `effect`: three agents and a view watching telemetry cause one poll.
 - `effect: 'mutating' | 'destructive'` makes a call ask before it runs (a
