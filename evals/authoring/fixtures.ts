@@ -12,16 +12,16 @@ export function withRecording(caps: Map<string, Capability>, calls: CallRecord[]
   const recorded = new Map<string, Capability>();
   for (const [name, cap] of caps) {
     const run = cap.invokable.run as Run;
-    const recordedRun: Run =
-      cap.invokable.type === 'stream'
-        ? async function* (input, opts) {
-            calls.push({ name, input });
-            yield* run(input, opts) as AsyncIterable<unknown>;
-          }
-        : async (input, opts) => {
-            calls.push({ name, input });
-            return run(input, opts);
-          };
+    // Keeps the run's kind: a plain function gives many values, an async one one value.
+    const recordedRun: Run = cap.many
+      ? (input, opts) => {
+          calls.push({ name, input });
+          return run(input, opts);
+        }
+      : async (input, opts) => {
+          calls.push({ name, input });
+          return run(input, opts);
+        };
     recorded.set(name, { ...cap, invokable: { ...cap.invokable, run: recordedRun } as Capability['invokable'] });
   }
   return recorded;

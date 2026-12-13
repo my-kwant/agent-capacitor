@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import { request } from '@ajit/core/define';
+import { capability } from '@ajit/core/define';
 import { searchHits } from '../_data.ts';
 
-export default request({
+export default capability({
   description: 'Dedicated news search to find articles',
   external: true,
   input: z.object({

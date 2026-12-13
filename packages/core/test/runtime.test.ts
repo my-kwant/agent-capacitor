@@ -254,16 +254,25 @@ describe('plain functions', () => {
     assert.deepEqual((await runtime.collect({ who: ROOT, owner: agent.name, name: 'sym', input: { symbols: ['A', 'B'] } })).values, [2]);
   });
 
-  test('a run gets the limit for what it gives: one value is waited for, a stream is sampled', async () => {
+  test('a run waits as long for a stream\'s first value as for one value, then samples it', async () => {
     const limit = { one: 3000, many: 150 };
     await program('slow-one', `import { sleep } from 'a-jit';\nexport default async function () { await sleep(400); return 1; }`);
     await program('slow-many', `import { sleep } from 'a-jit';\nexport default async function* () { await sleep(400); yield 1; }`);
-    const one = await runtime.collect({ who: ROOT, owner: agent.name, name: 'slow-one', maxValues: 10, limit: limit });
+    const one = await runtime.collect({ who: ROOT, owner: agent.name, name: 'slow-one', maxValues: 10, limit });
     assert.deepEqual([one.values, one.ending.kind, one.limit], [[1], 'complete', 3000]);
-    const many = await runtime.collect({ who: ROOT, owner: agent.name, name: 'slow-many', maxValues: 10, limit: limit });
-    assert.deepEqual([many.values, many.ending.kind, many.limit], [[], 'timed-out', 150]);
-    assert.equal((await runtime.collect({ who: ROOT, owner: agent.name, name: 'caps/live/ticks', maxValues: 1, limit: limit })).limit, 150);
-    assert.equal((await runtime.collect({ who: ROOT, owner: agent.name, name: 'caps/secret/shares', maxValues: 1, limit: limit })).limit, 3000);
+    // A first value later than the sampling window still arrives: a reduced stream gives its one value late.
+    const many = await runtime.collect({ who: ROOT, owner: agent.name, name: 'slow-many', maxValues: 10, limit });
+    assert.deepEqual([many.values, many.ending.kind], [[1], 'complete']);
+
+    // A stream that keeps giving is cut off `many` after its first value.
+    const started = Date.now();
+    const ticks = await runtime.collect({ who: ROOT, owner: agent.name, name: 'caps/live/ticks', maxValues: 1000, limit });
+    assert.equal(ticks.ending.kind, 'timed-out');
+    assert.ok(ticks.values.length > 3 && Date.now() - started < 1000, `${ticks.values.length} values in ${Date.now() - started} ms`);
+
+    // With no value within `one`, it times out at `one`.
+    const late = await runtime.collect({ who: ROOT, owner: agent.name, name: 'slow-many', maxValues: 10, limit: { one: 200, many: 50 } });
+    assert.deepEqual([late.values, late.ending.kind, late.limit], [[], 'timed-out', 200]);
   });
 
   test('a run reports the schemas it declares, printed from the schemas', async () => {
@@ -276,5 +285,199 @@ describe('plain functions', () => {
 
   test('a view of a stream capability gets one value per item', async () => {
     assert.ok((await checkView(agent.name, agent.groups, 'caps/live/ticks', `export default function V({ latest }: ViewProps) { return <div>{latest?.n}</div>; }`)).ok);
+  });
+});
+
+describe('shared runs', () => {
+  const ticks = (maxValues: number) =>
+    runtime.collect({ who: agent.name, owner: agent.name, name: 'caps/live/ticks', maxValues, limit: 5000 });
+
+  test('readers of the same stream share one run, and a late one starts from the latest value', async () => {
+    const first = ticks(10);
+    await new Promise((resolve) => setTimeout(resolve, 45));
+    assert.equal(runtime.shared.size, 1);
+    const second = await ticks(2);
+    const firstRun = await first;
+    // A run of its own would start at 0.
+    assert.ok((second.values[0] as { n: number }).n >= 2, JSON.stringify(second.values));
+    assert.equal(firstRun.values.length, 10);
+    assert.equal(runtime.shared.size, 0);
+  });
+
+  test('a stream read again after everyone left starts over', async () => {
+    await ticks(3);
+    const again = await ticks(1);
+    assert.deepEqual(again.values, [{ n: 0 }]);
+  });
+
+  test('a change is never shared: asked for twice, it runs twice', async () => {
+    const restart = () => runtime.collect({ who: agent.name, owner: agent.name, name: 'caps/act/restart' });
+    const runs = await Promise.all([restart(), restart()]);
+    assert.deepEqual(runs.map((run) => run.values), [[{ restarted: true }], [{ restarted: true }]]);
+    assert.equal(prompts.length, 2);
+    assert.equal(runtime.shared.size, 0);
+  });
+
+  test('each reader of a shared run is checked and tainted on its own', async () => {
+    const outsider: Agent = { name: 'outsider', groups: [], policy: { ...DEFAULT_POLICY } };
+    runtime.agents.set(outsider.name, outsider);
+    const inside = ticks(5);
+    const outside = await runtime.collect({ who: outsider.name, owner: outsider.name, name: 'caps/live/ticks', maxValues: 1 });
+    const insideRun = await inside;
+    assert.equal(outside.ending.kind, 'failed');
+    assert.deepEqual(outside.values, []);
+    assert.ok(insideRun.taint.caps.has('live/ticks'));
+    assert.equal(outside.taint.caps.size, 0);
+  });
+});
+
+describe('inferred kinds', () => {
+  const counter = (name: string) => (globalThis as unknown as Record<string, { count: number } | undefined>)[name]?.count ?? 0;
+  const read = (name: string, maxValues: number) =>
+    runtime.collect({ who: agent.name, owner: agent.name, name: `caps/${name}`, maxValues, limit: 5000 });
+  /** Whether a run said it gives many values, as the time limit hears it. */
+  async function shapeOf(name: string): Promise<boolean | undefined> {
+    let many: boolean | undefined;
+    const controller = new AbortController();
+    const run = runtime.run({ who: ROOT, owner: agent.name, name, signal: controller.signal, taint: { caps: new Set(), sensitive: false, declined: [] }, onStart: (shape) => (many = shape.many) });
+    await run.next();
+    controller.abort();
+    await run.return(undefined);
+    return many;
+  }
+
+  test('the loader reads one or many from run: async gives one, anything else many', () => {
+    assert.equal(caps.get('secret/shares')!.many, false);
+    assert.equal(caps.get('live/ticks')!.many, true);
+    assert.equal(caps.get('live/quotes')!.many, true);
+    assert.equal(caps.get('live/alerts')!.many, true);
+    assert.equal(caps.get('live/mistaken')!.many, true);
+  });
+
+  test('a run returning an Observable gives its values, and leaving tears it down', async () => {
+    const run = await read('live/quotes', 3);
+    assert.deepEqual(run.values, [{ price: 100 }, { price: 101 }, { price: 102 }]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(counter('__quotesOpen'), 0);
+  });
+
+  test('event() still works, as an Observable underneath', async () => {
+    const run = await read('live/alerts', 2);
+    assert.deepEqual(run.values, [{ level: 'info' }, { level: 'warn' }]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(counter('__alertsOpen'), 0);
+  });
+
+  test('a plain run that returns a promise fails, saying to make it async', async () => {
+    const run = await read('live/mistaken', 1);
+    assert.equal(run.ending.kind, 'failed');
+    assert.match(String(failureOf(run)), /make run async/);
+  });
+
+  test('a program awaits a capability that gives one value and iterates one that gives many', async () => {
+    await program(
+      'both',
+      `import shares from 'caps/secret/shares';
+import quotes from 'caps/live/quotes';
+export default async function* () {
+  const { shares: list } = await shares();
+  for await (const quote of quotes()) { yield list.length + quote.price; }
+}`,
+    );
+    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'both', maxValues: 2 });
+    assert.deepEqual(run.values, [102, 103]);
+  });
+
+  test('a capability call works as a Promise: then, catch and finally', async () => {
+    await program(
+      'chained',
+      `import shares from 'caps/secret/shares';
+import send from 'caps/out/send';
+export default async function () {
+  let settled = false;
+  const count = await shares().then((s) => s.shares.length).finally(() => { settled = true; });
+  const refused = await send({ text: 'x' }).catch(() => 'refused');
+  return { count, settled, refused };
+}`,
+    );
+    reply.answer = (approval) => (approval.text.includes('send') ? 'no' : 'once');
+    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'chained' });
+    assert.deepEqual(run.values, [{ count: 2, settled: true, refused: 'refused' }]);
+  });
+
+  test('awaiting a capability that gives many is a type error', async () => {
+    const result = await saveProgram(agent.name, agent.groups, 'wrong-await', `import quotes from 'caps/live/quotes';\nexport default async function () { return (await quotes()).price; }`);
+    assert.equal(result.ok, false);
+  });
+
+  test('a program made with capability() gives one value or many from what run returns', async () => {
+    await program('one', `import { capability } from 'a-jit';\nexport default capability({ run: async () => 7 });`);
+    await program('many', `import { capability } from 'a-jit';\nexport default capability({ run: async function* () { yield 1; yield 2; } });`);
+    assert.deepEqual((await runtime.collect({ who: ROOT, owner: agent.name, name: 'one' })).values, [7]);
+    assert.deepEqual((await runtime.collect({ who: ROOT, owner: agent.name, name: 'many', maxValues: 5 })).values, [1, 2]);
+    assert.equal(await shapeOf('one'), false);
+    assert.equal(await shapeOf('many'), true);
+  });
+
+  test('a plain-function program that returns a capability call streams it', async () => {
+    await program('relay', `import quotes from 'caps/live/quotes';\nexport default () => quotes();`);
+    assert.equal(await shapeOf('relay'), true);
+    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'relay', maxValues: 2 });
+    assert.deepEqual(run.values, [{ price: 100 }, { price: 101 }]);
+  });
+});
+
+describe('RxJS programs', () => {
+  test('a program may return an Observable over capabilities', async () => {
+    runtime.programStyle = 'rxjs';
+    await program(
+      'merged',
+      `import { combineLatest, map, take } from 'rxjs';
+import ticks from 'caps/live/ticks';
+import quotes from 'caps/live/quotes';
+export default () => combineLatest({ tick: ticks(), quote: quotes() }).pipe(map(({ tick, quote }) => tick.n + quote.price), take(3));`,
+    );
+    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'merged', maxValues: 5 });
+    assert.equal(run.ending.kind, 'complete', String(failureOf(run)));
+    assert.equal(run.values.length, 3);
+    assert.ok(run.values.every((value) => typeof value === 'number'));
+  });
+
+  test('time operators work: the sandbox has timers in RxJS mode', async () => {
+    runtime.programStyle = 'rxjs';
+    await program('counted', `import { interval, map, take } from 'rxjs';\nexport default () => interval(10).pipe(map((n) => n * 2), take(3));`);
+    const run = await runtime.collect({ who: ROOT, owner: agent.name, name: 'counted', maxValues: 5 });
+    assert.deepEqual(run.values, [0, 2, 4]);
+  });
+
+  test('a request capability is a promise RxJS reads as one value', async () => {
+    runtime.programStyle = 'rxjs';
+    await program('share-count', `import { from, map } from 'rxjs';\nimport shares from 'caps/secret/shares';\nexport default () => from(shares()).pipe(map((s) => s.shares.length));`);
+    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'share-count', maxValues: 5 });
+    assert.deepEqual(run.values, [2]);
+    assert.equal(run.taint.sensitive, true);
+  });
+
+  test('an Observable exported as it is runs, and a view of it is typed by what it emits', async () => {
+    runtime.programStyle = 'rxjs';
+    await program('bare', `import { from, map, take } from 'rxjs';\nimport ticks from 'caps/live/ticks';\nexport default from(ticks()).pipe(map((t) => ({ doubled: t.n * 2 })), take(2));`);
+    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'bare', maxValues: 5 });
+    assert.deepEqual(run.values, [{ doubled: 0 }, { doubled: 2 }]);
+    const view = await checkView(agent.name, agent.groups, 'bare', `export default function View({ latest }: ViewProps) { return <div>{latest?.doubled}</div>; }`);
+    assert.ok(view.ok, view.ok ? '' : view.errors);
+  });
+
+  test('a view of a program returning an Observable is typed by what it emits', async () => {
+    await program('emits', `import { from, map } from 'rxjs';\nimport ticks from 'caps/live/ticks';\nexport default () => from(ticks()).pipe(map((t) => ({ doubled: t.n * 2 })));`);
+    const view = await checkView(agent.name, agent.groups, 'emits', `export default function View({ latest }: ViewProps) { return <div>{latest?.doubled}</div>; }`);
+    assert.ok(view.ok, view.ok ? '' : view.errors);
+  });
+
+  test('with generators, a program may not import RxJS', async () => {
+    runtime.programStyle = 'generators';
+    await program('rx-anyway', `import { of } from 'rxjs';\nexport default () => of(1);`);
+    const run = await runtime.collect({ who: ROOT, owner: agent.name, name: 'rx-anyway' });
+    assert.equal(run.ending.kind, 'failed');
+    assert.match(String(failureOf(run)), /can import only "a-jit", "zod", "caps/);
   });
 });

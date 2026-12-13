@@ -64,8 +64,8 @@ export const fakeCaps = (): Capability[] =>
     group: fake.name.split('/')[0]!,
     schemas: { ...(fake.input ? { input: fake.input } : {}), output: fake.output },
     schemaSource: [fake.input ? `input: ${fake.input}` : '', `output: ${fake.output}`].filter(Boolean).join('\n'),
+    many: fake.type === 'stream',
     invokable: {
-      type: fake.type ?? 'request',
       description: fake.description,
       ...(fake.input ? { input: evaluate(fake.input) } : {}),
       output: evaluate(fake.output),

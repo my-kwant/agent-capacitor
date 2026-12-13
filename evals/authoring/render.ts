@@ -98,7 +98,10 @@ const MEASURE = `(() => {
   // HTML bars: empty elements with a background.
   for (const el of root.querySelectorAll('div, span')) {
     if (el.children.length || (el.textContent || '').trim()) continue;
-    const color = colorOf(getComputedStyle(el).backgroundColor);
+    const style = getComputedStyle(el);
+    // A gradient counts too, coloured by its first stop.
+    const firstStop = /rgba?\\([^)]*\\)/.exec(style.backgroundImage || '');
+    const color = colorOf(style.backgroundColor) || (firstStop ? colorOf(firstStop[0]) : undefined);
     const elBox = el.getBoundingClientRect();
     if (color && elBox.width >= 1 && elBox.height >= 1) marks.push({ kind: 'shape', width: Math.round(elBox.width), height: Math.round(elBox.height), color });
   }

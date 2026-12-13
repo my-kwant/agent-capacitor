@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { request } from '@ajit/core/define';
+import { capability } from '@ajit/core/define';
 
-export default request({
+export default capability({
   description: 'Restart the NAS',
   effect: 'mutating',
   external: false,

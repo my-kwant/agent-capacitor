@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { Deadline } from './deadline.ts';
-import { invoke } from './invoke.ts';
-import { bundleProgram, isBroken, programPath } from './programs.ts';
+import { SharedRuns, valuesOf } from './streams.ts';
+import { bundleProgram, isBroken, programPath, type ProgramStyle } from './programs.ts';
 import type { Capability } from './registry.ts';
 import { runInSandbox, type Shape } from './sandbox/quickjs.ts';
 
@@ -63,7 +63,11 @@ export function newTaint(): Taint {
 /** Wraps a wait on the user, so a run's time limit stops counting meanwhile. */
 export type Hold = <T>(waiting: Promise<T>) => Promise<T>;
 
-/** A run's time limit, or one for runs that give one value and one for runs that give many. */
+/**
+ * A run's time limit, or two: `one`, how long to wait for a value, and
+ * `many`, how long to keep sampling a run that gives many once its first
+ * value has arrived.
+ */
 export type Limit = number | { one: number; many: number };
 
 const withoutHolding: Hold = (waiting) => waiting;
@@ -125,15 +129,16 @@ function startingLimitMs(limit: Limit): number {
   return limit.one;
 }
 
-/** The limit for a run once it has said whether it gives one value or many. */
-function limitMsForShape(limit: Limit, shape: Shape): number {
+/**
+ * How long a run that gives many values is sampled once its first value has
+ * arrived. Until then it waits as long as for one value: a pipeline that
+ * reduces a stream (take 5, then average) gives its one value late.
+ */
+function samplingMs(limit: Limit): number {
   if (typeof limit === 'number') {
     return limit;
   }
-  if (shape.many) {
-    return limit.many;
-  }
-  return limit.one;
+  return limit.many;
 }
 
 /** A run stopped by its time limit isn't a failure: it gave what it had. */
@@ -153,6 +158,10 @@ function endingAfterStop(signal: AbortSignal): Ending {
 
 export class Runtime {
   readonly agents = new Map<string, Agent>();
+  /** Capability runs that change nothing, shared by everyone reading the same input. */
+  readonly shared = new SharedRuns();
+  /** How programs give values over time: RxJS Observables, or async generators, which may not import RxJS. */
+  programStyle: ProgramStyle = 'rxjs';
 
   constructor(
     readonly caps: Map<string, Capability>,
@@ -190,7 +199,7 @@ export class Runtime {
       if (cap.invokable.sensitive) {
         taint.sensitive = true;
       }
-      return invoke(cap.invokable, capInput, signal);
+      return valuesOf(this.shared.open(cap, capInput), signal);
     };
 
     // A capability is an invokable too, so it runs without a program around it.
@@ -198,7 +207,7 @@ export class Runtime {
       const capName = name.slice(CAPABILITY_PREFIX.length);
       const cap = this.caps.get(capName);
       if (cap && onStart) {
-        onStart({ many: cap.invokable.type !== 'request', schema: cap.schemaSource });
+        onStart({ many: cap.many, schema: cap.schemaSource });
       }
       yield* await openCapability(capName, input);
       return;
@@ -215,7 +224,7 @@ export class Runtime {
     const log = (text: string) => {
       this.ui.log(who, `~/${name}.ts: ${text.slice(0, 500)}`);
     };
-    const bundle = await bundleProgram(owner, name, this.caps);
+    const bundle = await bundleProgram(owner, name, this.caps, this.programStyle);
     const host = { open: openCapability, log, ...(onStart ? { started: onStart } : {}) };
     yield* runInSandbox(bundle, input, host, signal);
   }
@@ -382,7 +391,11 @@ export class Runtime {
     let shape: Shape | undefined;
     const onStart = (startedShape: Shape) => {
       shape = startedShape;
-      deadline.changeLimit(limitMsForShape(limit, startedShape));
+    };
+    const onFirstValue = () => {
+      if (shape?.many) {
+        deadline.leave(samplingMs(limit));
+      }
     };
 
     const aborted = new Promise<'aborted'>((resolve) => {
@@ -403,7 +416,7 @@ export class Runtime {
     let ending: Ending;
     deadline.start();
     try {
-      ending = await pullValues(iterator, values, maxValues, aborted, signal);
+      ending = await pullValues(iterator, values, maxValues, aborted, signal, onFirstValue);
     } catch (error) {
       ending = endingAfterError(error, signal);
     } finally {
@@ -424,6 +437,7 @@ async function pullValues(
   maxValues: number,
   aborted: Promise<'aborted'>,
   signal: AbortSignal,
+  onFirstValue: () => void,
 ): Promise<Ending> {
   while (values.length < maxValues) {
     const pending = iterator.next();
@@ -437,6 +451,9 @@ async function pullValues(
       return { kind: 'complete' };
     }
     values.push(next.value);
+    if (values.length === 1) {
+      onFirstValue();
+    }
   }
   return { kind: 'complete' };
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { finished, initialState, paused, resumed, started, withLimit } from '../src/deadline.ts';
+import { finished, initialState, paused, remainingAt, resumed, started, withLimit } from '../src/deadline.ts';
 
 // The transitions are pure, so each test walks a deadline through its phases
 // with made-up clock times instead of waiting on real timers.
@@ -38,4 +38,14 @@ test('a finished deadline ignores every later transition', () => {
   assert.deepEqual(paused(done, 1), done);
   assert.deepEqual(resumed(done, 1), done);
   assert.deepEqual(withLimit(done, 50, 1), done);
+});
+
+test('what is left counts time spent counting, not time spent paused', () => {
+  let state = started(initialState(1000), 0);
+  assert.equal(remainingAt(state, 300), 700);
+  state = paused(state, 300);
+  assert.equal(remainingAt(state, 900), 700);
+  state = resumed(state, 900);
+  assert.equal(remainingAt(state, 1000), 600);
+  assert.equal(remainingAt(finished(state), 1000), 0);
 });

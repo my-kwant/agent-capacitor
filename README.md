@@ -21,9 +21,8 @@ It is built for **small, local models**: the numbers below are from a
 
 **Capability.** A typed function you write that reaches the world: read a
 NAS, quote a stock, restart a service. It is the only way anything in a-jit
-touches anything outside it. One contract covers them all: `request` (one
-value), `stream` (many) or `event` (until stopped), zod input and output, and
-three labels the runtime enforces: `effect` (none, mutating, destructive),
+touches anything outside it. One contract covers them all: a `run` function,
+zod input and output, and three labels the runtime enforces: `effect` (none, mutating, destructive),
 `sensitive` (the output is private) and `external` (the input leaves the
 machine).
 
@@ -124,9 +123,9 @@ Then open the address it prints. Type `help` for the commands.
 ```ts
 // caps/nas/shares.ts
 import { z } from 'zod';
-import { request } from '@ajit/core/define';
+import { capability } from '@ajit/core/define';
 
-export default request({
+export default capability({
   description: 'Shared folders on the NAS and how full each is',
   sensitive: true, // an agent must be allowed before it reads this
   output: z.object({
@@ -136,8 +135,12 @@ export default request({
 });
 ```
 
-- `request` gives one value, `stream` yields many, `event` emits until
-  stopped.
+- What `run` returns says what it gives: an `async` function gives one
+  value; an `async function*`, or any function returning an async iterable or
+  an RxJS Observable, gives many. Wrap an event emitter in an Observable, with
+  its teardown. (`request`, `stream` and `event` still work.)
+- Readers of the same capability with the same input share one run, unless it
+  has an `effect`: three agents and a view watching telemetry cause one poll.
 - `effect: 'mutating' | 'destructive'` makes a call ask before it runs (a
   mutating one can be allowed by policy; a destructive one always asks).
 - `external: true` marks input that leaves the machine. Sensitive data flowing
