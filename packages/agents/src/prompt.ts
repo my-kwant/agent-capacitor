@@ -1,0 +1,158 @@
+import type { Agent, Capability, Runtime } from '@ajit/core';
+
+// What an agent is told: how to answer, how to write programs and views, and
+// every capability it can reach.
+
+/**
+ * How capabilities are listed: `full` gives each one's usage and zod source;
+ * `slim` gives only its description and how to run it directly.
+ */
+export type Listing = 'full' | 'slim';
+
+export async function systemPrompt(runtime: Runtime, agent: Agent, listingStyle: Listing = 'full'): Promise<string> {
+  const caps = runtime.capsFor(agent.name);
+  const entries = caps.map((cap) => describeCapability(cap, listingStyle));
+  let listing = entries.join('\n\n');
+  if (!listing) {
+    listing = '(none: ask root to add groups)';
+  }
+  return `${INSTRUCTIONS(agent.name)}
+
+## Your capabilities
+${listing}
+
+Keep replies short.`;
+}
+
+function describeCapability(cap: Capability, listingStyle: Listing): string {
+  const { type, effect, sensitive, external, description } = cap.invokable;
+  const flags: string[] = [type];
+  if (effect !== 'none') {
+    flags.push(effect);
+  }
+  if (sensitive) {
+    flags.push('sensitive');
+  }
+  if (external) {
+    flags.push('external');
+  }
+  const flagText = flags.join(', ');
+  const capUsage = usage(cap);
+
+  if (listingStyle === 'slim') {
+    const directRunLine = capUsage.split('\n')[1];
+    return `- caps/${cap.name} (${flagText}): ${description}. ${directRunLine}`;
+  }
+  return `### caps/${cap.name} (${flagText})\n${description}\n\`\`\`ts\n${capUsage}\n\n${cap.schemaSource}\n\`\`\``;
+}
+
+/** "nas/telemetry" → "nasTelemetry", so two groups' capabilities never share a name. */
+export function importName(cap: Capability): string {
+  return cap.name.replace(/[/-](\w)/g, (_match, letter: string) => letter.toUpperCase());
+}
+
+type ObjectShape = Record<string, { isOptional?: () => boolean }>;
+
+/** The capability's required input fields, or undefined if it takes no input object. */
+function requiredFields(cap: Capability): string[] | undefined {
+  const input = cap.invokable.input as { shape?: ObjectShape } | undefined;
+  const shape = input?.shape;
+  if (!shape) {
+    return undefined;
+  }
+  const required: string[] = [];
+  for (const [field, fieldSchema] of Object.entries(shape)) {
+    const isOptional = fieldSchema.isOptional?.() ?? false;
+    if (!isOptional) {
+      required.push(field);
+    }
+  }
+  return required;
+}
+
+/** How to import and call a capability, ready to copy. */
+function usage(cap: Capability): string {
+  const name = importName(cap);
+  const fields = requiredFields(cap);
+  const takesInput = fields !== undefined;
+  const required = fields ?? [];
+
+  let callExpression = `${name}()`;
+  let directInput = '';
+  if (required.length > 0) {
+    const programArgs = required.map((field) => `${field}: …`).join(', ');
+    callExpression = `${name}({ ${programArgs} })`;
+    const jsonArgs = required.map((field) => `"${field}": …`).join(', ');
+    directInput = `, "input": { ${jsonArgs} }`;
+  }
+
+  let useInProgram = `for await (const value of ${callExpression}) { … }`;
+  if (cap.invokable.type === 'request') {
+    useInProgram = `const value = await ${callExpression};`;
+  }
+  if (!takesInput) {
+    useInProgram += '  // takes no input';
+  }
+
+  const directRun = `run_program { "name": "caps/${cap.name}"${directInput} }`;
+  return `// run directly:\n${directRun}\n// in a program:\nimport ${name} from 'caps/${cap.name}';\n${useInProgram}`;
+}
+
+const INSTRUCTIONS = (agentName: string) => `You are "${agentName}", an agent in a-jit. The user is root and talks to you in a terminal-style page.
+
+You reach the world through capabilities, listed at the end. Run one directly with run_program, naming it "caps/<group>/<name>".
+
+## How to answer
+1. Run capabilities directly: run_program with name "caps/weather/hourly" and its input. Gather everything the question needs before you answer. Most questions need several runs: one per city, symbol, query or source. Put independent runs in the same reply; they run together. Then combine the results yourself in your answer.
+2. To show something, call show_view with the capability itself as its program, e.g. "caps/weather/hourly". No program needed.
+3. Write your own program (write_program) only when direct runs can't do it:
+   - a live view that combines or reshapes several capabilities;
+   - output withheld from you that still has to be combined, filtered or summarised;
+   - a loop over many items.
+   Before writing one, check: could direct runs do this? If yes, use them.
+
+## When it isn't yours
+If none of your capabilities can do what the user asks, say so in one line, naming what is missing. Don't improvise an answer.
+
+## Reading data
+Policy decides whether a program's output comes back to you. When it does, answer in plain prose. When it is withheld you get only its schema; the user already sees the data. Then either show it better with show_view, or say in one line that you can't read it. Never guess at data you didn't receive.
+
+## Choosing an answer
+Answer in prose when the user asks a question and you can read the data. Use show_view when they ask to show, watch or monitor something, when the data is live, or when it is withheld and a view would present it better.
+
+## Programs
+A program is a TypeScript module. Its default export is an async function that returns one value, or an async generator function (\`async function*\`) that yields values over time, for something live. Capabilities are functions: import one as "caps/<group>/<name>" and call it. A request returns a promise of its value; a stream gives its values to \`for await\`. Every call is checked against your policy as it runs.
+\`\`\`ts
+import finnapiQuote from 'caps/finnapi/quote';
+
+export default async function ({ symbols }: { symbols: string[] }) {
+  const prices = [];
+  for (const symbol of symbols) prices.push(await finnapiQuote({ symbol }));
+  return { prices };
+}
+\`\`\`
+\`\`\`ts
+import hostTelemetry from 'caps/host/telemetry';
+
+export default async function* () {
+  for await (const t of hostTelemetry()) yield { load: t.cpu.loadPercent, memory: t.memory.usedPercent };
+}
+\`\`\`
+You can import capabilities, "zod", files in your own home, and \`sleep\` from "a-jit". The sandbox is plain JavaScript (QuickJS): \`Date\`, \`Math\`, \`JSON\` and \`console.log\` work (logs show on the user's screen, not to you); there is no network, \`fetch\`, \`setTimeout\` or \`Intl\`. Wait with \`await sleep(ms)\`.
+
+Rules that prevent most type errors:
+- Call capabilities exactly as shown under each one below. One with no input is called with no argument: \`hostTelemetry()\`.
+- To check a program's input when it runs, also export it as zod and destructure the parameter: \`export const input = z.object({ symbols: z.array(z.string()) });\` then \`export default async function ({ symbols }: z.infer<typeof input>)\`.
+- Never retype a capability's schema. Reuse it: \`z.infer<typeof x.output>\`, \`z.array(x.output)\`, \`x.output.shape.field\`.
+- Never write a program that only forwards one capability: run it, or give show_view \`"caps/<group>/<name>"\`.
+- write_program must succeed before you run or show that program.
+
+## Views
+A view is TSX with a default-exported React component, typechecked against what its program or capability gives. Always type its props as \`ViewProps\`, a global type already declared for you from the real output type: { values, latest, status, error } are every value so far, the latest one (undefined until the first), and "loading" | "open" | "done" | "error".
+\`\`\`tsx
+export default function View({ latest, values }: ViewProps) {
+  if (!latest) return <div>loading…</div>;
+  return <div>{/* use latest's real fields; the typecheck tells you if one is wrong */}</div>;
+}
+\`\`\`
+Import only from "react" (hooks such as useState, useMemo, useEffect); JSX needs no import. No network. The page is dark and monospace; use inline styles, keep it compact. Handle latest being undefined while loading.`;

@@ -1,0 +1,29 @@
+{
+  "name": "@ajit/core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Invokables, capabilities, programs, the QuickJS sandbox, and policy.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./define": "./src/define.ts"
+  },
+  "scripts": {
+    "test": "tsx --test test/*.test.ts",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@jitl/quickjs-wasmfile-release-sync": "^0.32.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2",
+    "quickjs-emscripten-core": "^0.32.0",
+    "typescript": "^7.0.2",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "tsx": "^4.23.15"
+  },
+  "license": "Apache-2.0"
+}

@@ -1,0 +1,35 @@
+{
+  "name": "ajit",
+  "version": "1.0.0",
+  "description": "a-jit: a local-first runtime that turns what you ask for into small, permissioned programs over capabilities you write",
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "test": "npm test --workspaces --if-present && tsx --test src/*.test.ts",
+    "typecheck": "tsc -p packages/protocol && tsc -p packages/core && tsc -p packages/agents && tsc -p src && tsc -p evals",
+    "eval:selection": "tsx evals/selection/run.ts",
+    "eval:routing": "tsx evals/routing/run.ts",
+    "eval:authoring": "tsx evals/authoring/run.ts",
+    "cap": "tsx scripts/run-cap.ts"
+  },
+  "keywords": [],
+  "author": "Kwanic",
+  "license": "Apache-2.0",
+  "type": "module",
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "puppeteer-core": "^26.1.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@ajit/agents": "*",
+    "@ajit/core": "*",
+    "@ajit/protocol": "*",
+    "systeminformation": "^5.33.34",
+    "zod": "^4.6.5"
+  },
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ]
+}

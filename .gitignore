@@ -1,0 +1,12 @@
+/dist
+/node_modules
+/.proto-home
+/.env
+
+# Your own capabilities stay local; the evals ship their own (evals/caps).
+/caps
+# Raw eval runs; README.md summarizes them.
+/evals/results
+# Local tooling
+/.claude
+/.devcontainer

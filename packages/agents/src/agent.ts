@@ -1,0 +1,329 @@
+import { PROGRAM_NAME, checkView, newTaint, saveProgram, type Agent, type Choice, type Runtime, type Taint } from '@ajit/core';
+import { stamped, systemClock, type Clock } from './clock.ts';
+import { systemPrompt } from './prompt.ts';
+import { compileView } from './views.ts';
+
+// One agent's conversation: a model, four tools, and a prompt that says what
+// it can reach. Its output can only reach it through run_program.
+
+/** Where an agent's turn shows up for the user. The app decides how it looks. */
+export type Surface = {
+  /** A line the agent or the system says. */
+  say(who: string, text: string): void;
+  /** What the agent is doing, with optional detail. */
+  note(who: string, text: string, detail?: string): void;
+  busy(who: string, busy: boolean): void;
+  /** The agent's own question. Resolves with a choice's id, or the typed answer. */
+  ask(who: string, question: string, choices: Choice[]): Promise<string>;
+  /** Shows a compiled view fed by `values` until it ends or the user stops it. Returns the view's id. */
+  startView(who: string, title: string, html: string, values: (signal: AbortSignal) => AsyncIterable<unknown>): string;
+};
+
+/**
+ * `raw` is the provider's own tool call, kept untouched and sent back as it
+ * came: providers attach fields a-jit doesn't know (Gemini's thought_signature).
+ */
+export type ToolCall = { id: string; name: string; arguments: string; raw?: unknown };
+export type Message =
+  | { role: 'system' | 'user'; content: string }
+  | { role: 'assistant'; content: string | null; tool_calls?: ToolCall[] }
+  | { role: 'tool'; tool_call_id: string; content: string };
+
+/** `usage`: tokens the call used, when the endpoint says. Only evals read it. */
+export type Reply = { content: string | null; tool_calls?: ToolCall[]; usage?: { prompt: number; completion: number } };
+export type ToolSpec = { name: string; description: string; parameters: Record<string, unknown> };
+/** Per-call settings, for small side requests such as routing. Agents' own turns use the defaults. */
+export type CallOptions = { reasoning?: 'none' | 'low' | 'medium' | 'high'; maxTokens?: number; temperature?: number };
+export type Model = { complete(agent: Agent, messages: Message[], tools: ToolSpec[], options?: CallOptions): Promise<Reply> };
+
+const MAX_STEPS = 16;
+
+/** What run_program and show_view take: a program's name, or a capability as "caps/<group>/<name>". */
+const TARGET = /^(caps\/[\w-]+\/[\w-]+|[a-z][a-z0-9-]{0,40})$/;
+
+/** How a target is named to the user: a capability as itself, a program as its file. */
+function label(target: string): string {
+  if (target.startsWith('caps/')) {
+    return target;
+  }
+  return `~/${target}.ts`;
+}
+
+function errorMessage(err: unknown): string {
+  if (err instanceof Error) {
+    return err.message;
+  }
+  return String(err);
+}
+
+export const TOOLS: ToolSpec[] = [
+  {
+    name: 'write_program',
+    description: 'Save a program in your home and typecheck it. Returns ok, or the type errors to fix.',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Lowercase letters, digits and "-". Reusing a name replaces it.' },
+        source: { type: 'string', description: 'The whole TypeScript file.' },
+      },
+      required: ['name', 'source'],
+    },
+  },
+  {
+    name: 'run_program',
+    description:
+'Run a capability directly, as "caps/<group>/<name>", or one of your programs. Call it several times in one reply to gather data for several inputs or sources; the runs happen together. The user always sees the output. You get it only if your policy lets you read it; otherwise you get its schema. A stream is collected for a few seconds.',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'A program name, or a capability such as "caps/nas/telemetry".' },
+        input: { description: 'Matches its input schema. Omit if it has none.' },
+      },
+      required: ['name'],
+    },
+  },
+  {
+    name: 'show_view',
+    description:
+      'Show the user a live view: a React component fed by one of your programs, or by a capability directly. It runs until that ends. You never see what it shows.',
+    parameters: {
+      type: 'object',
+      properties: {
+        program: { type: 'string', description: 'A program name, or a capability such as "caps/nas/telemetry".' },
+        input: {},
+        title: { type: 'string' },
+        source: { type: 'string', description: 'TSX with a default-exported component.' },
+      },
+      required: ['program', 'title', 'source'],
+    },
+  },
+  {
+    name: 'ask',
+    description: 'Ask the user a question. Give choices for a multiple-choice question, or none for a free answer. Use only when you must.',
+    parameters: {
+      type: 'object',
+      properties: { question: { type: 'string' }, choices: { type: 'array', items: { type: 'string' } } },
+      required: ['question'],
+    },
+  },
+];
+
+/** Runs one user message through the agent until it answers in text. */
+export async function converse(
+  runtime: Runtime,
+  surface: Surface,
+  model: Model,
+  agent: Agent,
+  history: Message[],
+  text: string,
+  clock: Clock = systemClock,
+) {
+  history[0] = { role: 'system', content: await systemPrompt(runtime, agent) };
+  history.push({ role: 'user', content: stamped(text, clock) });
+  surface.busy(agent.name, true);
+  try {
+    for (let step = 0; step < MAX_STEPS; step++) {
+      const reply = await model.complete(agent, history, TOOLS);
+      const toolCalls = reply.tool_calls ?? [];
+
+      const assistantMessage: Message = { role: 'assistant', content: reply.content };
+      if (toolCalls.length > 0) {
+        assistantMessage.tool_calls = toolCalls;
+      }
+      history.push(assistantMessage);
+
+      const replyText = reply.content?.trim();
+      if (replyText) {
+        surface.say(agent.name, replyText);
+      }
+      if (toolCalls.length === 0) {
+        return;
+      }
+
+      // Calls in one reply run together, like independent tool calls anywhere.
+      const results = await Promise.all(toolCalls.map((call) => runTool(runtime, surface, agent, call)));
+      toolCalls.forEach((call, index) => {
+        history.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(results[index]) });
+      });
+    }
+    surface.say('system', `${agent.name} stopped after ${MAX_STEPS} steps.`);
+  } catch (err) {
+    surface.say('system', `${agent.name} failed: ${errorMessage(err)}`);
+  } finally {
+    surface.busy(agent.name, false);
+  }
+}
+
+type Note = (text: string, detail?: string) => void;
+
+async function runTool(runtime: Runtime, surface: Surface, agent: Agent, call: ToolCall): Promise<unknown> {
+  let args: Record<string, any> = {};
+  try {
+    if (call.arguments.trim()) {
+      args = JSON.parse(call.arguments);
+    }
+  } catch {
+    return { error: 'Arguments are not valid JSON.' };
+  }
+  const note: Note = (text, detail) => {
+    surface.note(agent.name, text, detail);
+  };
+
+  try {
+    switch (call.name) {
+      case 'write_program':
+        return await writeProgram(agent, args, note);
+      case 'run_program':
+        return await runProgram(runtime, agent, args, note);
+      case 'show_view':
+        return await showView(runtime, surface, agent, args, note);
+      case 'ask':
+        return await askUser(surface, agent, args);
+      default:
+        return { error: `Unknown tool "${call.name}".` };
+    }
+  } catch (err) {
+    const message = errorMessage(err);
+    note(`${call.name} failed`, message);
+    return { error: message };
+  }
+}
+
+async function writeProgram(agent: Agent, args: Record<string, any>, note: Note) {
+  const name = String(args.name ?? '');
+  if (!PROGRAM_NAME.test(name)) {
+    return { error: 'Invalid name: use lowercase letters, digits and "-".' };
+  }
+  const source = String(args.source ?? '');
+  const result = await saveProgram(agent.name, agent.groups, name, source);
+  if (result.ok) {
+    note(`wrote ~/${name}.ts`, source);
+  } else {
+    note(`~/${name}.ts has type errors`, result.errors);
+  }
+  return result;
+}
+
+async function runProgram(runtime: Runtime, agent: Agent, args: Record<string, any>, note: Note) {
+  const name = String(args.name ?? '');
+  if (!TARGET.test(name)) {
+    return { error: 'Invalid name: give a program name or "caps/<group>/<name>".' };
+  }
+  return await runTarget(runtime, agent, name, args.input, note);
+}
+
+async function showView(runtime: Runtime, surface: Surface, agent: Agent, args: Record<string, any>, note: Note) {
+  const program = String(args.program ?? '');
+  if (!TARGET.test(program)) {
+    return { error: 'Invalid program: give a program name or "caps/<group>/<name>".' };
+  }
+  const source = String(args.source ?? '');
+
+  const checked = await checkView(agent.name, agent.groups, program, source);
+  if (!checked.ok) {
+    note('view has type errors', checked.errors);
+    return checked;
+  }
+  const compiled = await compileView(source);
+  if (!compiled.ok) {
+    note('view failed to compile', compiled.errors);
+    return compiled;
+  }
+
+  // The view runs the program itself, with its own taint: nothing it shows comes back here.
+  const input = args.input;
+  const title = String(args.title ?? program);
+  const valuesFor = (signal: AbortSignal) => {
+    return runtime.run({ who: agent.name, owner: agent.name, name: program, input, signal, taint: newTaint() });
+  };
+  const id = surface.startView(agent.name, title, compiled.html, valuesFor);
+  return { ok: true, id };
+}
+
+async function askUser(surface: Surface, agent: Agent, args: Record<string, any>) {
+  let choiceLabels: string[] = [];
+  if (Array.isArray(args.choices)) {
+    choiceLabels = args.choices.map(String);
+  }
+  const choices: Choice[] = choiceLabels.map((choiceLabel, index) => ({ id: `c${index}`, label: choiceLabel }));
+  const answer = await surface.ask(agent.name, String(args.question ?? ''), choices);
+
+  // A chosen option comes back as its id ("c2"); a typed answer comes back as itself.
+  const chosenIndex = Number(answer.slice(1));
+  const chosenLabel = choiceLabels[chosenIndex];
+  return { answer: chosenLabel ?? answer };
+}
+
+/**
+ * How long a run may take. Something that gives one value is waited for, up
+ * to a minute (the most `sleep` allows), since its answer may take time, such
+ * as averaging the next five readings. A stream is sampled: what arrives in
+ * the first seconds.
+ */
+const LIMIT = { one: 60_000, many: 4_000 };
+
+/**
+ * Runs a program or capability and turns how it ended into the tool result
+ * the agent gets:
+ *   - failed: the error, or, if the run read data this agent may not read, a
+ *     notice instead (the error could carry that data);
+ *   - timed out with nothing: a notice that nothing arrived;
+ *   - otherwise: the values, if policy lets the agent read them, or else
+ *     their schema and a note that the user sees them.
+ */
+async function runTarget(runtime: Runtime, agent: Agent, name: string, input: unknown, note: Note) {
+  note(`running ${label(name)}`);
+  const run = await runtime.collect({ who: agent.name, owner: agent.name, name, input, maxValues: 10, limit: LIMIT });
+  const seconds = run.limit / 1000;
+  const { ending } = run;
+
+  if (ending.kind === 'failed') {
+    return failedResult(runtime, agent, name, run.taint, ending.error, note);
+  }
+  if (ending.kind === 'timed-out' && run.values.length === 0) {
+    return { timedOut: true, error: `No value arrived within ${seconds} s. It may be slow or stuck; nothing was read.` };
+  }
+
+  let output: unknown = run.values;
+  if (run.values.length === 1) {
+    output = run.values[0];
+  }
+
+  let cutShort = {};
+  if (ending.kind === 'timed-out') {
+    cutShort = { timedOut: true, note: `Stopped after ${seconds} s: these are the values so far.` };
+  }
+
+  const mayRead = await runtime.mayRead(agent.name, output, run.taint, label(name));
+  if (mayRead) {
+    return { output, ...cutShort };
+  }
+
+  let reason = 'Your policy withholds it.';
+  if (run.taint.sensitive) {
+    reason = 'It derives from sensitive data.';
+  }
+  return {
+    ...cutShort,
+    withheld: true,
+    reason,
+    shownToUser: true,
+    schema: run.schema || 'It declares no schemas: its output is whatever your code returns.',
+    next: 'You cannot read this. To combine or reshape it anyway, write a program; to present it, use show_view.',
+  };
+}
+
+/** Errors must not carry values: a program can build one from data this agent may not read. */
+function failedResult(runtime: Runtime, agent: Agent, name: string, taint: Taint, error: unknown, note: Note) {
+  if (runtime.readable(agent.name, taint)) {
+    throw error;
+  }
+  note(`${label(name)} failed`, errorMessage(error));
+  const result: Record<string, unknown> = {
+    error: 'It failed after reading data you cannot read, so the message was shown only to the user.',
+  };
+  if (taint.declined.length > 0) {
+    result.declined = taint.declined;
+  }
+  return result;
+}

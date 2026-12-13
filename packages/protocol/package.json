@@ -1,0 +1,14 @@
+{
+  "name": "@ajit/protocol",
+  "version": "0.1.0",
+  "private": true,
+  "description": "What the page and the server say to each other. Types only.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "license": "Apache-2.0"
+}
