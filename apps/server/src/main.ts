@@ -13,14 +13,16 @@ import { Terminal } from './terminal.ts';
 // Wires a-jit together: the kernel, the terminal it reports to, the agents'
 // conversations, the shell, and the HTTP server that carries the page.
 
+// apps/server/src → the repository root.
+const PROJECT = join(import.meta.dirname, '..', '..', '..');
+
+// The root's .env, wherever the server is started from: `npm start` runs it
+// in apps/server.
 try {
-  loadEnvFile();
+  loadEnvFile(join(PROJECT, '.env'));
 } catch {
   // No .env file: settings come from the environment alone.
 }
-
-// apps/server/src → the repository root.
-const PROJECT = join(import.meta.dirname, '..', '..', '..');
 const port = Number(process.env.AJIT_PROTO_PORT || 4321);
 const capsSource = capabilitiesDir();
 // One home directory per port, so two servers can't wipe each other's programs.
