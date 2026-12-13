@@ -62,10 +62,17 @@ const MEASURE = `(() => {
     if (node.parentElement && node.parentElement.closest('style, script')) continue;
     parts.push(node.textContent || '');
   }
-  // "r,g,b", or undefined for no colour or a transparent one.
+  // "r,g,b", or undefined for no colour or a transparent one. Any CSS colour
+  // (Tailwind's are oklch) is painted on one pixel and read back as RGB.
+  const pixel = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
   const colorOf = (css) => {
-    const m = /rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?/.exec(css || '');
-    return m && m[4] !== '0' ? m[1] + ',' + m[2] + ',' + m[3] : undefined;
+    if (!css || css === 'none' || css === 'transparent') return undefined;
+    pixel.clearRect(0, 0, 1, 1);
+    pixel.fillStyle = '#000';
+    pixel.fillStyle = css;
+    pixel.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = pixel.getImageData(0, 0, 1, 1).data;
+    return a === 0 ? undefined : r + ',' + g + ',' + b;
   };
   const marks = [];
   for (const svg of root.querySelectorAll('svg')) {

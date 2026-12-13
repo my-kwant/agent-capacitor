@@ -197,7 +197,8 @@ export const TASKS: Task[] = [
     messages: ['Make a dashboard of my computer: CPU, memory and swap usage as bars, and the CPU load over time as a line.'],
     check: (e) =>
       first(
-        viewShows(e, /53\.7|54\s*%/),
+        // Memory in use, as a share or in GiB.
+        viewShows(e, /53\.7|54\s*%|16\.1/),
         varyingLines(marksOf(e), 3).length ? undefined : 'no line of the CPU load over time',
         barsFollow(marksOf(e), 3) ? undefined : "no bars that follow CPU, memory and swap",
       ),
