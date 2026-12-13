@@ -227,8 +227,9 @@ Next, roughly in order (see [design.md](design.md)):
 |---|---|
 | `packages/core` | The kernel: the capability contract, registry, programs, QuickJS sandbox, runtime, policy and taint |
 | `packages/agents` | The agent loop and its tools, the router, an OpenAI-compatible client, view compilation |
-| `packages/protocol` | What the page and server exchange (types only) |
-| `src/` | The app: terminal page, shell, conversations, HTTP, voice, scripted model ([src/README.md](src/README.md)) |
+| `packages/protocol` | What the page and server exchange, as zod schemas |
+| `apps/server` | The app's server: shell, conversations, terminal, HTTP (Hono), scripted model ([apps/README.md](apps/README.md)) |
+| `apps/web` | The page: Preact components, markdown replies, live views, voice (Silero VAD) |
 | `evals/` | The three evals and their fixed capabilities |
 | `scripts/run-cap.ts` | Runs one capability on its own |
 

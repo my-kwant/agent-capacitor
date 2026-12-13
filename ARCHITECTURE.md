@@ -20,7 +20,7 @@ never reads.
 ## Request flow
 
 ```
-page.html ──POST /input──▶ http.ts ──▶ commands.ts Shell
+page (apps/web) ──POST /input──▶ http.ts ──▶ commands.ts Shell
     ▲                                   ├─ a command (create agent, ls, run, …) → handled here
     │ SSE /events                       ├─ @agent text → conversations.send → that agent's queue
     │                                   └─ anything else → conversations.route → router route()
@@ -73,9 +73,11 @@ Agents, `@ajit/agents` (`packages/agents/src/`):
 | `views.ts` | Bundles agent TSX with Preact 11 into a CSP-locked `srcdoc` iframe (`default-src 'none'`). Values arrive by `postMessage`. |
 
 `@ajit/protocol` (`packages/protocol/src/index.ts`) holds `PageEvent` and the
-request bodies the page and server exchange. Types only.
+request bodies the page and server exchange, as zod schemas (`zod/mini`, so the
+page bundles only what it uses). The server parses every body with them, and
+the page every event.
 
-The app (`src/`):
+The server (`apps/server/src/`, `@ajit/server`):
 
 | File | Role |
 |---|---|
@@ -83,11 +85,22 @@ The app (`src/`):
 | `terminal.ts` | `Terminal`: the event log every page replays, prompts (spoken answers refused where a key is needed), live views. Implements `Surface`, and `RuntimeUi` as `terminal.runtimeUi`, whose prompts alone come from "system". Agent names that could pass for it are reserved. |
 | `conversations.ts` | Routing without `@`, follow-ups to the last agent, and one queue per agent. |
 | `commands.ts` | `Shell`: the commands, and spoken lines, which are always messages. |
-| `http.ts` | `/`, `/events` SSE, `/input`, `/answer`, `/transcribe`. Decides nothing, except which requests come from its own page: `checkRequest` refuses a `Host` other than `127.0.0.1` or `localhost` on its port (DNS rebinding), and a POST without its own `Origin` or without its endpoint's content type (`application/json`, or `audio/wav` for speech), so another web page can't send commands or answer prompts. `AJIT_ALLOWED_HOSTS` adds `host:port` names, e.g. a forwarded port. |
-| `scripted.ts` | A scripted model with canned flows and a word-matching router, for running without one. |
-| `page.html` | The terminal page: log, JSON tree, prompts (digit keys answer the oldest open one; the rest are marked waiting), views, and the microphone. |
-| `markdown.js` | Parses the markdown agents reply in (paragraphs, headings, lists, tables, fences, bold, italic, code) into plain data; the page builds elements from it with `textContent` only. Links show their address as text and are never clickable, so a reply can't carry data to another host on a click. A classic script, since lines render before modules load. |
-| `voice.js` | Spoken input with no DOM: the pause rules, matching a spoken answer to a prompt, WAV encoding. |
+| `http.ts` | Hono on `@hono/node-server`: the page's files, `/events` SSE, `/input`, `/answer`, `/transcribe`. A body that doesn't parse gets 400. Decides nothing, except which requests come from its own page: `checkRequest` refuses a `Host` other than `127.0.0.1` or `localhost` on its port (DNS rebinding), and a POST without its own `Origin` or without its endpoint's content type (`application/json`, or `audio/wav` for speech), so another web page can't send commands or answer prompts. `AJIT_ALLOWED_HOSTS` adds `host:port` names, e.g. a forwarded port. |
+| `demo/scripted.ts` | A scripted model with canned flows and a word-matching router, for running without one. Exported as `@ajit/server/demo` for the authoring eval. |
+
+The page (`apps/web/src/`, `@ajit/web`): components written against React's
+API and run on Preact through `preact/compat`, as agents' views are. esbuild
+bundles them when the server first serves the page; there is no build step.
+
+| File | Role |
+|---|---|
+| `build.ts` | Bundles the page, splitting the voice code into a chunk loaded only when the microphone is turned on, and lists every file the server may serve. Nothing else on disk is reachable. |
+| `log.ts` | A pure reducer from server events to log entries, and the queue of open prompts (digit keys answer the oldest; the rest are marked waiting). |
+| `components/` | The log, the JSON tree, prompts, views and the command line. |
+| `components/AgentText.tsx` | Agents' replies, through react-markdown with remark-gfm for tables. Raw HTML shows as text. Links show their address as text and are never clickable, so a reply can't carry data to another host on a click. |
+| `views.ts` | Holds a view's values until its sandboxed frame has loaded, then posts them in. |
+| `voice/rules.ts` | Spoken input with no DOM: the pause rules, matching a spoken answer to a prompt, WAV encoding. |
+| `voice/microphone.ts` | Silero VAD (`@ricky0123/vad-web`) judges each 32 ms frame; the frames go through the pause rules. |
 
 ## How a message is answered
 
@@ -126,13 +139,15 @@ The app (`src/`):
 
 ## Speaking
 
-Ctrl+Space (or the `○ mic` button) turns listening on and off. Audio is
-recorded in the page, encoded as 16 kHz WAV, and sent to `/transcribe`, which
+Ctrl+Space (or the `○ mic` button) turns listening on and off. Silero VAD
+runs in the page (ONNX in WebAssembly) and says how likely each 32 ms frame is
+to be speech: above 0.5 starts speech, and it goes on while above 0.35. Audio
+is recorded in the page, encoded as 16 kHz WAV, and sent to `/transcribe`, which
 forwards it to a local Whisper server: `AJIT_STT_URL`, default whisper.cpp's
 `http://127.0.0.1:8178/inference`. Any OpenAI-compatible
 `/v1/audio/transcriptions` works too. Audio never goes further.
 
-The pause rules (`voice.js` `RULES`):
+The pause rules (`apps/web/src/voice/rules.ts` `RULES`):
 
 | Rule | Value |
 |---|---|
@@ -359,8 +374,9 @@ An npm workspace, since 2026-12-12:
 |---|---|
 | `packages/core` (`@ajit/core`) | The kernel: invokables, capabilities, programs, the sandbox, and `Runtime`. No HTTP, no UI, no models. `configure({ caps, homes })` sets its two directories. Its tests check the guarantees: approvals wait for the user, derived data keeps its taint, private data leaving the network asks, imports stay in the home, time limits hold. |
 | `packages/agents` (`@ajit/agents`) | The agent loop and tools, routing, the OpenAI-compatible model, compiling views. Tests: errors are redacted, the router says why it failed. |
-| `packages/protocol` (`@ajit/protocol`) | What the page and server exchange. Types only. |
-| `src/` | The app: terminal, conversations, shell, HTTP, page, voice, scripted model. Tests: the terminal's prompts and replay. |
+| `packages/protocol` (`@ajit/protocol`) | What the page and server exchange, as zod schemas. |
+| `apps/server` (`@ajit/server`) | The app's server: terminal, conversations, shell, HTTP, scripted model. Tests: the terminal's prompts and replay, request checks, the event stream. |
+| `apps/web` (`@ajit/web`) | The page: log, prompts, views, markdown, voice. Tests: the log reducer, markdown rendering, the voice rules. |
 | `caps/` | The developer's capabilities. They import `@ajit/core/define`. |
 | `evals/` | Selection and routing evals. |
 
@@ -377,7 +393,7 @@ Fixed on 2026-12-12: any web page the user opened could POST commands and
 answers to the server (a `no-cors` `text/plain` fetch needs no preflight, and
 prompt ids are sequential), and DNS rebinding could read `/events`, withheld
 data included. `checkRequest` in `http.ts` now refuses those; tests in
-`src/http.test.ts`.
+`apps/server/test/http.test.ts`.
 
 Still open:
 - A stream that calls a mutating or external capability in a loop prompts every

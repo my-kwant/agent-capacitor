@@ -20,7 +20,7 @@ npm test
 ```
 
 Both must pass. Add a test for a bug you fix, beside the code it covers
-(`packages/*/test/`, `src/*.test.ts`).
+(`packages/*/test/`, `apps/*/test/`).
 
 If a change touches what an agent sees (the system prompt, the tools, the
 capability contract, how views or programs are checked), run the evals

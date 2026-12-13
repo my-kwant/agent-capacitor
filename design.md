@@ -1,7 +1,7 @@
 # a-jit design
 
 Status: agreed direction, 2026-12-11, revised 2026-12-12. A working slice is
-built in `packages/` and `src/`; [ARCHITECTURE.md](ARCHITECTURE.md) says what,
+built in `packages/` and `apps/`; [ARCHITECTURE.md](ARCHITECTURE.md) says what,
 and how it measured. Where the two differ, [Decisions since](#decisions-since)
 and [Decisions, 2026-12-12](#decisions-2026-12-12) record which way it went.
 Items marked **proposed** were suggested in discussion and not yet confirmed.
