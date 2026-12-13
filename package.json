@@ -12,7 +12,7 @@
     "cap": "tsx scripts/run-cap.ts"
   },
   "keywords": [],
-  "author": "Kwanic",
+  "author": "my-kwant",
   "license": "Apache-2.0",
   "type": "module",
   "devDependencies": {
