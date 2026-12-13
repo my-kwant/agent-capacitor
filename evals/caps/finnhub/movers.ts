@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import { request } from '@ajit/core/define';
+import { capability } from '@ajit/core/define';
 import { MOVERS } from '../_data.ts';
 
-export default request({
+export default capability({
   description: "Today's biggest movers in the US market",
   external: false,
   input: z.object({ count: z.number().int().min(1).max(12).default(6) }),

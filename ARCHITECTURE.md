@@ -53,13 +53,14 @@ The kernel, `@ajit/core` (`packages/core/src/`):
 
 | File | Role |
 |---|---|
-| `define.ts` | The one contract: `request` / `stream` / `event` → `Invokable`. `description` and `output` are optional for programs; without `output`, the type comes from `run`. It also declares (types only) `call`, `values`, `sleep` and `OutputOf<T>`. |
-| `invoke.ts` | Host side: turns any invokable into an `AsyncGenerator`. It parses input before `run` and each value after. |
-| `registry.ts` | Loads `caps/<group>/<name>.ts` and prints its `input`/`output` as zod source from the schemas themselves (`zod-source.ts`), however they were written or composed. `capModule` builds the stub a program imports in the sandbox from that same source, so what the agent reads is what a program gets. |
+| `define.ts` | The one contract: `capability()` → `Invokable` (`request`, `stream` and `event` are kept as aliases). Whether it gives one value or many follows from what `run` returns: a promise gives one; an async iterable or anything with `subscribe` (an RxJS Observable) gives many. `description` and `output` are optional for programs; without `output`, the type comes from `run`. It also declares (types only) `call`, `values`, `sleep`, `OutputOf<T>` and `CapFn<T>`, whose shape follows `run`'s return type. |
+| `invoke.ts` | Runs any invokable as an `AsyncGenerator`, on the host and inside the sandbox (it has no dependencies). Parses input before `run` and each value after, and reports one-or-many as soon as `run` returns. |
+| `streams.ts` | Host only: capabilities as RxJS Observables. `SharedRuns` gives one run per capability and input to everyone reading it, for capabilities with no `effect`; a late reader gets the latest value first, and the run stops when its last reader leaves. |
+| `registry.ts` | Loads `caps/<group>/<name>.ts`, decides from `run` whether it gives many values (`async` gives one; anything else must return an async iterable or Observable), and prints its `input`/`output` as zod source from the schemas themselves (`zod-source.ts`), however they were written or composed. `capModule` builds the stub a program imports in the sandbox from that same source, so what the agent reads is what a program gets. |
 | `zod-source.ts` | Prints a zod schema as zod from its definition. Kinds it can't print show as `z.unknown() /* kind */`; `.refine`/`.transform` don't print, but the host still enforces them. Code comments don't reach the agent: `.describe()` does. |
 | `programs.ts` | Writes a program to the agent's home, writes a per-program tsconfig whose `paths` map only granted groups, runs `tsc` (about 130 ms), adds hints to common errors, and records broken programs. `checkView` typechecks a view against the real output type of what feeds it. Bundles programs with esbuild, allowing imports only from `a-jit`, `zod`, `caps/*` and the home. |
 | `sandbox/quickjs.ts` | QuickJS: 128 MiB of memory, a 2 s CPU slice per entry. `Date` and `Math.random` work. Host functions (`open`, `next`, `close`, `sleep` up to 60 s, `log`) are passed in as one object, never put on `globalThis`. |
-| `sandbox/runtime.ts` | `a-jit` as seen inside QuickJS: the same factories, `call` / `values` / `sleep`, `console.log` forwarded to the user, and `start()`, which the host drives through the bundle's CJS exports. |
+| `sandbox/runtime.ts` | `a-jit` as seen inside QuickJS: the same factories, `call` / `values` / `sleep`, `console.log` forwarded to the user, and `start()`, which the host drives through the bundle's CJS exports. A capability call gives a handle that is awaited for one value or iterated for many; the program's types say which. |
 | `runtime.ts` | `Runtime`: agents, policy and runs. `run`, `clear` (effect and exfiltration approvals), `mayRead` (read policy), `readable`, `collect` (time-limited, paused while the user is asked; given a limit for one value and one for many, it applies the one for what the run turns out to give, and returns the schemas the run declares). A program reports both from the sandbox when it starts. It reaches the user only through `RuntimeUi`: `ask`, `show`, `say`, `log`. `HEADLESS` is a user who refuses everything, for evals. |
 
 Agents, `@ajit/agents` (`packages/agents/src/`):
@@ -402,12 +403,6 @@ Still open:
 - `schemaParts` takes the first `input:` after `export default`, which an
   `output` containing a field named `input` would confuse.
 - `brave/news` throws without `BRAVE_SEARCH_API_KEY`; nothing makes headlines up.
-
-### Tidying
-
-- `invoke.ts` and `sandbox/runtime.ts` both normalize request/stream/event;
-  share one dependency-free module.
-
 
 ## Next
 

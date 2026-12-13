@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import { request } from '@ajit/core/define';
+import { capability } from '@ajit/core/define';
 import { SHARES } from '../_data.ts';
 
-export default request({
+export default capability({
   description: 'Shared folders on the NAS and how full each is',
   sensitive: true,
   external: false,

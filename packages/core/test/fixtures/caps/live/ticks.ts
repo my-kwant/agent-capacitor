@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { stream } from '@ajit/core/define';
+import { capability } from '@ajit/core/define';
 
-export default stream({
+export default capability({
   description: 'Counts up, every 10 ms',
   external: false,
   output: z.object({ n: z.number() }),

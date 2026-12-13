@@ -1,6 +1,9 @@
 import { Observable, ReplaySubject, finalize, share } from 'rxjs';
 import type { Invokable } from './define.ts';
+import type { Capability } from './registry.ts';
 import { invoke } from './invoke.ts';
+
+export { valuesOf } from './invoke.ts';
 
 // Capabilities as Observables, on the host only: the sandbox bundles invoke.ts
 // and never sees RxJS.
@@ -11,15 +14,18 @@ import { invoke } from './invoke.ts';
 //   2. `SharedRuns` hands out one shared run per capability and input, for
 //      capabilities that change nothing. Three agents watching the same
 //      telemetry cause one poll; the last to leave stops it.
-//   3. `valuesOf` turns an Observable back into the async iterable the
+//   3. `valuesOf` (in invoke.ts) turns it back into the async iterable the
 //      runtime and the sandbox consume, unsubscribing when its signal aborts.
 
-/** Runs `invokable` once per subscriber. Unsubscribing aborts the run. */
-export function observe(invokable: Invokable, input: unknown): Observable<unknown> {
+/**
+ * Runs `invokable` once per subscriber. Unsubscribing aborts the run. With
+ * `expectMany`, a run that gives one value fails (see invoke).
+ */
+export function observe(invokable: Invokable, input: unknown, expectMany?: boolean): Observable<unknown> {
   return new Observable<unknown>((subscriber) => {
     const controller = new AbortController();
     const pump = async () => {
-      for await (const value of invoke(invokable, input, controller.signal)) {
+      for await (const value of invoke(invokable, input, controller.signal, undefined, expectMany)) {
         subscriber.next(value);
       }
       subscriber.complete();
@@ -42,16 +48,17 @@ export class SharedRuns {
     return this.runs.size;
   }
 
-  open(name: string, invokable: Invokable, input: unknown): Observable<unknown> {
+  open(cap: Capability, input: unknown): Observable<unknown> {
+    const { name, invokable, many } = cap;
     const key = isShareable(invokable) ? keyOf(name, invokable, input) : undefined;
     if (key === undefined) {
-      return observe(invokable, input);
+      return observe(invokable, input, many);
     }
     const running = this.runs.get(key);
     if (running) {
       return running;
     }
-    const shared = observe(invokable, input).pipe(
+    const shared = observe(invokable, input, many).pipe(
       finalize(() => this.runs.delete(key)),
       share({
         connector: () => new ReplaySubject<unknown>(1),
@@ -98,53 +105,4 @@ function stableJson(value: unknown): string {
     }
     return sorted;
   });
-}
-
-/**
- * The values of `source` as an async iterable. Leaving the loop or aborting
- * `signal` unsubscribes; an error from `source` is thrown from the loop.
- */
-export async function* valuesOf(source: Observable<unknown>, signal: AbortSignal): AsyncGenerator<unknown> {
-  if (signal.aborted) {
-    return;
-  }
-  type Event = { kind: 'value'; value: unknown } | { kind: 'done' } | { kind: 'failed'; error: unknown };
-  const queue: Event[] = [];
-  let wake: (() => void) | undefined;
-  const push = (event: Event) => {
-    queue.push(event);
-    wake?.();
-  };
-  const subscription = source.subscribe({
-    next: (value) => push({ kind: 'value', value }),
-    complete: () => push({ kind: 'done' }),
-    error: (error: unknown) => push({ kind: 'failed', error }),
-  });
-  // Let go of the run at once, even if whoever reads this never reads again.
-  const onAbort = () => {
-    subscription.unsubscribe();
-    push({ kind: 'done' });
-  };
-  signal.addEventListener('abort', onAbort, { once: true });
-
-  try {
-    while (true) {
-      const event = queue.shift();
-      if (!event) {
-        await new Promise<void>((resolve) => (wake = resolve));
-        wake = undefined;
-        continue;
-      }
-      if (event.kind === 'done') {
-        return;
-      }
-      if (event.kind === 'failed') {
-        throw event.error;
-      }
-      yield event.value;
-    }
-  } finally {
-    signal.removeEventListener('abort', onAbort);
-    subscription.unsubscribe();
-  }
 }

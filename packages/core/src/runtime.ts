@@ -192,7 +192,7 @@ export class Runtime {
       if (cap.invokable.sensitive) {
         taint.sensitive = true;
       }
-      return valuesOf(this.shared.open(cap.name, cap.invokable, capInput), signal);
+      return valuesOf(this.shared.open(cap, capInput), signal);
     };
 
     // A capability is an invokable too, so it runs without a program around it.
@@ -200,7 +200,7 @@ export class Runtime {
       const capName = name.slice(CAPABILITY_PREFIX.length);
       const cap = this.caps.get(capName);
       if (cap && onStart) {
-        onStart({ many: cap.invokable.type !== 'request', schema: cap.schemaSource });
+        onStart({ many: cap.many, schema: cap.schemaSource });
       }
       yield* await openCapability(capName, input);
       return;

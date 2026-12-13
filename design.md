@@ -79,8 +79,9 @@ type Invokable<I extends z.ZodType, O extends z.ZodType> = {
 };
 ```
 
-- Written with `request`, `stream` or `event`. These differ only in how values
-  are produced; all three return an invokable.
+- Written with `capability`. What `run` returns says how values are produced:
+  a promise gives one; an async iterable or an Observable gives many.
+  (`request`, `stream` and `event` remain as aliases.)
 - Everything is a stream. A request yields one value.
 - The runtime parses input before `run` and parses each yielded value after
   it, so `run` receives `z.output<I>` and yields `z.input<O>`.
@@ -94,8 +95,8 @@ An invokable in `/caps`. Its `run` is ordinary Node code.
 
 ### Program
 
-An invokable in an agent's home, written with the same `request`, `stream` or
-`event` as a capability. Its `run` calls other invokables. The differences are
+An invokable in an agent's home, written with the same `capability` (or as a
+plain function). Its `run` calls other invokables. The differences are
 where it lives and where it runs:
 
 - Typechecked against the real zod types by a language service that stays
@@ -518,7 +519,7 @@ capability runs or an agent wakes to act on it. Three cases have to work:
 A trigger is a **source** paired with a **sink**. The runtime subscribes to the
 source and hands each value it yields to the sink.
 
-A source is any `stream` or `event` invokable. Nothing new is needed to write
+A source is any invokable that gives many values. Nothing new is needed to write
 one, so the three cases are the same thing:
 
 | Case | Source |

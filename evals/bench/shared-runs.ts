@@ -35,7 +35,10 @@ const counters: Counters = ((globalThis as { __bench?: Counters }).__bench = { s
 
 const CAPS = join(ROOT, '.proto-home', 'bench-caps');
 const HOMES = join(ROOT, '.proto-home', 'bench-homes');
-const HEADER = `import { z } from 'zod';\nimport { request, stream } from '@ajit/core/define';\nconst counters = (globalThis as any).__bench;\n`;
+// The definers come from the checkout being measured, not from whichever
+// @ajit/core node_modules resolves to: the contract itself may differ.
+const DEFINE = join(ROOT, 'packages', 'core', 'src', 'define.ts');
+const HEADER = `import { z } from 'zod';\nimport { request, stream } from ${JSON.stringify(DEFINE)};\nconst counters = (globalThis as any).__bench;\n`;
 const CAP_SOURCES: Record<string, string> = {
   poll: `${HEADER}
 export default stream({

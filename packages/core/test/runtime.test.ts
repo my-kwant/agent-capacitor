@@ -321,3 +321,82 @@ describe('shared runs', () => {
     assert.equal(outside.taint.caps.size, 0);
   });
 });
+
+describe('inferred kinds', () => {
+  const counter = (name: string) => (globalThis as unknown as Record<string, { count: number } | undefined>)[name]?.count ?? 0;
+  const read = (name: string, maxValues: number) =>
+    runtime.collect({ who: agent.name, owner: agent.name, name: `caps/${name}`, maxValues, limit: 5000 });
+  /** Whether a run said it gives many values, as the time limit hears it. */
+  async function shapeOf(name: string): Promise<boolean | undefined> {
+    let many: boolean | undefined;
+    const controller = new AbortController();
+    const run = runtime.run({ who: ROOT, owner: agent.name, name, signal: controller.signal, taint: { caps: new Set(), sensitive: false, declined: [] }, onStart: (shape) => (many = shape.many) });
+    await run.next();
+    controller.abort();
+    await run.return(undefined);
+    return many;
+  }
+
+  test('the loader reads one or many from run: async gives one, anything else many', () => {
+    assert.equal(caps.get('secret/shares')!.many, false);
+    assert.equal(caps.get('live/ticks')!.many, true);
+    assert.equal(caps.get('live/quotes')!.many, true);
+    assert.equal(caps.get('live/alerts')!.many, true);
+    assert.equal(caps.get('live/mistaken')!.many, true);
+  });
+
+  test('a run returning an Observable gives its values, and leaving tears it down', async () => {
+    const run = await read('live/quotes', 3);
+    assert.deepEqual(run.values, [{ price: 100 }, { price: 101 }, { price: 102 }]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(counter('__quotesOpen'), 0);
+  });
+
+  test('event() still works, as an Observable underneath', async () => {
+    const run = await read('live/alerts', 2);
+    assert.deepEqual(run.values, [{ level: 'info' }, { level: 'warn' }]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(counter('__alertsOpen'), 0);
+  });
+
+  test('a plain run that returns a promise fails, saying to make it async', async () => {
+    const run = await read('live/mistaken', 1);
+    assert.equal(run.ending.kind, 'failed');
+    assert.match(String(failureOf(run)), /make run async/);
+  });
+
+  test('a program awaits a capability that gives one value and iterates one that gives many', async () => {
+    await program(
+      'both',
+      `import shares from 'caps/secret/shares';
+import quotes from 'caps/live/quotes';
+export default async function* () {
+  const { shares: list } = await shares();
+  for await (const quote of quotes()) { yield list.length + quote.price; }
+}`,
+    );
+    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'both', maxValues: 2 });
+    assert.deepEqual(run.values, [102, 103]);
+  });
+
+  test('awaiting a capability that gives many is a type error', async () => {
+    const result = await saveProgram(agent.name, agent.groups, 'wrong-await', `import quotes from 'caps/live/quotes';\nexport default async function () { return (await quotes()).price; }`);
+    assert.equal(result.ok, false);
+  });
+
+  test('a program made with capability() gives one value or many from what run returns', async () => {
+    await program('one', `import { capability } from 'a-jit';\nexport default capability({ run: async () => 7 });`);
+    await program('many', `import { capability } from 'a-jit';\nexport default capability({ run: async function* () { yield 1; yield 2; } });`);
+    assert.deepEqual((await runtime.collect({ who: ROOT, owner: agent.name, name: 'one' })).values, [7]);
+    assert.deepEqual((await runtime.collect({ who: ROOT, owner: agent.name, name: 'many', maxValues: 5 })).values, [1, 2]);
+    assert.equal(await shapeOf('one'), false);
+    assert.equal(await shapeOf('many'), true);
+  });
+
+  test('a plain-function program that returns a capability call streams it', async () => {
+    await program('relay', `import quotes from 'caps/live/quotes';\nexport default () => quotes();`);
+    assert.equal(await shapeOf('relay'), true);
+    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'relay', maxValues: 2 });
+    assert.deepEqual(run.values, [{ price: 100 }, { price: 101 }]);
+  });
+});

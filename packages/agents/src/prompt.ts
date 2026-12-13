@@ -26,8 +26,8 @@ Keep replies short.`;
 }
 
 function describeCapability(cap: Capability, listingStyle: Listing): string {
-  const { type, effect, sensitive, external, description } = cap.invokable;
-  const flags: string[] = [type];
+  const { effect, sensitive, external, description } = cap.invokable;
+  const flags: string[] = [cap.many ? 'stream' : 'request'];
   if (effect !== 'none') {
     flags.push(effect);
   }
@@ -88,7 +88,7 @@ function usage(cap: Capability): string {
   }
 
   let useInProgram = `for await (const value of ${callExpression}) { … }`;
-  if (cap.invokable.type === 'request') {
+  if (!cap.many) {
     useInProgram = `const value = await ${callExpression};`;
   }
   if (!takesInput) {

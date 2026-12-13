@@ -14,6 +14,8 @@ export type Capability = {
   schemaSource: string;
   /** The same, as parts. */
   schemas: Schemas;
+  /** Whether it gives many values: see `givesMany`. */
+  many: boolean;
 };
 
 export type Schemas = { input?: string; output?: string };
@@ -50,6 +52,17 @@ export async function loadCaps(capsDir: string): Promise<Map<string, Capability>
   return caps;
 }
 
+/**
+ * Whether a capability gives many values, from its `run` function, before
+ * it runs: the listing and time limits need it then. An async function always
+ * returns a promise, so it gives one value; an async generator function gives
+ * many. Any other function must return an async iterable or an Observable, so
+ * it gives many too; the runtime fails a run that returns anything else.
+ */
+export function givesMany(run: unknown): boolean {
+  return Object.prototype.toString.call(run) !== '[object AsyncFunction]';
+}
+
 async function loadCap(path: string, name: string, group: string): Promise<Capability> {
   const module = (await import(pathToFileURL(path).href)) as { default: Invokable };
   const invokable = module.default;
@@ -61,7 +74,7 @@ async function loadCap(path: string, name: string, group: string): Promise<Capab
   if (invokable.input) {
     schemas.input = zodSource(invokable.input);
   }
-  return { name, group, invokable, schemas, schemaSource: joinSchemas(schemas) };
+  return { name, group, invokable, schemas, schemaSource: joinSchemas(schemas), many: givesMany(invokable.run) };
 }
 
 function isZod(schema: unknown): schema is z.ZodType {
@@ -81,12 +94,12 @@ function joinSchemas(schemas: Schemas): string {
 
 /**
  * The module a program gets for `import x from "caps/<group>/<name>"` inside
- * the sandbox: a function that calls the host (async for a request, an async
- * generator for a stream or event), carrying the capability's zod schemas, from
+ * the sandbox: a function that calls the host, giving a handle to await or
+ * iterate (see __cap), carrying the capability's zod schemas, from
  * the same source the agent reads, so a program can reuse them (`x.output`,
  * `z.array(x.output)`).
  */
-export function capModule(name: string, schemas: Schemas, type: 'request' | 'stream' | 'event'): string {
+export function capModule(name: string, schemas: Schemas): string {
   const fields: string[] = [];
   if (schemas.input) {
     fields.push(`input: ${schemas.input}`);
@@ -95,5 +108,5 @@ export function capModule(name: string, schemas: Schemas, type: 'request' | 'str
 
   return `import { z } from 'zod';
 import { __cap } from 'a-jit';
-export default __cap(${JSON.stringify(name)}, ${JSON.stringify(type)}, { ${fields.join(', ')} });`;
+export default __cap(${JSON.stringify(name)}, { ${fields.join(', ')} });`;
 }

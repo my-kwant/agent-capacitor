@@ -266,8 +266,7 @@ export async function bundleProgram(agent: string, name: string, caps: ReadonlyM
         const cap = caps.get(capName);
         // An unknown or ungranted capability still loads; the host refuses it when the program calls it.
         const schemas = cap?.schemas ?? {};
-        const type = cap?.invokable.type ?? 'request';
-        return { contents: capModule(capName, schemas, type), resolveDir: HERE, loader: 'js' };
+        return { contents: capModule(capName, schemas), resolveDir: HERE, loader: 'js' };
       });
 
       // Anything else a program imports must be zod or a file in its own home. Without this, a

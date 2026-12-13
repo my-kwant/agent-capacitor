@@ -5,7 +5,7 @@
 // The host hands its functions to `start`, which keeps them in this module's
 // scope. Nothing is on globalThis, so a program can't reach or replace them.
 
-import type { Invokable } from '../define.ts';
+import { fromEmitter, type Invokable } from '../define.ts';
 import { invoke } from '../invoke.ts';
 import { zodSource } from '../zod-source.ts';
 
@@ -21,11 +21,9 @@ type Host = {
 let host: Host | undefined;
 
 type Schema = { parse(value: unknown): unknown };
-type InvokableType = 'request' | 'stream' | 'event';
 
 /** An invokable as a program defines it. Unlike define.ts, `output` may be missing. */
 type ProgramInvokable = {
-  type: InvokableType;
   input?: Schema;
   output?: Schema;
   run: (input: unknown, opts: any) => any;
@@ -33,36 +31,42 @@ type ProgramInvokable = {
   __cap?: string;
 };
 
-function definer(type: InvokableType) {
-  return (config: any): ProgramInvokable => {
-    return { effect: 'none', sensitive: false, external: true, ...config, type };
-  };
+/** Whether it gives one value or many follows from what `run` returns, as on the host. */
+export function capability(config: any): ProgramInvokable {
+  return { effect: 'none', sensitive: false, external: true, ...config };
 }
 
-export const request = definer('request');
-export const stream = definer('stream');
-export const event = definer('event');
+export const request = capability;
+export const stream = capability;
+
+export function event(config: any): ProgramInvokable {
+  return capability({ ...config, run: fromEmitter(config.run) });
+}
 
 /**
  * Made by the bundler for `import x from "caps/<group>/<name>"`: the
- * capability as a function. A request resolves to its value; a stream or event
- * is an async generator. It keeps its real schemas for reuse, and works with
- * `call` and `values` too. The host validates values, so they aren't parsed
- * again here.
+ * capability as a function. A call gives a handle that is both awaited, for
+ * its first value, and iterated, for every value; the program's types say
+ * which the capability gives, so the bundle needn't know. Nothing runs until
+ * it is awaited or iterated. It keeps its real schemas for reuse, and works
+ * with `call` and `values` too. The host validates values, so they aren't
+ * parsed again here.
  */
-export function __cap(name: string, type: InvokableType, schemas: { input?: Schema; output: Schema }) {
-  let fn: (input?: unknown) => unknown;
-  if (type === 'request') {
-    fn = async (input?: unknown) => {
-      for await (const value of fromHost(name, input)) {
-        return value;
-      }
-      throw new Error(`caps/${name} ended without giving a value.`);
-    };
-  } else {
-    fn = (input?: unknown) => fromHost(name, input);
+export function __cap(name: string, schemas: { input?: Schema; output: Schema }) {
+  const fn = (input?: unknown) => ({
+    [Symbol.asyncIterator]: () => fromHost(name, input),
+    then(resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) {
+      return firstFromHost(name, input).then(resolve, reject);
+    },
+  });
+  return Object.assign(fn, schemas, { __cap: name });
+}
+
+async function firstFromHost(name: string, input: unknown): Promise<unknown> {
+  for await (const value of fromHost(name, input)) {
+    return value;
   }
-  return Object.assign(fn, schemas, { type, __cap: name });
+  throw new Error(`caps/${name} ended without giving a value.`);
 }
 
 /** Programs inside the sandbox are stopped by the host, never by a signal of their own. */
@@ -94,31 +98,30 @@ async function* fromHost(name: string, input: unknown): AsyncGenerator<unknown> 
   }
 }
 
+type OnKind = (many: boolean) => void;
+
 /** Runs an invokable defined inside the program, with the same `invoke` the host uses. */
-function local(invokable: ProgramInvokable, input: unknown): AsyncGenerator<unknown> {
+function local(invokable: ProgramInvokable, input: unknown, onKind?: OnKind): AsyncGenerator<unknown> {
   const withOutput = { ...invokable, output: invokable.output ?? UNCHECKED } as unknown as Invokable;
-  return invoke(withOutput, input, SIGNAL_THAT_NEVER_ABORTS);
+  return invoke(withOutput, input, SIGNAL_THAT_NEVER_ABORTS, onKind);
 }
 
-/** A program that is a plain function: an async function gives one value, an async generator many. */
-async function* plain(fn: (input: unknown) => unknown, input: unknown): AsyncGenerator<unknown> {
-  const result = fn(input) as any;
-  const isIterable = result && typeof result[Symbol.asyncIterator] === 'function';
-  if (isIterable) {
-    yield* result;
-  } else {
-    yield await result;
-  }
+/**
+ * A program that is a plain function. What it returns says what it gives,
+ * as for `run`: an async generator gives many values, a promise one.
+ */
+function plain(fn: (input: unknown) => unknown, input: unknown, onKind?: OnKind): AsyncGenerator<unknown> {
+  return local({ run: () => fn(input) } as ProgramInvokable, undefined, onKind);
 }
 
-export function values(invokable: ProgramInvokable, input?: unknown): AsyncIterable<unknown> {
+export function values(invokable: ProgramInvokable, input?: unknown, onKind?: OnKind): AsyncIterable<unknown> {
   if (invokable.__cap) {
     return fromHost(invokable.__cap, input);
   }
   if (typeof invokable === 'function') {
-    return plain(invokable, input);
+    return plain(invokable, input, onKind);
   }
-  return local(invokable, input);
+  return local(invokable, input, onKind);
 }
 
 /** Waits `ms` milliseconds (at most 60 s). QuickJS has no setTimeout. */
@@ -181,7 +184,7 @@ function declaredSchemaSource(module: ProgramModule): string | null {
 /**
  * Called once by the host with the program's module. Gives a puller: each
  * `pull()` resolves to the program's next value as JSON, or null when it ends.
- * The default export is a plain function or one made with request/stream/event;
+ * The default export is a plain function or one made with capability();
  * an `input` export, if any, parses the input first. Also says whether the
  * program gives many values, and the schemas it declares, as zod source.
  */
@@ -204,23 +207,22 @@ export function start(module: ProgramModule, givenHost: Host, inputJson: string)
     input = module.input.parse(rawInput ?? {});
   }
 
-  let givesMany: boolean;
-  if (isPlainFunction) {
-    givesMany = Object.prototype.toString.call(program) === '[object AsyncGeneratorFunction]';
-  } else {
-    givesMany = program.type !== 'request';
-  }
-
-  const iterator = values(program, input)[Symbol.asyncIterator]();
+  // The first next() calls the program and sees what it returns, before its
+  // first await, so whether it gives many values is known right after.
+  let many = false;
+  const iterator = values(program, input, (givesManyValues) => (many = givesManyValues))[Symbol.asyncIterator]();
+  let pending: Promise<IteratorResult<unknown>> | undefined = iterator.next();
   return {
     pull: async () => {
-      const result = await iterator.next();
+      const next = pending ?? iterator.next();
+      pending = undefined;
+      const result = await next;
       if (result.done) {
         return null;
       }
       return JSON.stringify(result.value);
     },
-    many: givesMany,
+    many,
     schema: declaredSchemaSource(module),
   };
 }

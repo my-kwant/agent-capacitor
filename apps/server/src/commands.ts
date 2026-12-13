@@ -220,7 +220,8 @@ export class Shell {
       return this.say(`ls: ${path}: no such group`);
     }
     const rows = caps.map((cap) => {
-      const { type, effect, sensitive, description } = cap.invokable;
+      const { effect, sensitive, description } = cap.invokable;
+      const type = cap.many ? 'stream' : 'request';
       const shortName = cap.name.split('/')[1]!;
       const effectColumn = effect === 'none' ? '' : effect;
       const sensitiveColumn = sensitive ? 'sensitive' : '';
@@ -291,7 +292,8 @@ export class Shell {
     if (!cap) {
       return undefined;
     }
-    const { type, effect, sensitive, external, description } = cap.invokable;
+    const { effect, sensitive, external, description } = cap.invokable;
+    const type = cap.many ? 'stream' : 'request';
     const sensitivity = sensitive ? 'sensitive' : 'not sensitive';
     const reach = external ? 'external' : 'local';
     return `${description}\n${type} · effect ${effect} · ${sensitivity} · ${reach}\n\n${cap.schemaSource}`;

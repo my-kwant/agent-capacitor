@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import { stream } from '@ajit/core/define';
+import { capability } from '@ajit/core/define';
 import { hostReading, pause } from '../_data.ts';
 
-export default stream({
+export default capability({
   description: 'Live CPU, memory and swap usage of the machine running A-JIT',
   external: false,
   input: z.object({
