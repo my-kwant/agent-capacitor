@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { invoke } from './invoke.ts';
 import { bundleProgram, isBroken, programPath } from './programs.ts';
-import { extractSchemas, type Capability } from './registry.ts';
-import { runInSandbox } from './sandbox/quickjs.ts';
+import type { Capability } from './registry.ts';
+import { runInSandbox, type Shape } from './sandbox/quickjs.ts';
 
 // Every decision about what an agent may do, and every run. The runtime
 // reaches the user only through RuntimeUi: it asks, shows output, and says
@@ -51,6 +51,9 @@ export const newTaint = (): Taint => ({ sensitive: false, caps: new Set(), decli
 
 /** Wraps a wait on the user, so a run's time limit stops counting meanwhile. */
 export type Hold = <T>(waiting: Promise<T>) => Promise<T>;
+
+/** A run's time limit, or one for runs that give one value and one for runs that give many. */
+export type Limit = number | { one: number; many: number };
 const noHold: Hold = (waiting) => waiting;
 
 export class Runtime {
@@ -74,8 +77,19 @@ export class Runtime {
    * Runs one of `who`'s programs. Capabilities it starts are checked against
    * `who`'s groups and policy; mutating ones ask first. `taint` collects what
    * the output is derived from. `hold` wraps every wait on the user.
+   * `started` is told, once it starts, whether it gives many values and the
+   * schemas it declares.
    */
-  async *run(who: string, owner: string, name: string, input: unknown, signal: AbortSignal, taint: Taint, hold: Hold = noHold): AsyncGenerator<unknown> {
+  async *run(
+    who: string,
+    owner: string,
+    name: string,
+    input: unknown,
+    signal: AbortSignal,
+    taint: Taint,
+    hold: Hold = noHold,
+    started?: (shape: Shape) => void,
+  ): AsyncGenerator<unknown> {
     const open = async (capName: string, capInput: unknown) => {
       const cap = this.capsFor(who).find((c) => c.name === capName);
       if (!cap) throw new Error(`"caps/${capName}" isn't available to ${who}.`);
@@ -86,6 +100,8 @@ export class Runtime {
     };
     // A capability is an invokable too, so it runs without a program around it.
     if (name.startsWith('caps/')) {
+      const cap = this.caps.get(name.slice(5));
+      if (cap) started?.({ many: cap.invokable.type !== 'request', schema: cap.schemaSource });
       yield* await open(name.slice(5), input);
       return;
     }
@@ -94,7 +110,7 @@ export class Runtime {
     }
     if (isBroken(owner, name)) throw new Error(`~/${name}.ts has type errors. Fix them with write_program before running it.`);
     const log = (text: string) => this.ui.log(who, `~/${name}.ts: ${text.slice(0, 500)}`);
-    yield* runInSandbox(await bundleProgram(owner, name, this.caps), input, { open, log }, signal);
+    yield* runInSandbox(await bundleProgram(owner, name, this.caps), input, { open, log, ...(started ? { started } : {}) }, signal);
   }
 
   /** Asks the user where policy says to, before a capability starts. Throws if refused. */
@@ -192,17 +208,21 @@ export class Runtime {
   }
 
   /**
-   * Runs a program until it has given `max` values or `ms` have passed. Time
-   * spent waiting on the user doesn't count. Never throws: a failure comes back
-   * as `error`, with the taint, so the caller can decide who may see it.
+   * Runs a program until it has given `max` values or its time limit has
+   * passed. With a limit for each, it gets the one for what it turns out to
+   * give, once it starts. Time spent waiting on the user doesn't count. Never
+   * throws: a failure comes back as `error`, with the taint, so the caller can
+   * decide who may see it. `schema` holds the schemas it declares, as zod source.
    */
-  async collect(who: string, owner: string, name: string, input: unknown, max = 10, ms = 4000) {
+  async collect(who: string, owner: string, name: string, input: unknown, max = 10, limit: Limit = 4000) {
     const controller = new AbortController();
     const taint = newTaint();
     const values: unknown[] = [];
     let timedOut = false;
     let error: unknown;
 
+    // Until it says what it gives, the longer limit.
+    let ms = typeof limit === 'number' ? limit : limit.one;
     let left = ms;
     let since = Date.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -224,9 +244,24 @@ export class Runtime {
       }
     };
 
+    let schema: string | undefined;
+    const started = (shape: Shape) => {
+      schema = shape.schema;
+      if (typeof limit === 'number' || controller.signal.aborted) return;
+      const next = shape.many ? limit.many : limit.one;
+      const running = held === 0;
+      if (running) {
+        clearTimeout(timer);
+        left -= Date.now() - since;
+      }
+      left += next - ms;
+      ms = next;
+      if (running) arm();
+    };
+
     // Raced against the abort, so a capability that ignores its signal can't hold the turn past the limit.
     const stopped = new Promise<'stopped'>((resolve) => controller.signal.addEventListener('abort', () => resolve('stopped'), { once: true }));
-    const iterator = this.run(who, owner, name, input, controller.signal, taint, hold);
+    const iterator = this.run(who, owner, name, input, controller.signal, taint, hold, started);
     arm();
     try {
       while (values.length < max) {
@@ -245,24 +280,7 @@ export class Runtime {
       // Not awaited: it may be stuck in a capability. The abort tells that capability to stop.
       iterator.return(undefined).catch(() => {});
     }
-    return { values, taint, timedOut, error };
-  }
-
-  /**
-   * Whether a capability or program gives one value or many. A program is
-   * read as many when its default export is an async generator or is made
-   * with stream() or event(). A text scan, like extractSchemas.
-   */
-  async gives(owner: string, name: string): Promise<'one' | 'many'> {
-    if (name.startsWith('caps/')) return this.caps.get(name.slice(5))?.invokable.type === 'request' ? 'one' : 'many';
-    const source = await readFile(programPath(owner, name), 'utf8').catch(() => '');
-    return /export\s+default\s+async\s+function\s*\*|export\s+default\s+(stream|event)\s*\(/.test(source) ? 'many' : 'one';
-  }
-
-  /** The schemas a program or capability declares, as zod source. */
-  async outputSchema(owner: string, name: string): Promise<string> {
-    if (name.startsWith('caps/')) return this.caps.get(name.slice(5))?.schemaSource ?? '';
-    const source = await readFile(programPath(owner, name), 'utf8');
-    return extractSchemas(source) || "It declares no schemas: its output is whatever run returns, as typed by your code.";
+    /** `limit`: the one it ran under. */
+    return { values, taint, timedOut, error, schema, limit: ms };
   }
 }

@@ -192,7 +192,7 @@ export async function bundleProgram(agent: string, name: string, caps: ReadonlyM
       build.onLoad({ filter: /.*/, namespace: 'cap' }, (args) => {
         const cap = caps.get(args.path);
         // An unknown or ungranted capability still loads; the host refuses it when the program calls it.
-        return { contents: capModule(args.path, cap?.schemas ?? { declarations: [] }, cap?.invokable.type ?? 'request'), resolveDir: HERE, loader: 'js' };
+        return { contents: capModule(args.path, cap?.schemas ?? {}, cap?.invokable.type ?? 'request'), resolveDir: HERE, loader: 'js' };
       });
       // Anything else a program imports must be zod or a file in its own home. Without this, a
       // relative path could bundle another agent's program, a capability's code, or any file on

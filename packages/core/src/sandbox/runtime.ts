@@ -5,6 +5,8 @@
 // The host hands its functions to `start`, which keeps them in this module's
 // scope. Nothing is on globalThis, so a program can't reach or replace them.
 
+import { zodSource } from '../zod-source.ts';
+
 /** What the host gives `start`. Values cross as JSON strings. */
 type Host = {
   open(name: string, input: string): Promise<number>;
@@ -122,9 +124,10 @@ export async function call(invokable: Any, input?: unknown): Promise<unknown> {
  * Called once by the host with the program's module. Gives a puller: each
  * `pull()` resolves to the program's next value as JSON, or null when it ends.
  * The default export is a plain function or one made with request/stream/event;
- * an `input` export, if any, parses the input first.
+ * an `input` export, if any, parses the input first. Also says whether the
+ * program gives many values, and the schemas it declares, as zod source.
  */
-export function start(module: { default: Any; input?: Schema }, given: Host, input: string) {
+export function start(module: { default: Any; input?: Schema; output?: Schema }, given: Host, input: string) {
   if (host) throw new Error('Already started.');
   host = given;
   const { log } = given;
@@ -137,10 +140,19 @@ export function start(module: { default: Any; input?: Schema }, given: Host, inp
   const raw = JSON.parse(input) ?? undefined;
   const parsed = typeof program === 'function' && module.input ? module.input.parse(raw ?? {}) : raw;
   const iterator = values(program, parsed)[Symbol.asyncIterator]();
+  const many =
+    typeof program === 'function' ? Object.prototype.toString.call(program) === '[object AsyncGeneratorFunction]' : program.type !== 'request';
+  const declared = typeof program === 'function' ? { input: module.input, output: module.output } : { input: program.input, output: program.output };
+  const schema = (['input', 'output'] as const)
+    .filter((k) => declared[k] && '_zod' in declared[k])
+    .map((k) => `${k}: ${zodSource(declared[k] as never)}`)
+    .join('\n');
   return {
     pull: async () => {
       const result = await iterator.next();
       return result.done ? null : JSON.stringify(result.value);
     },
+    many,
+    schema: schema || null,
   };
 }

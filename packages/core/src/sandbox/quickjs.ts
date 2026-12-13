@@ -27,7 +27,12 @@ export type Host = {
   open(name: string, input: unknown): Promise<AsyncIterator<unknown>>;
   /** Where the program's console output goes: the user's screen, never the agent. */
   log(text: string): void;
+  /** Told once the program starts: whether it gives many values, and the schemas it declares. */
+  started?(shape: Shape): void;
 };
+
+/** Whether a run gives many values, and its declared schemas as zod source ("input: …\noutput: …"). */
+export type Shape = { many: boolean; schema?: string };
 
 /** The longest a program may sleep in one call. */
 const MAX_SLEEP_MS = 60_000;
@@ -186,6 +191,9 @@ export async function* runInSandbox(bundle: string, input: unknown, host: Host, 
     const inputJson = keep(ctx.newString(JSON.stringify(input ?? null)));
     const puller = keep(callIn(start, ctx.undefined, program, hostObject, inputJson));
     const pull = keep(ctx.getProp(puller, 'pull'));
+    const many = keep(ctx.getProp(puller, 'many'));
+    const schema = keep(ctx.getProp(puller, 'schema'));
+    host.started?.({ many: ctx.dump(many) === true, ...(ctx.typeof(schema) === 'string' ? { schema: ctx.getString(schema) } : {}) });
     while (!signal.aborted) {
       const json = await awaitCall(pull, puller);
       if (json === null) return;

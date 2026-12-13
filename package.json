@@ -8,7 +8,8 @@
     "typecheck": "tsc -p packages/protocol && tsc -p packages/core && tsc -p packages/agents && tsc -p src && tsc -p caps && tsc -p evals",
     "eval:selection": "tsx evals/selection/run.ts",
     "eval:routing": "tsx evals/routing/run.ts",
-    "eval:authoring": "tsx evals/authoring/run.ts"
+    "eval:authoring": "tsx evals/authoring/run.ts",
+    "cap": "tsx scripts/run-cap.ts"
   },
   "keywords": [],
   "author": "",
@@ -16,6 +17,7 @@
   "type": "module",
   "devDependencies": {
     "@types/node": "^26.6.5",
+    "puppeteer-core": "^26.1.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   },

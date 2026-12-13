@@ -286,8 +286,7 @@ const LIMIT = { one: 60_000, many: 4_000 };
 /** Runs a program or capability and returns its output, or its schema if policy withholds it. */
 async function runTarget(runtime: Runtime, agent: Agent, name: string, input: unknown, note: (text: string, detail?: string) => void) {
   note(`running ${label(name)}`);
-  const ms = LIMIT[await runtime.gives(agent.name, name)];
-  const { values, taint, timedOut, error } = await runtime.collect(agent.name, agent.name, name, input, 10, ms);
+  const { values, taint, timedOut, error, schema, limit: ms } = await runtime.collect(agent.name, agent.name, name, input, 10, LIMIT);
   if (error !== undefined) {
     const message = error instanceof Error ? error.message : String(error);
     // Errors must not carry values: a program can build one from data this agent may not read.
@@ -309,7 +308,7 @@ async function runTarget(runtime: Runtime, agent: Agent, name: string, input: un
     withheld: true,
     reason: taint.sensitive ? 'It derives from sensitive data.' : 'Your policy withholds it.',
     shownToUser: true,
-    schema: await runtime.outputSchema(agent.name, name),
+    schema: schema || "It declares no schemas: its output is whatever your code returns.",
     next: 'You cannot read this. To combine or reshape it anyway, write a program; to present it, use show_view.',
   };
 }

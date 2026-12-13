@@ -55,11 +55,12 @@ The kernel, `@ajit/core` (`packages/core/src/`):
 |---|---|
 | `define.ts` | The one contract: `request` / `stream` / `event` → `Invokable`. `description` and `output` are optional for programs; without `output`, the type comes from `run`. It also declares (types only) `call`, `values`, `sleep` and `OutputOf<T>`. |
 | `invoke.ts` | Host side: turns any invokable into an `AsyncGenerator`. It parses input before `run` and each value after. |
-| `registry.ts` | Loads `caps/<group>/<name>.ts`. A text scan slices out the zod source of `input`/`output`, plus the declarations they use. `capModule` builds the stub a program imports in the sandbox, carrying the capability's real schemas. |
+| `registry.ts` | Loads `caps/<group>/<name>.ts` and prints its `input`/`output` as zod source from the schemas themselves (`zod-source.ts`), however they were written or composed. `capModule` builds the stub a program imports in the sandbox from that same source, so what the agent reads is what a program gets. |
+| `zod-source.ts` | Prints a zod schema as zod from its definition. Kinds it can't print show as `z.unknown() /* kind */`; `.refine`/`.transform` don't print, but the host still enforces them. Code comments don't reach the agent: `.describe()` does. |
 | `programs.ts` | Writes a program to the agent's home, writes a per-program tsconfig whose `paths` map only granted groups, runs `tsc` (about 130 ms), adds hints to common errors, and records broken programs. `checkView` typechecks a view against the real output type of what feeds it. Bundles programs with esbuild, allowing imports only from `a-jit`, `zod`, `caps/*` and the home. |
 | `sandbox/quickjs.ts` | QuickJS: 128 MiB of memory, a 2 s CPU slice per entry. `Date` and `Math.random` work. Host functions (`open`, `next`, `close`, `sleep` up to 60 s, `log`) are passed in as one object, never put on `globalThis`. |
 | `sandbox/runtime.ts` | `a-jit` as seen inside QuickJS: the same factories, `call` / `values` / `sleep`, `console.log` forwarded to the user, and `start()`, which the host drives through the bundle's CJS exports. |
-| `runtime.ts` | `Runtime`: agents, policy and runs. `run`, `clear` (effect and exfiltration approvals), `mayRead` (read policy), `readable`, `collect` (time-limited, paused while the user is asked), `gives` (whether a capability or program gives one value or many, which sets its limit). It reaches the user only through `RuntimeUi`: `ask`, `show`, `say`, `log`. `HEADLESS` is a user who refuses everything, for evals. |
+| `runtime.ts` | `Runtime`: agents, policy and runs. `run`, `clear` (effect and exfiltration approvals), `mayRead` (read policy), `readable`, `collect` (time-limited, paused while the user is asked; given a limit for one value and one for many, it applies the one for what the run turns out to give, and returns the schemas the run declares). A program reports both from the sandbox when it starts. It reaches the user only through `RuntimeUi`: `ask`, `show`, `say`, `log`. `HEADLESS` is a user who refuses everything, for evals. |
 
 Agents, `@ajit/agents` (`packages/agents/src/`):
 
@@ -312,7 +313,7 @@ here.
   real pace it showed that every run had 4 s, so a program averaging 5
   readings could never finish. Runs that give one value (a request, or a
   program whose default export is a plain `async function`) now get 60 s;
-  streams still give a 4 s sample (`runtime.gives`, `LIMIT` in `agent.ts`).
+  streams still give a 4 s sample (`LIMIT` in `agent.ts`).
   The five stream tasks × 3: 14 of 15 (rescored) with the old limit, all three
   `avg-load` episodes timing out into workarounds; 15 of 15 with the new one,
   every first program accepted, `avg-load` answering 30% from one program.

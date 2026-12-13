@@ -247,13 +247,24 @@ describe('plain functions', () => {
     assert.deepEqual((await runtime.collect(ROOT, agent.name, 'sym', { symbols: ['A', 'B'] })).values, [2]);
   });
 
-  test('a run knows whether it gives one value or many', async () => {
-    await program('once', `export default async function () { return 1; }`);
-    await program('many', `export default async function* () { yield 1; yield 2; }`);
-    assert.equal(await runtime.gives(agent.name, 'once'), 'one');
-    assert.equal(await runtime.gives(agent.name, 'many'), 'many');
-    assert.equal(await runtime.gives(agent.name, 'caps/act/restart'), 'one');
-    assert.equal(await runtime.gives(agent.name, 'caps/live/ticks'), 'many');
+  test('a run gets the limit for what it gives: one value is waited for, a stream is sampled', async () => {
+    const limit = { one: 3000, many: 150 };
+    await program('slow-one', `import { sleep } from 'a-jit';\nexport default async function () { await sleep(400); return 1; }`);
+    await program('slow-many', `import { sleep } from 'a-jit';\nexport default async function* () { await sleep(400); yield 1; }`);
+    const one = await runtime.collect(ROOT, agent.name, 'slow-one', undefined, 10, limit);
+    assert.deepEqual([one.values, one.timedOut, one.limit], [[1], false, 3000]);
+    const many = await runtime.collect(ROOT, agent.name, 'slow-many', undefined, 10, limit);
+    assert.deepEqual([many.values, many.timedOut, many.limit], [[], true, 150]);
+    assert.equal((await runtime.collect(ROOT, agent.name, 'caps/live/ticks', undefined, 1, limit)).limit, 150);
+    assert.equal((await runtime.collect(ROOT, agent.name, 'caps/secret/shares', undefined, 1, limit)).limit, 3000);
+  });
+
+  test('a run reports the schemas it declares, printed from the schemas', async () => {
+    await program('typed', `import { z } from 'zod';\nconst Row = z.object({ n: z.number() });\nexport const input = z.object({ rows: z.array(Row) });\nexport default async function ({ rows }: z.infer<typeof input>) { return rows.length; }`);
+    const run = await runtime.collect(ROOT, agent.name, 'typed', { rows: [{ n: 1 }] });
+    assert.deepEqual(run.values, [1]);
+    assert.equal(run.schema, 'input: z.object({\n  rows: z.array(z.object({\n    n: z.number(),\n  })),\n})');
+    assert.match((await runtime.collect(ROOT, agent.name, 'caps/live/ticks', undefined, 1)).schema ?? '', /^output: z\.object/m);
   });
 
   test('a view of a stream capability gets one value per item', async () => {

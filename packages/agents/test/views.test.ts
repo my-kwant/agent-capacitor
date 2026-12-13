@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { render } from '../../../evals/authoring/render.ts';
+import { after, test } from 'node:test';
+import { closeRenderer, render } from '../../../evals/authoring/render.ts';
 import { compileView } from '../src/views.ts';
 
 // Views are written as React and built with preact/compat.
+
+after(closeRenderer);
 
 const COUNTER = `import { useState, useMemo } from 'react';
 export default function View({ values }: { values: { n: number }[] }) {
