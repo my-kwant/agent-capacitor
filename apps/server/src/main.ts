@@ -7,7 +7,7 @@ import { Runtime, configure, loadCaps } from '@ajit/core';
 import { Shell } from './commands.ts';
 import { Conversations } from './conversations.ts';
 import { startHttp } from './http.ts';
-import { scriptedModel } from './scripted.ts';
+import { scriptedModel } from './demo/scripted.ts';
 import { Terminal } from './terminal.ts';
 
 // Wires a-jit together: the kernel, the terminal it reports to, the agents'
@@ -19,7 +19,8 @@ try {
   // No .env file: settings come from the environment alone.
 }
 
-const PROJECT = join(import.meta.dirname, '..');
+// apps/server/src → the repository root.
+const PROJECT = join(import.meta.dirname, '..', '..', '..');
 const port = Number(process.env.AJIT_PROTO_PORT || 4321);
 const capsSource = capabilitiesDir();
 // One home directory per port, so two servers can't wipe each other's programs.

@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { request } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, describe, test } from 'node:test';
-import type { Shell } from './commands.ts';
-import { checkRequest, startHttp } from './http.ts';
-import { Terminal } from './terminal.ts';
+import type { Shell } from '../src/commands.ts';
+import { checkRequest, startHttp } from '../src/http.ts';
+import { Terminal } from '../src/terminal.ts';
 
 const HOSTS = ['127.0.0.1:4321', 'localhost:4321'];
 

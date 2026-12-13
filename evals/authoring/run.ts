@@ -4,7 +4,7 @@ import { loadEnvFile } from 'node:process';
 import { parseArgs } from 'node:util';
 import { DEFAULT_POLICY, Runtime, configure, loadCaps, type Agent, type RuntimeUi } from '@ajit/core';
 import { converse, fixedClock, openaiModel, type Message, type Model, type Surface } from '@ajit/agents';
-import { scriptedModel } from '../../src/scripted.ts';
+import { scriptedModel } from '@ajit/server/demo';
 import { withRecording, type CallRecord } from './fixtures.ts';
 import { closeRenderer, render, type Rendered } from './render.ts';
 import { TASKS, type Episode, type Kind, type Task } from './tasks.ts';

@@ -5,7 +5,7 @@ import { openaiModel, route } from '@ajit/agents';
 import { loadCaps } from '@ajit/core';
 import { DEFAULT_POLICY, HEADLESS, Runtime } from '@ajit/core';
 
-const CAPS_DIR = join(import.meta.dirname, '..', '..', 'caps');
+const CAPS_DIR = join(import.meta.dirname, '..', 'caps');
 import { fakeCaps } from '../selection/catalog.ts';
 import { QUESTIONS, preferred } from '../selection/questions.ts';
 

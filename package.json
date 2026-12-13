@@ -3,9 +3,9 @@
   "version": "1.0.0",
   "description": "a-jit: a local-first runtime that turns what you ask for into small, permissioned programs over capabilities you write",
   "scripts": {
-    "start": "tsx src/main.ts",
-    "test": "npm test --workspaces --if-present && tsx --test src/*.test.ts",
-    "typecheck": "tsc -p packages/protocol && tsc -p packages/core && tsc -p packages/agents && tsc -p src && tsc -p evals",
+    "start": "npm start -w @ajit/server",
+    "test": "npm test --workspaces --if-present",
+    "typecheck": "tsc -p packages/protocol && tsc -p packages/core && tsc -p packages/agents && tsc -p apps/server && tsc -p apps/web && tsc -p evals",
     "eval:selection": "tsx evals/selection/run.ts",
     "eval:routing": "tsx evals/routing/run.ts",
     "eval:authoring": "tsx evals/authoring/run.ts",
@@ -26,10 +26,12 @@
     "@ajit/core": "*",
     "@ajit/protocol": "*",
     "systeminformation": "^5.33.34",
-    "zod": "^4.6.5"
+    "zod": "^4.6.5",
+    "@ajit/server": "*"
   },
   "private": true,
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "apps/*"
   ]
 }

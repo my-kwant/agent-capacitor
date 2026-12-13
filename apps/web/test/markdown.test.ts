@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm';
 
 // markdown.js is a classic script that defines one global, as in the page.
 const context: { parseMarkdown?: (text: string) => unknown } = {};
-runInNewContext(readFileSync(join(import.meta.dirname, 'markdown.js'), 'utf8'), context);
+runInNewContext(readFileSync(join(import.meta.dirname, '..', 'src', 'markdown.js'), 'utf8'), context);
 const parse = context.parseMarkdown!;
 
 /** Compares through JSON: values made in the script's own context have another Object prototype. */

@@ -1,0 +1,15 @@
+{
+  "name": "@ajit/web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The a-jit page: the terminal log, prompts, live views and voice input.",
+  "type": "module",
+  "scripts": {
+    "test": "tsx --test test/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "tsx": "^4.23.15"
+  },
+  "license": "Apache-2.0"
+}

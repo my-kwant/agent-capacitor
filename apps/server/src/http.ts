@@ -9,9 +9,10 @@ import type { Terminal } from './terminal.ts';
 // The page, its event stream, what it sends back, and speech. Nothing here
 // decides anything: lines go to the shell, answers to the terminal.
 
-const PAGE = join(import.meta.dirname, 'page.html');
-const VOICE = join(import.meta.dirname, 'voice.js');
-const MARKDOWN = join(import.meta.dirname, 'markdown.js');
+const WEB = join(import.meta.dirname, '..', '..', 'web', 'src');
+const PAGE = join(WEB, 'page.html');
+const VOICE = join(WEB, 'voice.js');
+const MARKDOWN = join(WEB, 'markdown.js');
 
 /** Any Whisper server: whisper.cpp's /inference, or an OpenAI-compatible /v1/audio/transcriptions. */
 const STT_URL = process.env.AJIT_STT_URL || 'http://127.0.0.1:8178/inference';

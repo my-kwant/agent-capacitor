@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type { PageEvent } from '@ajit/protocol';
-import { Terminal } from './terminal.ts';
+import { Terminal } from '../src/terminal.ts';
 
 const events = (terminal: Terminal) => {
   const seen: PageEvent[] = [];

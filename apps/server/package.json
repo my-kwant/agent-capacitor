@@ -1,0 +1,25 @@
+{
+  "name": "@ajit/server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The a-jit app's server: the shell, conversations, the terminal's event log, and the HTTP server that carries the page.",
+  "type": "module",
+  "exports": {
+    "./demo": "./src/demo/scripted.ts"
+  },
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "test": "tsx --test test/*.test.ts",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@ajit/agents": "*",
+    "@ajit/core": "*",
+    "@ajit/protocol": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "tsx": "^4.23.15"
+  },
+  "license": "Apache-2.0"
+}
