@@ -4,7 +4,12 @@
 //   GET  /events      server-sent events, each one PageEvent as JSON
 //   POST /input       InputBody → 204
 //   POST /answer      AnswerBody → 204, or 409 if the prompt is gone or refuses a spoken answer
-//   POST /transcribe  WAV bytes → TranscribeReply
+//   POST /transcribe  WAV bytes (audio/wav) → TranscribeReply
+//
+// Every request but the page and voice.js carries the token the server wrote
+// into the page: POSTs as the X-Ajit-Token header, /events as ?token=. The
+// server also refuses an unknown Host or Origin, and a POST /input or
+// /answer that isn't application/json.
 
 /** One answer a prompt offers. */
 export type Option = { id: string; label: string };

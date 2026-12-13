@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { Surface } from '@ajit/agents';
 import type { Choice, RuntimeUi } from '@ajit/core';
 import type { Option, PageEvent } from '@ajit/protocol';
@@ -111,7 +112,8 @@ export class Terminal implements Surface {
    */
   prompt(from: string, text: string, options: Option[], settings: PromptSettings = {}): Promise<string> {
     const { detail, signal, voice = true } = settings;
-    const id = this.nextId('p');
+    // Random, so nobody can answer a prompt by guessing its id.
+    const id = `p-${randomBytes(12).toString('base64url')}`;
     const accepts: Accepts = voice ? 'spoken-or-typed' : 'typed-only';
 
     if (detail) {

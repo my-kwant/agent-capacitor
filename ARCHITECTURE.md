@@ -82,7 +82,7 @@ The app (`src/`):
 | `terminal.ts` | `Terminal`: the event log every page replays, prompts (spoken answers refused where a key is needed), live views. Implements `Surface`, and `RuntimeUi` as `terminal.runtimeUi`, whose prompts alone come from "system". Agent names that could pass for it are reserved. |
 | `conversations.ts` | Routing without `@`, follow-ups to the last agent, and one queue per agent. |
 | `commands.ts` | `Shell`: the commands, and spoken lines, which are always messages. |
-| `http.ts` | `/`, `/events` SSE, `/input`, `/answer`, `/transcribe`. Decides nothing. |
+| `http.ts` | `/`, `/events` SSE, `/input`, `/answer`, `/transcribe`. Decides nothing. Refuses another Host or Origin, and anything but the page without the token it writes into the page at each start. |
 | `scripted.ts` | A scripted model with canned flows and a word-matching router, for running without one. |
 | `page.html` | The terminal page: log, JSON tree, prompts (digit keys answer the oldest open one; the rest are marked waiting), views, and the microphone. |
 | `voice.js` | Spoken input with no DOM: the pause rules, matching a spoken answer to a prompt, WAV encoding. |

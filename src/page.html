@@ -2,6 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
+<meta name="ajit-token" content="__AJIT_TOKEN__">
 <title>a-jit</title>
 <style>
   :root { --bg: #0b0e10; --panel: #0f1214; --line: #1d2328; --dim: #6b7780; --text: #d7dde1; --root: #e6edf3; --warn: #e0af68; --bad: #e5534b; --good: #57ab5a; }
@@ -63,6 +64,13 @@
 <div id="status"></div>
 <div id="bar"><label for="input">root#</label><input id="input" autocomplete="off" spellcheck="false" autofocus><span id="mic" title="Ctrl+Space turns listening on and off">○ mic</span></div>
 <script>
+// The server writes a fresh token into this page at each start and refuses
+// anything without it, so other web pages can't drive the shell.
+const TOKEN = document.querySelector('meta[name="ajit-token"]').content;
+function post(path, body, type = 'application/json') {
+  return fetch(path, { method: 'POST', headers: { 'Content-Type': type, 'X-Ajit-Token': TOKEN }, body });
+}
+
 const log = document.getElementById('log');
 const input = document.getElementById('input');
 const status = document.getElementById('status');
@@ -119,7 +127,7 @@ function prompt(e) {
   p.append(el('div', 'head', `${e.from === 'system' ? '⚠ system' : '? ' + e.from}  ${e.text}`));
   if (e.detail) p.append(el('pre', '', e.detail));
   const options = el('div', 'options');
-  const send = (answer) => fetch('/answer', { method: 'POST', body: JSON.stringify({ id: e.id, answer }) });
+  const send = (answer) => post('/answer', JSON.stringify({ id: e.id, answer }));
   if (e.options.length) {
     e.options.forEach((o, i) => {
       const b = el('button');
@@ -213,7 +221,7 @@ addEventListener('message', (m) => {
   for (const frame of frames.values()) if (frame.contentWindow === m.source) frame.style.height = Math.min(m.data.height, 600) + 'px';
 });
 
-new EventSource('/events').onmessage = (m) => {
+new EventSource(`/events?token=${encodeURIComponent(TOKEN)}`).onmessage = (m) => {
   const e = JSON.parse(m.data);
   handlers[e.kind]?.(e);
 };
@@ -234,7 +242,7 @@ input.onkeydown = (k) => {
     history.push(line); cursor = history.length;
     window.voiceTyped?.();
     if (line.trim() === 'clear') { log.replaceChildren(); return; }
-    fetch('/input', { method: 'POST', body: JSON.stringify({ line }) });
+    post('/input', JSON.stringify({ line }));
   } else if (k.key === 'ArrowUp' && cursor > 0) { input.value = history[--cursor]; k.preventDefault(); }
   else if (k.key === 'ArrowDown') { cursor = Math.min(history.length, cursor + 1); input.value = history[cursor] ?? ''; }
 };
@@ -256,7 +264,7 @@ const samples = (chunks) => { const out = new Float32Array(chunks.reduce((n, c) 
 
 async function transcribe(chunks) {
   const mine = ++version;
-  const reply = await fetch('/transcribe', { method: 'POST', body: encodeWav(samples(chunks), rate) });
+  const reply = await post('/transcribe', encodeWav(samples(chunks), rate), 'audio/wav');
   const result = await reply.json();
   if (result.error) { showVoice(`🎙 ${result.error}`); return undefined; }
   if (mine !== version) return undefined; // a newer transcription is coming
@@ -281,11 +289,11 @@ async function finish() {
   const answer = open && spokenAnswer(text, open.event.options);
   if (open && answer) {
     if (!open.event.voice) { line('system', `🎙 "${text}" — this prompt needs a key or a click.`); return; }
-    const reply = await fetch('/answer', { method: 'POST', body: JSON.stringify({ id: open.event.id, answer, spoken: true }) });
+    const reply = await post('/answer', JSON.stringify({ id: open.event.id, answer, spoken: true }));
     if (reply.status === 409) line('system', `🎙 "${text}" — this prompt needs a key or a click.`);
     return;
   }
-  fetch('/input', { method: 'POST', body: JSON.stringify({ line: text, spoken: true }) });
+  post('/input', JSON.stringify({ line: text, spoken: true }));
 }
 
 function onFrame(frame) {
