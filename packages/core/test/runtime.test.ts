@@ -278,3 +278,46 @@ describe('plain functions', () => {
     assert.ok((await checkView(agent.name, agent.groups, 'caps/live/ticks', `export default function V({ latest }: ViewProps) { return <div>{latest?.n}</div>; }`)).ok);
   });
 });
+
+describe('shared runs', () => {
+  const ticks = (maxValues: number) =>
+    runtime.collect({ who: agent.name, owner: agent.name, name: 'caps/live/ticks', maxValues, limit: 5000 });
+
+  test('readers of the same stream share one run, and a late one starts from the latest value', async () => {
+    const first = ticks(10);
+    await new Promise((resolve) => setTimeout(resolve, 45));
+    assert.equal(runtime.shared.size, 1);
+    const second = await ticks(2);
+    const firstRun = await first;
+    // A run of its own would start at 0.
+    assert.ok((second.values[0] as { n: number }).n >= 2, JSON.stringify(second.values));
+    assert.equal(firstRun.values.length, 10);
+    assert.equal(runtime.shared.size, 0);
+  });
+
+  test('a stream read again after everyone left starts over', async () => {
+    await ticks(3);
+    const again = await ticks(1);
+    assert.deepEqual(again.values, [{ n: 0 }]);
+  });
+
+  test('a change is never shared: asked for twice, it runs twice', async () => {
+    const restart = () => runtime.collect({ who: agent.name, owner: agent.name, name: 'caps/act/restart' });
+    const runs = await Promise.all([restart(), restart()]);
+    assert.deepEqual(runs.map((run) => run.values), [[{ restarted: true }], [{ restarted: true }]]);
+    assert.equal(prompts.length, 2);
+    assert.equal(runtime.shared.size, 0);
+  });
+
+  test('each reader of a shared run is checked and tainted on its own', async () => {
+    const outsider: Agent = { name: 'outsider', groups: [], policy: { ...DEFAULT_POLICY } };
+    runtime.agents.set(outsider.name, outsider);
+    const inside = ticks(5);
+    const outside = await runtime.collect({ who: outsider.name, owner: outsider.name, name: 'caps/live/ticks', maxValues: 1 });
+    const insideRun = await inside;
+    assert.equal(outside.ending.kind, 'failed');
+    assert.deepEqual(outside.values, []);
+    assert.ok(insideRun.taint.caps.has('live/ticks'));
+    assert.equal(outside.taint.caps.size, 0);
+  });
+});

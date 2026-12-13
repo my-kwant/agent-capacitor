@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { Deadline } from './deadline.ts';
-import { invoke } from './invoke.ts';
+import { SharedRuns, valuesOf } from './streams.ts';
 import { bundleProgram, isBroken, programPath } from './programs.ts';
 import type { Capability } from './registry.ts';
 import { runInSandbox, type Shape } from './sandbox/quickjs.ts';
@@ -153,6 +153,8 @@ function endingAfterStop(signal: AbortSignal): Ending {
 
 export class Runtime {
   readonly agents = new Map<string, Agent>();
+  /** Capability runs that change nothing, shared by everyone reading the same input. */
+  readonly shared = new SharedRuns();
 
   constructor(
     readonly caps: Map<string, Capability>,
@@ -190,7 +192,7 @@ export class Runtime {
       if (cap.invokable.sensitive) {
         taint.sensitive = true;
       }
-      return invoke(cap.invokable, capInput, signal);
+      return valuesOf(this.shared.open(cap.name, cap.invokable, capInput), signal);
     };
 
     // A capability is an invokable too, so it runs without a program around it.
