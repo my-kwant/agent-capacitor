@@ -108,6 +108,10 @@ where it lives and where it runs:
 Because the contract is the same, one loader, one zod extractor and one
 typecheck serve both, and a good program can later move into `/caps`.
 
+A program that gives many values returns an RxJS Observable, built with
+`from(capability(...)).pipe(...)`; async generators remain a style a runtime
+can choose (`programStyle`). See "Programs are Observables" below.
+
 ### Agent
 
 A name, a set of groups, a policy, and its own conversation.
@@ -763,6 +767,36 @@ New authoring tasks, run with and without the optional hook:
 
 The checks render the view, click through it in headless Chrome, and read the
 recorded calls and approvals.
+
+## Programs are Observables (decided, 2026-12-13)
+
+Programs are taught as functions returning an RxJS Observable, and the sandbox
+lets them import `rxjs`. Generators stay as `programStyle: 'generators'`.
+
+Measured with the authoring eval, 30 tasks × 3, on the local model, after the
+fixes below:
+
+| | Generators | RxJS |
+|---|---|---|
+| Passed | 87/90 | 88/90 |
+| First program or view accepted | 95% | 96% |
+| Tokens and time per episode | 8.6k, 9.8 s | 9.0k, 9.9 s |
+
+- No failure came from the style. The model used `combineLatest`, `scan`,
+  `reduce` and `toArray` without being shown them, and imported only `rxjs`
+  and `rxjs/operators`.
+- The worry was that Observables in programs would bleed into React views.
+  None did: no `subscribe` in programs or views, no RxJS in views, no hooks in
+  programs.
+- Three runtime gaps showed up first, and each was fixed rather than taught
+  around: views of RxJS programs were typed as `Observable<…>`; an Observable
+  exported as it is did not run; and a reduced stream (take five, average)
+  timed out, because a stream was sampled from its start rather than from its
+  first value.
+- Cost: the sandbox bundle grows by about 37 KB, and the first value takes
+  about 5 ms longer.
+- Why it matters beyond the tie: host and sandbox now share one model of a
+  run, and a projection becomes `pipe(map(...))` on a shared run.
 
 ## Later
 

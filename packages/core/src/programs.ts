@@ -246,17 +246,18 @@ function withHints(errors: string): string {
 
 /** Bundles a saved program, with zod and the sandbox runtime, into one script for QuickJS. */
 /**
- * How agents write programs that give values over time: async generators, or
- * RxJS Observables. With "rxjs", programs may import "rxjs" and the sandbox
- * gets the timers its time operators need.
+ * How agents write programs that give values over time: RxJS Observables (the
+ * default), or async generators. With "rxjs", programs may import "rxjs" and
+ * the sandbox gets the timers its time operators need; generator programs
+ * still run in it.
  */
-export type ProgramStyle = 'generators' | 'rxjs';
+export type ProgramStyle = 'rxjs' | 'generators';
 
 export async function bundleProgram(
   agent: string,
   name: string,
   caps: ReadonlyMap<string, Capability>,
-  style: ProgramStyle = 'generators',
+  style: ProgramStyle = 'rxjs',
 ): Promise<string> {
   const entry = programPath(agent, name);
   const home = join(dirs().homes, agent) + sep;

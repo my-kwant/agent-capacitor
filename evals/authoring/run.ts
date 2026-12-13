@@ -18,7 +18,7 @@ import { TASKS, type Episode, type Kind, type Task } from './tasks.ts';
 //   npm run eval:authoring -- --model scripted     # checks the harness, no model needed
 //   --temperature 0.7 pins sampling (default: the server's); --label names the run, e.g. the quant
 //   --views plain|react|recharts|tailwind|full: what views are built with (see VIEW_SETUPS)
-//   --programs generators|rxjs: how programs give values over time (ProgramStyle)
+//   --programs rxjs|generators: how programs give values over time (ProgramStyle)
 
 try {
   loadEnvFile();
@@ -50,8 +50,8 @@ const { values: args } = parseArgs({
     temperature: { type: 'string', default: '' },
     /** What views are built with and told about: a key of VIEW_SETUPS. Recorded in the results. */
     views: { type: 'string', default: 'plain' },
-    /** How programs give values over time, and what agents are told: generators or rxjs. Recorded in the results. */
-    programs: { type: 'string', default: 'generators' },
+    /** How programs give values over time, and what agents are told: rxjs (the default) or generators. Recorded in the results. */
+    programs: { type: 'string', default: 'rxjs' },
     /** A results file (a .partial.json from a run that died, too): its episodes are kept, and only the rest are run. */
     resume: { type: 'string', default: '' },
     /** Seconds before a model request is given up and tried once more. */
@@ -79,7 +79,7 @@ if (!viewSetup) throw new Error(`--views must be one of ${Object.keys(VIEW_SETUP
 const programStyle = parseProgramStyle(args.programs);
 
 function parseProgramStyle(given: string): ProgramStyle {
-  const styles: readonly ProgramStyle[] = ['generators', 'rxjs'];
+  const styles: readonly ProgramStyle[] = ['rxjs', 'generators'];
   const style = styles.find((candidate) => candidate === given);
   if (!style) {
     throw new Error(`--programs must be one of ${styles.join(', ')}, not ${given}.`);
@@ -238,7 +238,7 @@ process.on('unhandledRejection', (err) => console.error(`\nunhandled rejection: 
 
 await mkdir(args.out, { recursive: true });
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-const name = `authoring-${stamp}-${modelName.replace(/[^\w.-]+/g, '_')}-${args.views}${programStyle === 'rxjs' ? '-rxjs' : ''}${args.label ? `-${args.label}` : ''}`;
+const name = `authoring-${stamp}-${modelName.replace(/[^\w.-]+/g, '_')}-${args.views}${programStyle === 'generators' ? '-generators' : ''}${args.label ? `-${args.label}` : ''}`;
 const saved = () => JSON.stringify({ model: modelName, label: args.label, temperature: temperature ?? 'server default', views: args.views, programs: programStyle, trials, results }, null, 2);
 
 const jobs = tasks.flatMap((task) => Array.from({ length: trials }, (_, i) => ({ task, trial: i + 1 })));

@@ -474,6 +474,7 @@ export default () => combineLatest({ tick: ticks(), quote: quotes() }).pipe(map(
   });
 
   test('with generators, a program may not import RxJS', async () => {
+    runtime.programStyle = 'generators';
     await program('rx-anyway', `import { of } from 'rxjs';\nexport default () => of(1);`);
     const run = await runtime.collect({ who: ROOT, owner: agent.name, name: 'rx-anyway' });
     assert.equal(run.ending.kind, 'failed');

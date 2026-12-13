@@ -160,8 +160,8 @@ export class Runtime {
   readonly agents = new Map<string, Agent>();
   /** Capability runs that change nothing, shared by everyone reading the same input. */
   readonly shared = new SharedRuns();
-  /** How programs give values over time; "rxjs" lets them import RxJS. */
-  programStyle: ProgramStyle = 'generators';
+  /** How programs give values over time: RxJS Observables, or async generators, which may not import RxJS. */
+  programStyle: ProgramStyle = 'rxjs';
 
   constructor(
     readonly caps: Map<string, Capability>,
