@@ -1,11 +1,20 @@
+import type { MicVAD } from '@ricky0123/vad-web';
 import { transcribe } from '../api.ts';
-import { RULES, createPauses, encodeWav, isPhantom } from './rules.ts';
+import { RULES, createPauses, encodeWav, isPhantom, isSpeech } from './rules.ts';
 
-// Listening. While the microphone is on, each audio frame goes through the
-// pause rules: a short pause transcribes what was said so far and shows it on
-// the command line, a longer one sends it. Any other key or a click during an
-// utterance holds it: the words stay on the command line for editing, and
-// Enter sends them as typed.
+// Listening. While the microphone is on, Silero VAD says how likely each
+// 32 ms frame is to be speech, and the frame goes through the pause rules: a
+// short pause transcribes what was said so far and shows it on the command
+// line, a longer one sends it. Any other key or a click during an utterance
+// holds it: the words stay on the command line for editing, and Enter sends
+// them as typed. Silero is loaded only when the microphone is turned on.
+
+/** Silero hands over 16 kHz mono frames. */
+const SAMPLE_RATE = 16000;
+/** Where the server serves Silero's model, its audio worklet and the ONNX runtime. */
+const VAD_ASSETS = '/vad/';
+
+type Listening = { kind: 'off' } | { kind: 'starting' } | { kind: 'on'; vad: MicVAD };
 
 /** What the microphone asks of the page. */
 export type MicrophoneHost = {
@@ -27,9 +36,7 @@ export type MicrophoneHost = {
 
 export class Microphone {
   private readonly pauses = createPauses();
-  private audio: AudioContext | undefined;
-  private stream: MediaStream | undefined;
-  private rate = 48000;
+  private listening: Listening = { kind: 'off' };
   /** Recent audio from before speech began, so the first syllable isn't cut. */
   private ring: Float32Array[] = [];
   private utterance: Float32Array[] = [];
@@ -42,7 +49,7 @@ export class Microphone {
   constructor(private readonly host: MicrophoneHost) {}
 
   get on(): boolean {
-    return this.audio !== undefined;
+    return this.listening.kind === 'on';
   }
 
   /** Whether an utterance is under way or held, which Escape drops. */
@@ -51,29 +58,41 @@ export class Microphone {
   }
 
   toggle(): void {
-    if (this.on) {
-      this.stop();
-    } else {
-      void this.start();
+    switch (this.listening.kind) {
+      case 'off':
+        void this.start();
+        return;
+      case 'on':
+        this.stop();
+        return;
+      case 'starting':
+        // Silero is still loading; the toggle that started it stands.
+        return;
     }
   }
 
   async start(): Promise<void> {
+    this.listening = { kind: 'starting' };
+    this.note('🎙 starting…');
+    let vad: MicVAD;
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+      // A CommonJS package: imported from an ES module, its exports arrive as `default`.
+      const { MicVAD } = (await import('@ricky0123/vad-web')).default;
+      vad = await MicVAD.new({
+        model: 'v5',
+        baseAssetPath: VAD_ASSETS,
+        onnxWASMBasePath: VAD_ASSETS,
+        startOnLoad: false,
+        onFrameProcessed: (probabilities, frame) => this.onFrame(probabilities.isSpeech, frame),
       });
+      await vad.start();
     } catch (err) {
+      this.listening = { kind: 'off' };
+      this.note('');
       this.host.report(`🎙 No microphone: ${err instanceof Error ? err.message : String(err)}`);
       return;
     }
-    this.audio = new AudioContext();
-    this.rate = this.audio.sampleRate;
-    const source = this.audio.createMediaStreamSource(this.stream);
-    const node = this.audio.createScriptProcessor(2048, 1, 1);
-    node.onaudioprocess = (e) => this.onFrame(e.inputBuffer.getChannelData(0));
-    source.connect(node);
-    node.connect(this.audio.destination);
+    this.listening = { kind: 'on', vad };
     this.changed();
     const hint = '🎙 on · pause to send · Ctrl+Space to stop';
     this.note(hint);
@@ -85,10 +104,10 @@ export class Microphone {
   }
 
   stop(): void {
-    this.stream?.getTracks().forEach((track) => track.stop());
-    void this.audio?.close();
-    this.audio = undefined;
-    this.stream = undefined;
+    if (this.listening.kind === 'on') {
+      void this.listening.vad.destroy();
+    }
+    this.listening = { kind: 'off' };
     this.pauses.reset();
     this.utterance = [];
     this.ring = [];
@@ -124,20 +143,15 @@ export class Microphone {
     this.note('');
   }
 
-  private onFrame(frame: Float32Array): void {
-    if (this.holding) {
-      // The user is editing what was heard; listen again after Enter or Esc.
+  private onFrame(probability: number, frame: Float32Array): void {
+    if (this.holding || this.listening.kind !== 'on') {
+      // Held: the user is editing what was heard; listen again after Enter or Esc.
       return;
     }
-    let sum = 0;
-    for (let i = 0; i < frame.length; i++) {
-      sum += frame[i]! * frame[i]!;
-    }
-    const rms = Math.sqrt(sum / frame.length);
-    const ms = (frame.length / this.rate) * 1000;
+    const ms = (frame.length / SAMPLE_RATE) * 1000;
     const copy = new Float32Array(frame);
     const wasSpeaking = this.pauses.speaking;
-    const step = this.pauses.feed(rms, ms);
+    const step = this.pauses.feed(isSpeech(probability, wasSpeaking), ms);
     if (this.pauses.speaking !== wasSpeaking) {
       this.changed();
     }
@@ -201,7 +215,7 @@ export class Microphone {
   /** The words in these chunks, or undefined if the server failed or a newer transcription is coming. */
   private async transcribe(chunks: Float32Array[]): Promise<string | undefined> {
     const mine = ++this.version;
-    const reply = await transcribe(encodeWav(joined(chunks), this.rate));
+    const reply = await transcribe(encodeWav(joined(chunks), SAMPLE_RATE));
     if ('error' in reply) {
       this.note(`🎙 ${reply.error}`);
       return undefined;

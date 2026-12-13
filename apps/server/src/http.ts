@@ -2,7 +2,7 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { serve } from '@hono/node-server';
 import { AnswerBody, InputBody, type TranscribeReply } from '@ajit/protocol';
-import { buildPage, type PageBundle } from '@ajit/web/build';
+import { buildPage, type PageFile } from '@ajit/web/build';
 import { Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
@@ -12,12 +12,6 @@ import type { Terminal } from './terminal.ts';
 // The page, its event stream, what it sends back, and speech. Nothing here
 // decides anything: lines go to the shell, answers to the terminal.
 
-/** The page's three files, by the path the page asks for. Nothing on disk is served. */
-const ASSETS: Record<string, { part: keyof PageBundle; type: string }> = {
-  '/': { part: 'html', type: 'text/html; charset=utf-8' },
-  '/app.js': { part: 'script', type: 'text/javascript; charset=utf-8' },
-  '/styles.css': { part: 'styles', type: 'text/css; charset=utf-8' },
-};
 
 /** Any Whisper server: whisper.cpp's /inference, or an OpenAI-compatible /v1/audio/transcriptions. */
 const STT_URL = process.env.AJIT_STT_URL || 'http://127.0.0.1:8178/inference';
@@ -97,19 +91,6 @@ export function createApp({ terminal, shell, boundPort }: { terminal: Terminal; 
   const app = new Hono();
   app.use(onlyOwnPage(boundPort));
 
-  // Bundled once, on the first request for it.
-  let page: Promise<PageBundle> | undefined;
-  for (const [path, asset] of Object.entries(ASSETS)) {
-    app.get(path, async (c) => {
-      // A failed build is tried again on the next request.
-      page ??= buildPage().catch((err: unknown) => {
-        page = undefined;
-        throw err;
-      });
-      const bundle = await page;
-      return c.body(bundle[asset.part], 200, { 'Content-Type': asset.type });
-    });
-  }
 
   app.get('/events', (c) =>
     streamSSE(c, async (stream) => {
@@ -153,6 +134,22 @@ export function createApp({ terminal, shell, boundPort }: { terminal: Terminal; 
       const message = err instanceof Error ? err.message : String(err);
       return c.json({ error: `No speech server at ${STT_URL} (${message}). Set AJIT_STT_URL.` } satisfies TranscribeReply, 502);
     }
+  });
+
+  // The page's own files, bundled once on the first request. Only what the
+  // build produced is served: nothing is read from disk by request path.
+  let page: Promise<ReadonlyMap<string, PageFile>> | undefined;
+  app.get('*', async (c) => {
+    // A failed build is tried again on the next request.
+    page ??= buildPage().catch((err: unknown) => {
+      page = undefined;
+      throw err;
+    });
+    const file = (await page).get(c.req.path);
+    if (!file) {
+      return c.notFound();
+    }
+    return c.body(file.body, 200, { 'Content-Type': file.type });
   });
 
   app.onError((err, c) => {

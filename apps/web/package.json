@@ -18,6 +18,7 @@
   "license": "Apache-2.0",
   "dependencies": {
     "@ajit/protocol": "*",
+    "@ricky0123/vad-web": "^0.0.31",
     "esbuild": "^0.28.2",
     "preact": "^11.3.0",
     "react-markdown": "^10.1.0",

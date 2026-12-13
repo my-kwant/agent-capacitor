@@ -17,10 +17,19 @@ export const RULES = {
   maxUtterance: 30000,
   /** Audio kept from before speech starts, so the first syllable isn't cut. */
   preRoll: 300,
-  /** Speech is louder than this (RMS, 0–1), and louder than the room's noise times `aboveNoise`. */
-  minLevel: 0.006,
-  aboveNoise: 2.5,
+  /**
+   * Silero's probability that a frame is speech. Speech starts above
+   * `speechStarts` and goes on while above `speechContinues`, so a dip mid-word
+   * isn't a pause. Silero's authors set the second 0.15 below the first.
+   */
+  speechStarts: 0.5,
+  speechContinues: 0.35,
 };
+
+/** Whether a frame is speech, given Silero's probability and whether speech is under way. */
+export function isSpeech(probability: number, speaking: boolean, rules = RULES): boolean {
+  return probability > (speaking ? rules.speechContinues : rules.speechStarts);
+}
 
 /** Words that leave a sentence unfinished. */
 const TRAILING = /(\b(and|or|but|with|to|the|a|an|of|for|then|also|versus|vs|like|about|from|in|on|at|is|are|my|um|uh|er)|,|-)\s*$/i;
@@ -31,8 +40,8 @@ const PHANTOM = /^\s*(thank you\.?|thanks( for watching)?\.?|you\.?|bye\.?|\.+|\
 export const isPhantom = (text: string): boolean => !text.trim() || PHANTOM.test(text);
 
 /**
- * Follows the loudness of each audio frame and decides when a phrase ends and
- * when the message is sent. Call feed() for every frame; it returns what to do.
+ * Follows whether each audio frame is speech and decides when a phrase ends
+ * and when the message is sent. Call feed() for every frame; it returns what to do.
  *
  * Actions: 'idle', 'start' (speech began), 'speaking', 'phrase' (transcribe
  * what's there), 'countdown' (send in `remaining` ms unless speech resumes),
@@ -46,13 +55,12 @@ export type Pauses = {
   readonly speaking: boolean;
   setText(text: string): void;
   reset(): void;
-  feed(rms: number, ms: number): PauseStep;
+  feed(speech: boolean, ms: number): PauseStep;
 };
 
 export function createPauses(rules = RULES): Pauses {
-  let floor = 0.005; // the room's noise level, learnt as we go
   let speaking = false;
-  let speech = 0; // ms of speech in this utterance
+  let spoken = 0; // ms of speech in this utterance
   let silence = 0;
   let length = 0;
   let phrased = false;
@@ -68,18 +76,15 @@ export function createPauses(rules = RULES): Pauses {
     },
     reset() {
       speaking = false;
-      speech = silence = length = 0;
+      spoken = silence = length = 0;
       phrased = false;
       text = '';
     },
-    feed(rms: number, ms: number): PauseStep {
-      const loud = rms > Math.max(rules.minLevel, floor * rules.aboveNoise);
-      if (!loud) floor = floor * 0.95 + rms * 0.05;
-
+    feed(speech: boolean, ms: number): PauseStep {
       if (!speaking) {
-        if (!loud) return { action: 'idle' };
+        if (!speech) return { action: 'idle' };
         speaking = true;
-        speech = ms;
+        spoken = ms;
         silence = length = 0;
         phrased = false;
         text = '';
@@ -87,8 +92,8 @@ export function createPauses(rules = RULES): Pauses {
       }
 
       length += ms;
-      if (loud) {
-        speech += ms;
+      if (speech) {
+        spoken += ms;
         silence = 0;
         phrased = false;
       } else {
@@ -96,7 +101,7 @@ export function createPauses(rules = RULES): Pauses {
       }
       if (length >= rules.maxUtterance) return finish();
       if (silence < rules.phrase) return { action: 'speaking' };
-      if (speech < rules.minSpeech) {
+      if (spoken < rules.minSpeech) {
         pauses.reset();
         return { action: 'drop' };
       }
@@ -113,7 +118,7 @@ export function createPauses(rules = RULES): Pauses {
 
   function finish(): PauseStep {
     speaking = false;
-    speech = silence = length = 0;
+    spoken = silence = length = 0;
     phrased = false;
     return { action: 'send' };
   }
