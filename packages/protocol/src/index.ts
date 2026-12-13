@@ -1,5 +1,8 @@
-// What the page and the server say to each other. Types only, so the page can
-// import them without pulling in Node.
+import { z } from 'zod';
+
+// What the page and the server say to each other, as zod schemas: each side
+// parses what it receives instead of trusting a cast, and the types come from
+// the schemas. No Node imports, so the page bundles it too.
 //
 //   GET  /events      server-sent events, each one PageEvent as JSON
 //   POST /input       InputBody → 204
@@ -7,32 +10,46 @@
 //   POST /transcribe  WAV bytes → TranscribeReply
 
 /** One answer a prompt offers. */
-export type Option = { id: string; label: string };
+export const Option = z.object({ id: z.string(), label: z.string() });
+export type Option = z.infer<typeof Option>;
 
-export type PageEvent =
+export const PageEvent = z.discriminatedUnion('kind', [
   /** A line in the log, from "user", "system" or an agent. */
-  | { kind: 'line'; who: string; text: string }
+  z.object({ kind: z.literal('line'), who: z.string(), text: z.string() }),
   /** A quieter line: what an agent is doing, with optional detail to expand. */
-  | { kind: 'note'; who: string; text: string; detail?: string }
-  | { kind: 'busy'; who: string; busy: boolean }
+  z.object({ kind: z.literal('note'), who: z.string(), text: z.string(), detail: z.string().optional() }),
+  z.object({ kind: z.literal('busy'), who: z.string(), busy: z.boolean() }),
   /** Output shown in the JSON view. `collapsed` when an agent also read it. */
-  | { kind: 'json'; id: string; title: string; value: unknown; collapsed?: boolean }
+  z.object({ kind: z.literal('json'), id: z.string(), title: z.string(), value: z.unknown(), collapsed: z.boolean().optional() }),
   /** A live view: `html` is a sandboxed srcdoc; its values follow as view-value. */
-  | { kind: 'view'; id: string; who: string; title: string; html: string }
-  | { kind: 'view-value'; id: string; value: unknown }
-  | { kind: 'view-status'; id: string; status: 'done' | 'error'; error?: string }
+  z.object({ kind: z.literal('view'), id: z.string(), who: z.string(), title: z.string(), html: z.string() }),
+  z.object({ kind: z.literal('view-value'), id: z.string(), value: z.unknown() }),
+  z.object({ kind: z.literal('view-status'), id: z.string(), status: z.enum(['done', 'error']), error: z.string().optional() }),
   /**
    * A question for the user. `from` is "system" for the runtime's own prompts,
    * which only it can raise, or the asking agent's name. `voice`: whether a
    * spoken answer may settle it.
    */
-  | { kind: 'prompt'; id: string; from: 'system' | string; text: string; detail?: string; options: Option[]; voice: boolean }
-  | { kind: 'prompt-done'; id: string; answer: string };
+  z.object({
+    kind: z.literal('prompt'),
+    id: z.string(),
+    from: z.string(),
+    text: z.string(),
+    detail: z.string().optional(),
+    options: z.array(Option),
+    voice: z.boolean(),
+  }),
+  z.object({ kind: z.literal('prompt-done'), id: z.string(), answer: z.string() }),
+]);
+export type PageEvent = z.infer<typeof PageEvent>;
 
 /** A line the user typed or said. Spoken lines are always messages, never commands. */
-export type InputBody = { line: string; spoken?: boolean };
+export const InputBody = z.object({ line: z.string().max(10_000), spoken: z.boolean().optional() });
+export type InputBody = z.infer<typeof InputBody>;
 
 /** `answer` is the id of one of the prompt's options. */
-export type AnswerBody = { id: string; answer: string; spoken?: boolean };
+export const AnswerBody = z.object({ id: z.string(), answer: z.string(), spoken: z.boolean().optional() });
+export type AnswerBody = z.infer<typeof AnswerBody>;
 
-export type TranscribeReply = { text: string } | { error: string };
+export const TranscribeReply = z.union([z.object({ text: z.string() }), z.object({ error: z.string() })]);
+export type TranscribeReply = z.infer<typeof TranscribeReply>;
