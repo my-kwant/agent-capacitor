@@ -1,4 +1,5 @@
 import type { Agent, Capability, Runtime } from '@ajit/core';
+import { DEFAULT_VIEWS, viewModules, type ViewSetup } from './views.ts';
 
 // What an agent is told: how to answer, how to write programs and views, and
 // every capability it can reach.
@@ -9,14 +10,14 @@ import type { Agent, Capability, Runtime } from '@ajit/core';
  */
 export type Listing = 'full' | 'slim';
 
-export async function systemPrompt(runtime: Runtime, agent: Agent, listingStyle: Listing = 'full'): Promise<string> {
+export async function systemPrompt(runtime: Runtime, agent: Agent, listingStyle: Listing = 'full', views: ViewSetup = DEFAULT_VIEWS): Promise<string> {
   const caps = runtime.capsFor(agent.name);
   const entries = caps.map((cap) => describeCapability(cap, listingStyle));
   let listing = entries.join('\n\n');
   if (!listing) {
     listing = '(none: ask root to add groups)';
   }
-  return `${INSTRUCTIONS(agent.name)}
+  return `${INSTRUCTIONS(agent.name, views)}
 
 ## Your capabilities
 ${listing}
@@ -98,7 +99,7 @@ function usage(cap: Capability): string {
   return `// run directly:\n${directRun}\n// in a program:\nimport ${name} from 'caps/${cap.name}';\n${useInProgram}`;
 }
 
-const INSTRUCTIONS = (agentName: string) => `You are "${agentName}", an agent in a-jit. The user is root and talks to you in a terminal-style page.
+const INSTRUCTIONS = (agentName: string, views: ViewSetup) => `You are "${agentName}", an agent in a-jit. The user is root and talks to you in a terminal-style page.
 
 You reach the world through capabilities, listed at the end. Run one directly with run_program, naming it "caps/<group>/<name>".
 
@@ -155,4 +156,29 @@ export default function View({ latest, values }: ViewProps) {
   return <div>{/* use latest's real fields; the typecheck tells you if one is wrong */}</div>;
 }
 \`\`\`
-Import only from "react" (hooks such as useState, useMemo, useEffect); JSX needs no import. No network. The page is dark and monospace; use inline styles, keep it compact. Handle latest being undefined while loading.`;
+${viewRules(views)}`;
+
+/**
+ * What a view may import and how to style it. With the default setup this is
+ * the one paragraph every eval before 2026-12-13 measured.
+ */
+function viewRules(views: ViewSetup): string {
+  const modules = viewModules(views);
+  const imports =
+    modules.length === 0
+      ? 'Import only from "react" (hooks such as useState, useMemo, useEffect); JSX needs no import.'
+      : `Import only from ${['react', ...modules].map((m) => `"${m}"`).join(', ')}; hooks such as useState, useMemo, useEffect come from "react"; JSX needs no import.`;
+  const styling = views.libraries.includes('tailwind')
+    ? 'style with Tailwind classes in className, not inline styles: light text on the dark background (text-slate-200, bg-slate-800, border-slate-700)'
+    : 'use inline styles';
+  const rules = [`${imports} No network. The page is dark and monospace; ${styling}, keep it compact. Handle latest being undefined while loading.`];
+  if (views.libraries.includes('recharts')) {
+    rules.push(
+      'Draw charts with recharts (LineChart, BarChart, AreaChart, PieChart, with XAxis, YAxis, Tooltip, Cell). Wrap each in <ResponsiveContainer width="100%" height={200}>, and give axes, lines and bars colours that show on a dark background.',
+    );
+  }
+  if (views.libraries.includes('lucide')) {
+    rules.push('Icons come from "lucide-react", e.g. <Cpu size={14} />.');
+  }
+  return rules.join('\n');
+}

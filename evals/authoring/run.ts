@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { parseArgs } from 'node:util';
 import { DEFAULT_POLICY, Runtime, configure, loadCaps, type Agent, type RuntimeUi } from '@ajit/core';
-import { converse, fixedClock, openaiModel, type Message, type Model, type Surface } from '@ajit/agents';
+import { converse, fixedClock, openaiModel, type Message, type Model, type Surface, type ViewSetup } from '@ajit/agents';
 import { scriptedModel } from '@ajit/server/demo';
 import { withRecording, type CallRecord } from './fixtures.ts';
 import { closeRenderer, render, type Rendered } from './render.ts';
@@ -17,6 +17,7 @@ import { TASKS, type Episode, type Kind, type Task } from './tasks.ts';
 //   npm run eval:authoring -- --model <id> [--trials 3] [--tasks view,digest] [--concurrency 4]
 //   npm run eval:authoring -- --model scripted     # checks the harness, no model needed
 //   --temperature 0.7 pins sampling (default: the server's); --label names the run, e.g. the quant
+//   --views plain|react|recharts|tailwind|full: what views are built with (see VIEW_SETUPS)
 
 try {
   loadEnvFile();
@@ -25,6 +26,15 @@ try {
 // The fixtures are dated: weather/hourly starts at midnight on 12 December 2026,
 // New York time. "Now" is that midnight, so "tomorrow" means the 13th.
 const FIXTURE_CLOCK = fixedClock('2026-12-12T00:00:00-05:00', 'America/New_York');
+
+/** The view stacks the eval compares. `plain` is the app's default: Preact, React's API only, inline styles. */
+const VIEW_SETUPS: Record<string, ViewSetup> = {
+  plain: { runtime: 'preact', libraries: [] },
+  react: { runtime: 'react', libraries: [] },
+  recharts: { runtime: 'react', libraries: ['recharts'] },
+  tailwind: { runtime: 'react', libraries: ['tailwind'] },
+  full: { runtime: 'react', libraries: ['recharts', 'tailwind', 'lucide'] },
+};
 
 const { values: args } = parseArgs({
   options: {
@@ -37,6 +47,8 @@ const { values: args } = parseArgs({
     label: { type: 'string', default: '' },
     /** Sampling temperature; left to the server when not given. Recorded in the results. */
     temperature: { type: 'string', default: '' },
+    /** What views are built with and told about: a key of VIEW_SETUPS. Recorded in the results. */
+    views: { type: 'string', default: 'plain' },
     /** A results file (a .partial.json from a run that died, too): its episodes are kept, and only the rest are run. */
     resume: { type: 'string', default: '' },
     /** Seconds before a model request is given up and tried once more. */
@@ -59,6 +71,8 @@ if (!tasks.length) throw new Error(`No task matches ${args.tasks}. Tasks: ${TASK
 const trials = Math.max(1, Number(args.trials));
 const temperature = args.temperature === '' ? undefined : Number(args.temperature);
 if (temperature !== undefined && !Number.isFinite(temperature)) throw new Error(`--temperature must be a number, not ${args.temperature}.`);
+const viewSetup = VIEW_SETUPS[args.views];
+if (!viewSetup) throw new Error(`--views must be one of ${Object.keys(VIEW_SETUPS).join(', ')}, not ${args.views}.`);
 
 // The eval's own capabilities: the same schemas as an app's, on fixed data.
 const CAPS = join(import.meta.dirname, '..', 'caps');
@@ -154,7 +168,7 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 
   const history: Message[] = [];
   try {
-    for (const text of task.messages) await converse(runtime, { ...surface, say: (who, line) => (who === 'system' && /failed:/.test(line) ? (crashed = line) : surface.say(who, line)) }, model, agent, history, text, FIXTURE_CLOCK);
+    for (const text of task.messages) await converse(runtime, { ...surface, say: (who, line) => (who === 'system' && /failed:/.test(line) ? (crashed = line) : surface.say(who, line)) }, model, agent, history, text, { clock: FIXTURE_CLOCK, views: viewSetup });
   } catch (err) {
     crashed = err instanceof Error ? err.message : String(err);
   }
@@ -210,8 +224,8 @@ process.on('unhandledRejection', (err) => console.error(`\nunhandled rejection: 
 
 await mkdir(args.out, { recursive: true });
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-const name = `authoring-${stamp}-${modelName.replace(/[^\w.-]+/g, '_')}${args.label ? `-${args.label}` : ''}`;
-const saved = () => JSON.stringify({ model: modelName, label: args.label, temperature: temperature ?? 'server default', trials, results }, null, 2);
+const name = `authoring-${stamp}-${modelName.replace(/[^\w.-]+/g, '_')}-${args.views}${args.label ? `-${args.label}` : ''}`;
+const saved = () => JSON.stringify({ model: modelName, label: args.label, temperature: temperature ?? 'server default', views: args.views, trials, results }, null, 2);
 
 const jobs = tasks.flatMap((task) => Array.from({ length: trials }, (_, i) => ({ task, trial: i + 1 })));
 const results: Result[] = [];

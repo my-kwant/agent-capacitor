@@ -1,7 +1,7 @@
 import { PROGRAM_NAME, checkView, newTaint, saveProgram, type Agent, type Choice, type Runtime, type Taint } from '@ajit/core';
 import { stamped, systemClock, type Clock } from './clock.ts';
 import { systemPrompt } from './prompt.ts';
-import { compileView } from './views.ts';
+import { DEFAULT_VIEWS, compileView, type ViewSetup } from './views.ts';
 
 // One agent's conversation: a model, four tools, and a prompt that says what
 // it can reach. Its output can only reach it through run_program.
@@ -108,6 +108,14 @@ export const TOOLS: ToolSpec[] = [
   },
 ];
 
+/** How a conversation runs, where it differs from the app's. */
+export type ConverseSettings = {
+  /** What "now" is, stamped on each user message. */
+  clock?: Clock;
+  /** What views are built with, and told about in the prompt. */
+  views?: ViewSetup;
+};
+
 /** Runs one user message through the agent until it answers in text. */
 export async function converse(
   runtime: Runtime,
@@ -116,9 +124,9 @@ export async function converse(
   agent: Agent,
   history: Message[],
   text: string,
-  clock: Clock = systemClock,
+  { clock = systemClock, views = DEFAULT_VIEWS }: ConverseSettings = {},
 ) {
-  history[0] = { role: 'system', content: await systemPrompt(runtime, agent) };
+  history[0] = { role: 'system', content: await systemPrompt(runtime, agent, 'full', views) };
   history.push({ role: 'user', content: stamped(text, clock) });
   surface.busy(agent.name, true);
   try {
@@ -141,7 +149,7 @@ export async function converse(
       }
 
       // Calls in one reply run together, like independent tool calls anywhere.
-      const results = await Promise.all(toolCalls.map((call) => runTool(runtime, surface, agent, call)));
+      const results = await Promise.all(toolCalls.map((call) => runTool(runtime, surface, agent, call, views)));
       toolCalls.forEach((call, index) => {
         history.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(results[index]) });
       });
@@ -156,7 +164,7 @@ export async function converse(
 
 type Note = (text: string, detail?: string) => void;
 
-async function runTool(runtime: Runtime, surface: Surface, agent: Agent, call: ToolCall): Promise<unknown> {
+async function runTool(runtime: Runtime, surface: Surface, agent: Agent, call: ToolCall, views: ViewSetup): Promise<unknown> {
   let args: Record<string, any> = {};
   try {
     if (call.arguments.trim()) {
@@ -176,7 +184,7 @@ async function runTool(runtime: Runtime, surface: Surface, agent: Agent, call: T
       case 'run_program':
         return await runProgram(runtime, agent, args, note);
       case 'show_view':
-        return await showView(runtime, surface, agent, args, note);
+        return await showView(runtime, surface, agent, args, note, views);
       case 'ask':
         return await askUser(surface, agent, args);
       default:
@@ -212,7 +220,7 @@ async function runProgram(runtime: Runtime, agent: Agent, args: Record<string, a
   return await runTarget(runtime, agent, name, args.input, note);
 }
 
-async function showView(runtime: Runtime, surface: Surface, agent: Agent, args: Record<string, any>, note: Note) {
+async function showView(runtime: Runtime, surface: Surface, agent: Agent, args: Record<string, any>, note: Note, views: ViewSetup) {
   const program = String(args.program ?? '');
   if (!TARGET.test(program)) {
     return { error: 'Invalid program: give a program name or "caps/<group>/<name>".' };
@@ -224,7 +232,7 @@ async function showView(runtime: Runtime, surface: Surface, agent: Agent, args: 
     note('view has type errors', checked.errors);
     return checked;
   }
-  const compiled = await compileView(source);
+  const compiled = await compileView(source, views);
   if (!compiled.ok) {
     note('view failed to compile', compiled.errors);
     return compiled;

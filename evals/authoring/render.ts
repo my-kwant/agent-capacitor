@@ -18,7 +18,21 @@ export type Rendered = {
   html: string;
   /** A load error, or the view's own "View error: …". */
   error?: string;
+  /** What is drawn, measured in the browser. Missing in runs before 2026-12-13. */
+  marks?: Mark[];
+  /** Colours of visible text, as "r,g,b". Missing in runs before 2026-12-13. */
+  textColors?: string[];
 };
+
+/**
+ * A drawn shape. `line`: an unfilled SVG path or polyline, with how many
+ * different heights 24 points along it reach (a flat line has 1). `shape`: a
+ * filled SVG shape, or an empty HTML element with a background (a bar). Colours
+ * are "r,g,b".
+ */
+export type Mark =
+  | { kind: 'line'; heights: number; color: string }
+  | { kind: 'shape'; width: number; height: number; color: string };
 
 const CHROME = process.env.AJIT_CHROME || ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((p) => existsSync(p)) || 'google-chrome';
 
@@ -36,6 +50,61 @@ export async function closeRenderer() {
   await (await open?.catch(() => undefined))?.close().catch(() => {});
 }
 
+/**
+ * What is on screen, measured in the page. Plain JavaScript in a string: a
+ * function would be transpiled by tsx, which adds helpers the page lacks.
+ */
+const MEASURE = `(() => {
+  const root = document.getElementById('root') || document.body;
+  const parts = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.parentElement && node.parentElement.closest('style, script')) continue;
+    parts.push(node.textContent || '');
+  }
+  // "r,g,b", or undefined for no colour or a transparent one.
+  const colorOf = (css) => {
+    const m = /rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?/.exec(css || '');
+    return m && m[4] !== '0' ? m[1] + ',' + m[2] + ',' + m[3] : undefined;
+  };
+  const marks = [];
+  for (const svg of root.querySelectorAll('svg')) {
+    const box = svg.getBoundingClientRect();
+    if (box.width < 40 && box.height < 40) continue; // an icon
+    for (const el of svg.querySelectorAll('path, polyline, polygon, rect, circle')) {
+      if (el.closest('defs, clipPath, mask')) continue;
+      const style = getComputedStyle(el);
+      const fill = colorOf(style.fill);
+      const stroke = colorOf(style.stroke);
+      const shapeBox = el.getBoundingClientRect();
+      if (!fill && stroke && (el.tagName === 'path' || el.tagName === 'polyline')) {
+        const length = el.getTotalLength();
+        if (length < 30) continue;
+        const ys = new Set();
+        for (let i = 0; i <= 23; i++) ys.add(Math.round(el.getPointAtLength((length * i) / 23).y));
+        marks.push({ kind: 'line', heights: ys.size, color: stroke });
+      } else if (fill && shapeBox.width * shapeBox.height >= 4 && shapeBox.width < box.width * 0.98) {
+        marks.push({ kind: 'shape', width: Math.round(shapeBox.width), height: Math.round(shapeBox.height), color: fill });
+      }
+    }
+  }
+  // HTML bars: empty elements with a background.
+  for (const el of root.querySelectorAll('div, span')) {
+    if (el.children.length || (el.textContent || '').trim()) continue;
+    const color = colorOf(getComputedStyle(el).backgroundColor);
+    const elBox = el.getBoundingClientRect();
+    if (color && elBox.width >= 1 && elBox.height >= 1) marks.push({ kind: 'shape', width: Math.round(elBox.width), height: Math.round(elBox.height), color });
+  }
+  const textColors = new Set();
+  for (const el of root.querySelectorAll('*')) {
+    if ([...el.childNodes].some((n) => n.nodeType === 3 && (n.textContent || '').trim())) {
+      const color = colorOf(getComputedStyle(el).color);
+      if (color) textColors.add(color);
+    }
+  }
+  return { text: parts.join(' ').replace(/\\s+/g, ' ').trim(), html: root.innerHTML, marks, textColors: [...textColors] };
+})()`;
+
 export async function render(viewHtml: string, values: unknown[]): Promise<Rendered> {
   const dir = await mkdtemp(join(tmpdir(), 'ajit-view-'));
   const page = await (await launch()).newPage();
@@ -49,35 +118,83 @@ export async function render(viewHtml: string, values: unknown[]): Promise<Rende
       for (const value of values) postMessage({ type: 'value', value }, '*');
       postMessage({ type: 'status', status: 'done' }, '*');
     }, values);
-    // Drawn once #root has content; then a moment for effects and layout.
+    // Drawn once #root has content; then a moment for effects and layout, and
+    // longer for a Recharts chart, whose shapes animate in (a pie's labels
+    // only appear when it has, after about 1.9 s).
     await page.waitForFunction(() => (document.getElementById('root')?.childNodes.length ?? 0) > 0, { timeout: 3000 }).catch(() => {});
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    const { text, html } = await page.evaluate(() => {
-      const root = document.getElementById('root') ?? document.body;
-      const parts: string[] = [];
-      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        if (node.parentElement?.closest('style, script')) continue;
-        parts.push(node.textContent ?? '');
-      }
-      return { text: parts.join(' ').replace(/\s+/g, ' ').trim(), html: root.innerHTML };
-    });
+    const animated = await page.evaluate(() => document.querySelector('.recharts-wrapper') !== null);
+    await new Promise((resolve) => setTimeout(resolve, animated ? 2500 : 300));
+    const { text, html, marks, textColors } = (await page.evaluate(MEASURE)) as Omit<Rendered, 'error'>;
     const error = errors[0] ?? /View error: ([^<]*)/.exec(html)?.[1];
-    return { text, html, ...(error ? { error } : {}) };
+    return { text, html, marks, textColors, ...(error ? { error } : {}) };
   } finally {
     await page.close().catch(() => {});
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 }
 
+const shapesOf = (marks: Mark[]) => marks.filter((m): m is Extract<Mark, { kind: 'shape' }> => m.kind === 'shape');
+
+/** Lines that rise and fall over at least `min(n, 3)` heights: they follow different values. */
+export const varyingLines = (marks: Mark[], n: number) =>
+  marks.filter((m): m is Extract<Mark, { kind: 'line' }> => m.kind === 'line' && m.heights >= Math.min(n, 3));
+
 /**
- * What's wrong with a chart of `n` different values, or nothing. Canvas can't
+ * Bars: shapes of one thickness (one width, or one height), for at least half
+ * of the `n` values (a value of 0 draws no bar), whose lengths differ at least
+ * `min(n, 3)` ways. Bars all the same length aren't showing different values.
+ */
+export function barsFollow(marks: Mark[], n: number): boolean {
+  const shapes = shapesOf(marks);
+  for (const [thickness, length] of [['width', 'height'], ['height', 'width']] as const) {
+    const byThickness = new Map<number, number[]>();
+    for (const shape of shapes) byThickness.set(shape[thickness], [...(byThickness.get(shape[thickness]) ?? []), shape[length]]);
+    for (const lengths of byThickness.values()) {
+      if (lengths.length >= Math.max(2, Math.ceil(n / 2)) && new Set(lengths).size >= Math.min(n, 3)) return true;
+    }
+  }
+  return false;
+}
+
+/** Slices (a pie, a donut): at least `n` shapes, of different sizes and colours. */
+function slicesFollow(marks: Mark[], n: number): boolean {
+  const shapes = shapesOf(marks);
+  const want = Math.min(n, 3);
+  return shapes.length >= n && new Set(shapes.map((s) => s.color)).size >= want && new Set(shapes.map((s) => s.width * s.height)).size >= want;
+}
+
+/** How many data series are drawn: varying lines of different colours, plus one for a set of bars. */
+export function seriesCount(marks: Mark[], n: number): number {
+  return new Set(varyingLines(marks, n).map((line) => line.color)).size + (barsFollow(marks, n) ? 1 : 0);
+}
+
+/** What's wrong with a chart of `n` different values, or nothing. Uses what was measured when the run has it. */
+export function chartProblem(view: Rendered, n: number): string | undefined {
+  if (!view.marks) return legacyChartProblem(view.html, n);
+  if (/<canvas\b/.test(view.html)) return undefined; // drawn, but not readable here
+  if (varyingLines(view.marks, n).length || barsFollow(view.marks, n) || slicesFollow(view.marks, n)) return undefined;
+  if (!view.marks.length) return 'the view is not a chart';
+  return `its marks don't follow the data (${n} different values)`;
+}
+
+/** "r,g,b" is clearly red, or clearly green. */
+export const isRed = (color: string) => {
+  const [r, g, b] = color.split(',').map(Number) as [number, number, number];
+  return r >= 150 && g < 120 && b < 120;
+};
+export const isGreen = (color: string) => {
+  const [r, g, b] = color.split(',').map(Number) as [number, number, number];
+  return g >= 120 && r < 150 && g > b;
+};
+
+/**
+ * For runs saved before marks were measured. Canvas can't
  * be read, and neither can an SVG line, so they pass as drawn. For SVG rects and for styled bars (elements
  * with a background and a width or height), the bars must not mostly be the
  * same size: a chart of different values whose bars are equal (all full, all
  * empty, sizes without units) isn't showing the data.
  */
-export function chartProblem(html: string, n: number): string | undefined {
+function legacyChartProblem(html: string, n: number): string | undefined {
   if (/<canvas\b/.test(html)) return undefined;
   // A line or a scatter: drawn, but not readable here.
   if (/<svg\b/.test(html) && /<(polyline|path|circle)\b/.test(html) && !/<rect\b[^>]*\bheight="[\d.]+"/.test(html)) return undefined;

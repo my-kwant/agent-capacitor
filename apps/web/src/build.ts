@@ -10,6 +10,9 @@ import * as esbuild from 'esbuild';
 const SRC = import.meta.dirname;
 const require = createRequire(import.meta.url);
 
+/** React is this package's own preact/compat, by absolute path, so every library gets the same Preact. */
+const COMPAT = join(dirname(require.resolve('preact/package.json')), 'compat');
+
 /** A file the page loads, by the path it asks for. */
 export type PageFile = { type: string; body: string | Uint8Array<ArrayBuffer> };
 
@@ -19,7 +22,7 @@ export const BUNDLE_OPTIONS = {
   write: false,
   jsx: 'automatic',
   jsxImportSource: 'react',
-  alias: { react: 'preact/compat', 'react-dom': 'preact/compat' },
+  alias: { react: COMPAT, 'react-dom': COMPAT },
   target: 'es2022',
   logLevel: 'silent',
 } satisfies esbuild.BuildOptions;

@@ -34,3 +34,31 @@ test('a view importing ViewProps from react builds: the import is only a type', 
   const page = await render(built.html, [1, 2]);
   assert.equal(page.error, undefined);
 });
+
+const BARS = `import { BarChart, Bar, Cell } from 'recharts';
+export default function V({ latest }: { latest?: { v: number }[] }) {
+  if (!latest) return <div>loading</div>;
+  return <BarChart width={300} height={100} data={latest}><Bar dataKey="v">{latest.map((d, i) => <Cell key={i} fill="#57ab5a" />)}</Bar></BarChart>;
+}`;
+
+test('recharts is refused unless the setup allows it', async () => {
+  const built = await compileView(BARS);
+  assert.ok(!built.ok);
+  assert.match(built.errors, /Views may only import "react", not "recharts"/);
+});
+
+test('on React, recharts draws its bars, coloured cells included', async () => {
+  const built = await compileView(BARS, { runtime: 'react', libraries: ['recharts'] });
+  assert.ok(built.ok, built.ok ? '' : built.errors);
+  const page = await render(built.html, [[{ v: 1 }, { v: 3 }, { v: 2 }]]);
+  assert.equal(page.error, undefined);
+  assert.equal(page.html.match(/recharts-rectangle/g)?.length, 3);
+});
+
+test('with tailwind, the classes a view names get their CSS', async () => {
+  const built = await compileView(`export default () => <div className="text-emerald-400 p-2">hi</div>;`, { runtime: 'preact', libraries: ['tailwind'] });
+  assert.ok(built.ok, built.ok ? '' : built.errors);
+  assert.match(built.html, /\.text-emerald-400\s*\{/);
+  assert.match(built.html, /\.p-2\s*\{/);
+  assert.doesNotMatch(built.html, /\.bg-red-500/);
+});

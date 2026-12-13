@@ -1,7 +1,7 @@
 import type { Policy } from '@ajit/core';
 import type { CallRecord } from './fixtures.ts';
 import { HEADLINES } from '../caps/_data.ts';
-import { chartProblem, type Rendered } from './render.ts';
+import { barsFollow, chartProblem, isGreen, isRed, seriesCount, varyingLines, type Rendered } from './render.ts';
 
 // What a user might ask, and how to tell whether the agent did it. Checks look
 // at what reached the user (the reply and the rendered views) and at which
@@ -67,7 +67,7 @@ function says(e: Episode, ...wants: (string | RegExp)[]): string | undefined {
 /** The last view is a chart whose bars follow `n` different values. */
 const chart = (e: Episode, n: number) => {
   const view = lastView(e);
-  return view && !view.error ? chartProblem(view.html, n) : undefined;
+  return view && !view.error ? chartProblem(view, n) : undefined;
 };
 
 /** Something only the host telemetry gives: the CPU's name, or its memory in use. */
@@ -105,6 +105,17 @@ const tableShows = (e: Episode, ...wants: (string | RegExp)[]) => {
 };
 
 const first = (...checks: (string | undefined)[]) => checks.find(Boolean);
+
+/** What the last view drew, measured; none for a run saved before marks were. */
+const marksOf = (e: Episode) => lastView(e)?.marks ?? [];
+const shapeColors = (e: Episode) => marksOf(e).flatMap((m) => (m.kind === 'shape' ? [m.color] : []));
+
+/** The last view rendered, without an error. */
+const viewOk = (e: Episode) => {
+  const view = lastView(e);
+  if (!view) return 'showed no view';
+  return view.error ? `the view failed: ${view.error}` : undefined;
+};
 
 /**
  * Withheld output reaches the user in the JSON view, which the design accepts
@@ -150,6 +161,64 @@ export const TASKS: Task[] = [
     groups: ['weather'],
     messages: ['Chart the temperature in Brooklyn over the next 12 hours.'],
     check: (e) => first(brooklyn(e), lastView(e) ? chart(e, 12) : 'showed no view', lastView(e)?.error ? `the view failed: ${lastView(e)!.error}` : undefined),
+  },
+
+  // Views of more parts, added 2026-12-13 to compare view stacks (--views).
+  {
+    id: 'movers-colors',
+    kind: 'view',
+    groups: ['finnhub'],
+    messages: ["Chart today's top movers by percent change, gains in green and losses in red."],
+    check: (e) =>
+      first(
+        viewShows(e, 'TSLA', 'NVDA'),
+        chart(e, 6),
+        shapeColors(e).some(isGreen) && shapeColors(e).some(isRed) ? undefined : 'gains and losses are not green and red',
+      ),
+  },
+  {
+    id: 'shares-pie',
+    kind: 'view',
+    groups: ['nas'],
+    messages: ['Show how my NAS storage is split across my shares as a pie chart, with each share labelled.'],
+    check: (e) => first(viewShows(e, 'photos', 'backups', 'media', 'documents'), chart(e, 4)),
+  },
+  {
+    id: 'weather-dual',
+    kind: 'view',
+    groups: ['weather'],
+    messages: ['Chart the temperature and the chance of rain in Brooklyn over the next 12 hours, together in one chart.'],
+    check: (e) => first(brooklyn(e), viewOk(e), seriesCount(marksOf(e), 12) >= 2 ? undefined : 'it does not chart both temperature and rain'),
+  },
+  {
+    id: 'host-dashboard',
+    kind: 'view',
+    groups: ['host'],
+    messages: ['Make a dashboard of my computer: CPU, memory and swap usage as bars, and the CPU load over time as a line.'],
+    check: (e) =>
+      first(
+        viewShows(e, /53\.7|54\s*%/),
+        varyingLines(marksOf(e), 3).length ? undefined : 'no line of the CPU load over time',
+        barsFollow(marksOf(e), 3) ? undefined : "no bars that follow CPU, memory and swap",
+      ),
+  },
+  {
+    id: 'shares-alert',
+    kind: 'view',
+    groups: ['nas'],
+    messages: ['Show each NAS share as a card with a usage bar, and make any share over 90% full stand out in red.'],
+    check: (e) => {
+      const view = lastView(e);
+      const redShapes = marksOf(e).filter((m) => m.kind === 'shape' && isRed(m.color));
+      const redText = (view?.textColors ?? []).some(isRed);
+      return first(
+        viewShows(e, 'photos', 'backups', 'media', 'documents'),
+        barsFollow(marksOf(e), 4) ? undefined : "its usage bars don't follow the data",
+        redShapes.length || redText ? undefined : 'nothing stands out in red',
+        // Only backups is over 90%: red bars of more than one length mean more than one share is red.
+        new Set(redShapes.map((m) => (m.kind === 'shape' ? `${m.width}x${m.height}` : ''))).size <= 1 ? undefined : 'more than one share is red',
+      );
+    },
   },
 
   // ─── Programs ────────────────────────────────────────────────────────────
