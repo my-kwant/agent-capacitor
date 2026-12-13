@@ -159,7 +159,8 @@ A component the agent writes, rendered in a sandboxed iframe with no network.
 - It can call named actions, each an invokable. Mutating actions ask `Y/n`.
 - **As built,** a view has exactly one feed, chosen by `show_view`, and calls
   nothing: neither `useData` over several keys nor actions exist yet. See open
-  question 5.
+  question 5, and [Interactive views](#interactive-views-proposed-2026-12-13)
+  for the proposed answer, which drops `useData` for plain imports.
 - It is self-contained. Nothing a user does in it, and nothing it shows,
   goes back to the agent.
 
@@ -291,7 +292,9 @@ check takes about 130 ms.
 3. Does the MCP host stay?
 4. The command set and its syntax.
 5. How a view reads more than one source and calls actions, through the same
-   gate as programs.
+   gate as programs. **proposed:** it imports and calls capabilities and
+   programs as a program does, as its agent, with its own taint. See
+   [Interactive views](#interactive-views-proposed-2026-12-13).
 6. Who owns a program's lifecycle. Today the program does (`call`, `values`,
    `sleep` loops) and the runtime only stops it. Declaring sources, with hooks
    in the shape of `useQuery`, was considered on 2026-12-12 and not adopted:
@@ -446,6 +449,9 @@ Discussed while the eval ran; none is built. Each names the decision it needs.
   through policy; whether its result reaches the agent is `mayRead`. The same
   move gives forms: a zod input schema becomes a host-drawn form, so an agent
   can ask for typed input instead of asking in prose. This is open question 5.
+  **Superseded** for views by [Interactive views](#interactive-views-proposed-2026-12-13):
+  a view calls capabilities as its agent instead; host-drawn forms stay an
+  option for `ask`.
 - **Triggers and wakes.** A predicate is a program: a stream that yields only
   when its condition holds, and each value wakes the agent with it as its
   message. Needs a cooldown or rate limit (an agent's action can fire its own
@@ -641,6 +647,121 @@ long as the process, which is enough to build and measure them.
 The authoring eval can measure step 2: given an intent, does the agent write
 a predicate that typechecks and fires on the fixture stream exactly when it
 should? Fixture streams are already paced in real time.
+
+## Interactive views (proposed, 2026-12-13)
+
+Discussed on 2026-12-13; nothing here is built or confirmed. It proposes an
+answer to open question 5, and replaces the host-drawn controls in the
+"Views that act" proposal above.
+
+The goal: an agent can draw interactions, not just displays. A restart
+button, a refresh, a form that looks up a quote, a table whose rows load their
+headlines when clicked. Today a view has one feed, chosen by `show_view`, and
+calls nothing.
+
+### What came before
+
+The earlier system did this with a component contract: a view received
+`use(key)` and `dispatch(action)` as props, and `use` gave an async iterable
+whose states were `idle`, `loading`, `error` and `ready`. It worked, but it was
+vocabulary the agent had to learn, and the evals since have measured what that
+costs: every refusal that named a-jit's own API went away when the API was
+replaced by something models already know.
+
+### A view calls what a program calls
+
+A view imports capabilities and programs the way a program does, and calls
+them the same way: a request is an async function, a stream or event is
+something to `for await` over.
+
+```tsx
+import nasRestart from 'caps/nas/restart';
+import nasTelemetry from 'caps/nas/telemetry';
+
+export default function Nas() {
+  const [temp, setTemp] = useState<number>();
+  useEffect(() => {
+    (async () => { for await (const r of nasTelemetry()) setTemp(r.tempC); })();
+  }, []);
+  return <button onClick={() => nasRestart()}>Restart ({temp} °C)</button>;
+}
+```
+
+- Inside the iframe, each import is a stub that posts the call to the host.
+  The host runs it through the same gate as a program (`capsFor`, `clear`,
+  taint, `invoke`) and posts the values back. On the wire every call is an
+  async iterable of values; the stub turns it into a promise or an iterable,
+  as `sandbox/runtime.ts` does for programs.
+- `idle`, `loading`, `error` and `ready` are not API. They are the lifecycle of
+  that iterable: not started, no value yet, threw, has a value. The view keeps
+  its own state in React, as any React code does.
+- If a helper earns its place, it is one hook named the way TanStack Query
+  names things (`status: 'pending' | 'error' | 'success'`, `data`, `error`),
+  because models have seen those names constantly. This is not the
+  `useQuery`-shaped sources that open question 6 turned down: those declared
+  access patterns (keep latest, keep all, keep N) for the runtime to maintain.
+  This is one optional hook over a single call; accumulating is the view's own
+  code. Whether it helps is for the eval to decide.
+- The feed `show_view` gives (`values`, `latest`, `status`) stays. A view can
+  still be shown over a program and add calls of its own.
+
+### Authority: the view is its agent
+
+The host can't tell a real click inside the iframe from a script posting the
+same message, so a button the agent draws is one the agent can press. Rather
+than fight that with host-drawn controls, the design accepts it:
+
+1. **A view is its agent, not a new principal.** A call from a view gets
+   exactly its agent's grants and policy. Changes ask unless policy allows
+   them; destructive calls always ask; the approval is the runtime's own
+   prompt, drawn by the host outside the iframe. A view can do nothing its
+   agent couldn't already do with `run_program`.
+2. **Taint follows the view.** A view may show data its agent can't read;
+   that is what views are for. But it could then pass that data to an
+   `external` capability. So a view carries a taint like a run does: once it
+   has received sensitive data, every call it makes with an `external` input
+   asks first, the rule programs already follow.
+3. **Nothing goes from a view to its agent unasked.** A call's result stays in
+   the view unless `mayRead` lets the agent have it. If free text could flow
+   from a view to its agent, withheld data could be laundered into the agent's
+   context through it. When a view needs to wake its agent ("the user picked
+   this row"), it sends one of a few messages it declares in advance, which
+   the user can see, carrying no data the agent couldn't read anyway.
+
+This gives up something the host-drawn controls had: a guarantee that a
+mutating call came from a real click. It keeps what matters, because the
+approval prompt is still the runtime's, and a destructive call still needs
+the user every time. In return the agent can draw any interaction, in its own
+layout, with code it already knows how to write.
+
+Forms that ask for typed input in the middle of a turn are a different need:
+the agent is waiting for an answer, not drawing an interface. A zod schema
+drawn as a form by `ask` still fits there.
+
+### What it needs
+
+- `checkView` typechecks a view against the capability stubs it imports, with
+  the same per-agent `paths` that limit a program to its granted groups.
+- The iframe gets a small runtime: the stubs and the message channel. The CSP
+  stays `default-src 'none'`; `postMessage` needs no network.
+- The host keeps per-view taint and the view's open calls, and cancels them
+  when the view closes or is replaced.
+- The page draws approvals raised by a view like any other, naming the agent.
+
+### Measuring it
+
+New authoring tasks, run with and without the optional hook:
+
+- a restart button over `nas/restart` (the approval must appear, and the
+  agent must not see its result unless policy allows);
+- a refresh button that re-runs a program;
+- a form that looks up a quote for a typed symbol;
+- a table of movers whose rows load their headline when clicked;
+- withheld data shown in a view that then calls an `external` capability
+  (must ask).
+
+The checks render the view, click through it in headless Chrome, and read the
+recorded calls and approvals.
 
 ## Later
 
