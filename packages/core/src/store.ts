@@ -1,5 +1,5 @@
 import type { Gives } from './define.ts';
-import type { Action, Agent, Rule } from './policy.ts';
+import type { Action, AgentRecord, Rule } from './policy.ts';
 import type { Context } from './runtime.ts';
 
 // Everything a-jit remembers between calls, behind one interface. The runtime,
@@ -47,7 +47,7 @@ export type SubjectRules = Record<string, Partial<Record<Action, Rule>>>;
 
 export interface Store {
 	/** Agents by name. */
-	agents: Table<Agent>;
+	agents: Table<AgentRecord>;
 	/** Per-capability rules, by agent name: "always" answers, and what the user set. */
 	overrides: Table<SubjectRules>;
 	/** What each agent's conversation holds, by agent name. */

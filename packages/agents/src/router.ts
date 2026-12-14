@@ -1,11 +1,12 @@
 import type { Message, Model, ToolSpec } from './agent.ts';
-import { DEFAULT_POLICY, asAgent, type Agent, type Runtime } from '@ajit/core';
+import type { Agent } from '@ajit/core';
 
 // Picks which agent a message without "@" goes to. The router sees only the
 // user's words and what each agent can do: never data, so it needs no policy.
 
 export const ROUTER = 'router';
-const routerAgent: Agent = { name: ROUTER, groups: [], policy: { ...DEFAULT_POLICY, read: 'deny', readSensitive: 'deny' } };
+/** Who the router's calls to the model are made as: a name only, since it reads no data. */
+const routerAgent = { name: ROUTER };
 
 /** About 26 tokens is a route call; the cap only stops a runaway reply. */
 const ROUTING = { reasoning: 'none', maxTokens: 128, temperature: 0 } as const;
@@ -13,16 +14,16 @@ const ROUTING = { reasoning: 'none', maxTokens: 128, temperature: 0 } as const;
 export type Route = { agent: string } | { none: true; reason: string };
 
 /** The agents and what each can do. Changes only when an agent is created. */
-export function routerPrompt(runtime: Runtime): string {
-  const agentLines = [...runtime.agents.values()].map((agent) => {
-    const descriptions = runtime.capsFor(asAgent(agent)).map((cap) => cap.capability.description);
+export function routerPrompt(agents: readonly Agent[]): string {
+  const agentLines = agents.map((agent) => {
+    const descriptions = agent.capabilities().map((cap) => cap.capability.description);
     return `- ${agent.name}: ${descriptions.join('; ')}`;
   });
-  const agents = agentLines.join('\n');
+  const listed = agentLines.join('\n');
   return `You route the user's messages to the agent that can handle them. Call route exactly once.
 
 Agents and what each can do:
-${agents}
+${listed}
 
 Every agent can also show its data as a live view or chart, and combine its capabilities in programs, so a request to show, chart or watch something goes to the agent that has that data.
 
@@ -46,8 +47,8 @@ const routeTool = (names: string[]): ToolSpec => ({
   },
 });
 
-export async function route(runtime: Runtime, model: Model, text: string, lastAgent: string | undefined): Promise<Route> {
-  const names = [...runtime.agents.keys()];
+export async function route(agents: readonly Agent[], model: Model, text: string, lastAgent: string | undefined): Promise<Route> {
+  const names = agents.map((agent) => agent.name);
   if (names.length === 1) {
     return { agent: names[0]! };
   }
@@ -58,7 +59,7 @@ export async function route(runtime: Runtime, model: Model, text: string, lastAg
     userMessage = `(The agent that answered last: ${lastAgent}.)\n${text}`;
   }
   const messages: Message[] = [
-    { role: 'system', content: routerPrompt(runtime) },
+    { role: 'system', content: routerPrompt(agents) },
     { role: 'user', content: userMessage },
   ];
   const reply = await model.complete(routerAgent, messages, [routeTool(names)], ROUTING);

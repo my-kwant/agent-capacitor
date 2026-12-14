@@ -3,16 +3,17 @@ import { take, type Observable, type Subscription } from 'rxjs';
 import { SharedRuns, fromLater, fromRun, project } from './streams.ts';
 import { importSpecifiers } from './imports.ts';
 import type { Gives } from './define.ts';
-import { Programs } from './programs.ts';
-import { memoryStore, type Dirs, type Store, type Table } from './store.ts';
-import { asAgent, Overrides, decide, hasFloor, isGated, principalName, strictest, type Action, type Agent, type Principal, type Rule, type Subject } from './policy.ts';
-import type { CatalogueEntry } from './registry.ts';
+import type { Agent } from './agents.ts';
+import { asAgent, decide, hasFloor, isGated, principalName, strictest, type Principal, type Rule } from './policy.ts';
+import { subjectOf, type CatalogueEntry } from './registry.ts';
 import { capabilityRefText, parseCapabilityRef, parseTarget, targetLabel } from './target.ts';
 import { runInSandbox, type Shape } from './sandbox/quickjs.ts';
 
-// Every decision about what an agent may do, and every run. The runtime
-// reaches the user only through RuntimeUi: it asks, shows output, and says
-// what changed. How that looks is the app's business.
+// Every run, and every check on one. The runtime keeps nothing about agents:
+// whoever asks for a run brings the agent, which carries its own rules and
+// what its conversation holds. The runtime reaches the user only through
+// RuntimeUi: it asks, shows output, and says what changed. How that looks is
+// the app's business.
 
 
 export type Choice = { id: string; label: string };
@@ -93,7 +94,7 @@ export type RunTarget = {
 	/** Who the run is checked against: an agent, or the user. */
 	who: Principal;
 	/** Whose home the program is in. */
-	owner: string;
+	owner: Agent;
 	/** A program name, or "caps/<group>/<name>". */
 	name: string;
 	input?: unknown;
@@ -221,110 +222,31 @@ function samplingMs(limit: Limit): number {
 
 
 export class Runtime {
-	/** Agents by name. After changing one in place, set it again, so the store sees the change. */
-	readonly agents: Table<Agent>;
-	/** Rules for single capabilities, per agent: "always" answers, and what the user set. */
-	readonly overrides: Overrides;
-	/** The agents' programs, in their homes. */
-	readonly programs: Programs;
 	/** Capability runs that change nothing, shared by everyone reading the same input. */
 	readonly shared = new SharedRuns();
-	/** Where agents' model runs. External unless set, as a capability is. */
-	model: ModelLocation = 'external';
-	/** Each agent's conversation, as labels and sources. */
-	private readonly contexts: Table<Context>;
 
-	/**
-	 * `dirs`: where its capabilities and its agents' homes are. `store`: what
-	 * it remembers. Two runtimes share nothing unless they are given the same store.
-	 */
 	constructor(
-		readonly caps: Map<string, CatalogueEntry>,
+		readonly caps: ReadonlyMap<string, CatalogueEntry>,
 		private readonly ui: RuntimeUi,
-		dirs: Dirs,
-		readonly store: Store = memoryStore(),
-	) {
-		this.agents = store.agents;
-		this.overrides = new Overrides(store.overrides);
-		this.contexts = store.contexts;
-		this.programs = new Programs(dirs, store.programs, caps);
-	}
+	) { }
 
-	// ─── Agents ────────────────────────────────────────────────────────────────
-
-	/** Whether this is an agent the runtime holds: any other reaches nothing and reads nothing. */
-	private isKnown(agent: Agent): boolean {
-		return this.agents.get(agent.name) === agent;
-	}
-
+	/** What a principal can reach: the user everything, an agent what is in its groups. */
 	capsFor(who: Principal): CatalogueEntry[] {
-		const allCaps = [...this.caps.values()];
 		if (who.kind === 'user') {
-			return allCaps;
+			return [...this.caps.values()];
 		}
-		if (!this.isKnown(who.agent)) {
-			return [];
-		}
-		return allCaps.filter((cap) => who.agent.groups.includes(cap.group));
-	}
-
-	// ─── Contexts ──────────────────────────────────────────────────────────────
-
-	/** What an agent's conversation holds. */
-	contextOf(agent: Agent): Context {
-		return this.contexts.get(agent.name) ?? { labels: new Set(), sources: new Set() };
-	}
-
-	/** The agent read output derived from `taint`: its conversation now holds that too. */
-	absorb(agent: Agent, taint: Taint) {
-		if (!this.isKnown(agent)) {
-			return;
-		}
-		const held = this.contextOf(agent);
-		this.contexts.set(agent.name, {
-			labels: new Set([...held.labels, ...taint.labels]),
-			sources: new Set([...held.sources, ...taint.caps]),
-		});
-	}
-
-	/** Forgets what an agent's conversation held, for a conversation started fresh. */
-	startFresh(agentName: string) {
-		this.contexts.delete(agentName);
+		return who.agent.capabilities();
 	}
 
 	/** Labels a run holds: its own, and for an agent, its conversation's. */
 	private labelsOf(who: Principal, taint: Taint): Set<Label> {
 		const labels = new Set(taint.labels);
-		if (who.kind === 'agent' && this.isKnown(who.agent)) {
-			for (const label of this.contextOf(who.agent).labels) {
+		if (who.kind === 'agent') {
+			for (const label of who.agent.conversation.holds.labels) {
 				labels.add(label);
 			}
 		}
 		return labels;
-	}
-
-	/** A capability, or a projection of it ("<cap>#<projection>"), as the policy sees it. */
-	private subjectOf(name: string): Subject | undefined {
-		const { cap: capName, projection: projectionName } = parseCapabilityRef(name);
-		const cap = this.caps.get(capName);
-		if (!cap) {
-			return undefined;
-		}
-		const { effect, approval } = cap.capability;
-		const sensitive = projectionName === undefined ? cap.capability.sensitive : cap.projections[projectionName]?.sensitive;
-		if (sensitive === undefined) {
-			return undefined;
-		}
-		return { name, sensitive, effect, approval };
-	}
-
-	/** What `agent` may do with the named capability or projection. One the runtime doesn't know is denied. */
-	decide(agent: Agent, subjectName: string, action: Action): Rule {
-		const subject = this.subjectOf(subjectName);
-		if (!subject || !this.isKnown(agent)) {
-			return 'deny';
-		}
-		return decide(agent, subject, action, this.overrides);
 	}
 
 	/**
@@ -336,12 +258,12 @@ export class Runtime {
 	private readRules(agent: Agent, taint: Taint): { source: string; rule: Rule }[] {
 		const mixedWithPrivateData = taint.labels.has('sensitive');
 		return [...taint.caps].map((source) => {
-			const subject = this.subjectOf(source);
-			if (!subject || !this.isKnown(agent)) {
+			const subject = subjectOf(this.caps, source);
+			if (!subject) {
 				return { source, rule: 'deny' as const };
 			}
 			const judged = mixedWithPrivateData ? { ...subject, sensitive: true } : subject;
-			return { source, rule: decide(agent, judged, 'read', this.overrides) };
+			return { source, rule: decide(agent.policy, judged, 'read', agent.rules.get(source, 'read')) };
 		});
 	}
 
@@ -353,7 +275,7 @@ export class Runtime {
 	 * `owner`'s programs. Never throws: what is missing or not allowed fails
 	 * when opened, where the sink already handles a failed run.
 	 */
-	resolve(who: Principal, owner: string, name: string): Invokable {
+	resolve(who: Principal, owner: Agent, name: string): Invokable {
 		const target = parseTarget(name);
 		if (target.kind === 'capability') {
 			return this.capabilityInvokable(who, capabilityRefText(target));
@@ -384,8 +306,8 @@ export class Runtime {
 	 * last save recorded: a promise made from its types, which the run
 	 * confirms when it starts (`started`).
 	 */
-	private programInvokable(who: Principal, owner: string, name: string): Invokable {
-		const recorded = this.programs.shapeOf(owner, name);
+	private programInvokable(who: Principal, owner: Agent, name: string): Invokable {
+		const recorded = owner.programs.shapeOf(name);
 		return {
 			...(recorded ? { shape: recorded } : {}),
 			open: (input, run) => {
@@ -400,25 +322,25 @@ export class Runtime {
 	/** The sandbox's edge: a program is pulled, one value at a time, since only JSON crosses into QuickJS. */
 	private async *runProgram(
 		who: Principal,
-		owner: string,
+		owner: Agent,
 		name: string,
 		input: unknown,
 		run: OpenOptions,
 		signal: AbortSignal,
 		started: (shape: Shape) => void,
 	): AsyncGenerator<unknown> {
-		const source = await this.programs.read(owner, name);
+		const source = await owner.programs.read(name);
 		if (source === undefined) {
 			throw new Error(`There is no program "${name}". Write it with write_program first.`);
 		}
-		if (this.programs.isBroken(owner, name)) {
+		if (owner.programs.isBroken(name)) {
 			throw new Error(`~/${name}.ts has type errors. Fix them with write_program before running it.`);
 		}
 
 		const log = (text: string) => {
 			this.ui.log(principalName(who), `~/${name}.ts: ${text.slice(0, 500)}`);
 		};
-		const bundle = await this.programs.bundle(owner, name);
+		const bundle = await owner.programs.bundle(name);
 		const host = { open: (target: string, capInput: unknown) => this.openCapability(who, target, capInput, run), log, started };
 		yield* runInSandbox(bundle, input, host, signal);
 	}
@@ -487,14 +409,14 @@ export class Runtime {
 	 * it imports, never from what a run touched, so it is the same however
 	 * the run went.
 	 */
-	async readableInstead(agent: Agent, owner: string, name: string): Promise<string[]> {
-		const reachable = new Map(this.capsFor({ kind: 'agent', agent }).map((cap) => [cap.name, cap]));
+	async readableInstead(agent: Agent, name: string): Promise<string[]> {
+		const reachable = new Map(agent.capabilities().map((cap) => [cap.name, cap]));
 		const imported = new Set<string>();
 		const target = parseTarget(name);
 		if (target.kind === 'capability') {
 			imported.add(target.cap);
 		} else {
-			await this.collectImports(owner, target.name, imported, new Set());
+			await this.collectImports(agent, target.name, imported, new Set());
 		}
 
 		const lines: string[] = [];
@@ -503,7 +425,7 @@ export class Runtime {
 			if (!cap) {
 				continue;
 			}
-			const readsOf = (subjectName: string) => this.decide(agent, subjectName, 'read');
+			const readsOf = (subjectName: string) => agent.ruleFor(subjectName, 'read');
 			const projectionSubjects = Object.keys(cap.projections).map((projection) => ({ projection, subjectName: capabilityRefText({ cap: capName, projection }) }));
 			const readable = projectionSubjects.filter(({ subjectName }) => readsOf(subjectName) === 'allow').map(({ projection }) => projection);
 			const hidesSomething = [capName, ...projectionSubjects.map(({ subjectName }) => subjectName)].some((subjectName) => readsOf(subjectName) !== 'allow');
@@ -515,12 +437,12 @@ export class Runtime {
 	}
 
 	/** The capabilities a program imports, following the programs it imports in the same home. */
-	private async collectImports(owner: string, name: string, imported: Set<string>, visited: Set<string>) {
+	private async collectImports(owner: Agent, name: string, imported: Set<string>, visited: Set<string>) {
 		if (visited.has(name)) {
 			return;
 		}
 		visited.add(name);
-		const source = (await this.programs.read(owner, name)) ?? '';
+		const source = (await owner.programs.read(name)) ?? '';
 		for (const specifier of importSpecifiers(source)) {
 			const capability = /^caps\/([\w-]+\/[\w-]+)/.exec(specifier);
 			if (capability) {
@@ -554,7 +476,7 @@ export class Runtime {
 		// asks. With no input, whether it calls at all can still tell the outside something.
 		const labels = this.labelsOf(who, taint);
 		if (external && labels.has('sensitive')) {
-			if (who.kind === 'agent' && this.decide(who.agent, cap.name, 'send') === 'deny') {
+			if (who.kind === 'agent' && who.agent.ruleFor(cap.name, 'send') === 'deny') {
 				throw decline(`${whoName} may not send private data to ${cap.name}: the user's policy denies it.`);
 			}
 			const what = cap.capability.input === undefined
@@ -577,12 +499,12 @@ export class Runtime {
 			}
 		}
 
-		const subject = this.subjectOf(cap.name)!;
+		const subject = subjectOf(this.caps, cap.name)!;
 		if (!isGated(subject)) {
 			return;
 		}
 		// The user running something still asks: a mistyped command mustn't restart anything.
-		let rule = who.kind === 'agent' ? this.decide(who.agent, cap.name, 'change') : 'ask';
+		let rule: Rule = who.kind === 'agent' ? who.agent.ruleFor(cap.name, 'change') : 'ask';
 		// Flow rule 2: after reading outside text, a change asks whatever policy allows,
 		// since the text could have asked for it.
 		const steerable = effect !== 'none' && labels.has('untrusted');
@@ -620,7 +542,7 @@ export class Runtime {
 		const answer = await hold(this.ui.ask(approval, signal));
 
 		if (answer === 'always' && who.kind === 'agent') {
-			this.overrides.set(whoName, cap.name, 'change', 'allow');
+			who.agent.rules.set(cap.name, 'change', 'allow');
 			this.ui.say(`${whoName} may now ${description.toLowerCase()} (${cap.name}) without asking. Undo with: /reset @${whoName} caps/${cap.name}`);
 		}
 		if (answer === 'no') {
@@ -630,8 +552,7 @@ export class Runtime {
 
 	/**
 	 * Whether `agent` may read what `taint` describes without being asked: every
-	 * source it read allows it. A run that read nothing is readable; an agent
-	 * the runtime doesn't hold reads nothing.
+	 * source it read allows it. A run that read nothing is readable.
 	 */
 	readable(agent: Agent, taint: Taint): boolean {
 		return this.readRule(agent, taint) === 'allow';
@@ -643,9 +564,6 @@ export class Runtime {
 	 * asking the user are `mayRead`'s.
 	 */
 	readRule(agent: Agent, taint: Taint): Rule {
-		if (!this.isKnown(agent)) {
-			return 'deny';
-		}
 		return strictest(this.readRules(agent, taint).map(({ rule }) => rule));
 	}
 
@@ -664,7 +582,7 @@ export class Runtime {
 		}
 		if (rule === 'allow') {
 			this.ui.show(title, value, agent.name);
-			this.absorb(agent, taint);
+			agent.conversation.absorb(taint);
 			return true;
 		}
 		this.ui.show(title, value);
@@ -677,7 +595,7 @@ export class Runtime {
 		const allowed = rules.filter(({ rule }) => rule === 'allow').map(({ source }) => source);
 		const mixedWith = allowed.length > 0 ? `, mixed with ${allowed.join(', ')}, which it may already read` : '';
 		// The model is a sink too: what the agent reads goes to it.
-		const offMachine = asksAboutPrivateData && this.model === 'external' ? ' Its model runs off this machine, so reading it sends it there.' : '';
+		const offMachine = asksAboutPrivateData && agent.model === 'external' ? ' Its model runs off this machine, so reading it sends it there.' : '';
 		const answer = await this.ui.ask({
 			text: `${agent.name} wants to read ${what} from ${sources}${mixedWith}.${offMachine}`,
 			choices: [
@@ -692,7 +610,7 @@ export class Runtime {
 
 		if (answer === 'always') {
 			for (const source of asking) {
-				this.overrides.set(agent.name, source, 'read', 'allow');
+				agent.rules.set(source, 'read', 'allow');
 			}
 			const undo = asking.map((source) => `/reset @${agent.name} caps/${source}`).join('; ');
 			this.ui.say(`${agent.name} may now read from ${sources} without asking. Undo with: ${undo}`);
@@ -700,7 +618,7 @@ export class Runtime {
 		if (answer === 'no') {
 			return false;
 		}
-		this.absorb(agent, taint);
+		agent.conversation.absorb(taint);
 		return true;
 	}
 
@@ -733,19 +651,19 @@ export class Runtime {
 	async deliver(agent: Agent, request: DeliverRequest): Promise<Delivery> {
 		const { name } = request;
 		const title = targetLabel(name);
-		const invokable = this.resolve(asAgent(agent), agent.name, name);
-		const run = await this.collect({ who: asAgent(agent), owner: agent.name, ...request });
+		const invokable = this.resolve(asAgent(agent), agent, name);
+		const run = await this.collect({ who: asAgent(agent), owner: agent, ...request });
 		const { ending } = run;
 		const readable = this.readable(agent, run.taint);
 		// From what was known before it ran, so two withheld runs can't differ by how far they got.
 		const withheld = async (): Promise<Delivery> => {
 			const schema = invokable.shape ? invokable.shape.schema : run.schema;
-			return { kind: 'withheld', schema, instead: await this.readableInstead(agent, agent.name, name) };
+			return { kind: 'withheld', schema, instead: await this.readableInstead(agent, name) };
 		};
 
 		if (ending.kind === 'failed') {
 			if (readable) {
-				this.absorb(agent, run.taint);
+				agent.conversation.absorb(run.taint);
 				return { kind: 'failed', error: ending.error };
 			}
 			this.ui.log(agent.name, `${title} failed`, errorText(ending.error));
@@ -763,7 +681,7 @@ export class Runtime {
 			if (!readable) {
 				return withheld();
 			}
-			this.absorb(agent, run.taint);
+			agent.conversation.absorb(run.taint);
 			return { kind: 'done' };
 		}
 

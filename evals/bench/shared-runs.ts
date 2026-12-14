@@ -91,9 +91,9 @@ for (const [name, source] of Object.entries(CAP_SOURCES)) {
 const DIRS = { caps: CAPS, homes: HOMES };
 const caps = await core.loadCaps(CAPS);
 const quiet = { ask: async () => 'once', show: () => { }, say: () => { }, log: () => { } };
-const OWNER = 'bench';
+const OWNER = new core.Agents(caps, DIRS).create('bench', ['bench']);
 
-const saved = await new core.Runtime(caps, quiet, DIRS).programs.save(OWNER, ['bench'], 'watch', `import poll from 'caps/bench/poll';
+const saved = await OWNER.programs.save('watch', `import poll from 'caps/bench/poll';
 export default async function* () { for await (const value of poll()) yield value.load; }`);
 if (!saved.ok) {
 	throw new Error(saved.errors);
@@ -103,7 +103,7 @@ type Sample = { starts: number; polls: number; wallMs: number; cpuMs: number; va
 
 /** Runs `readers` collects at once on a fresh runtime and measures them. */
 async function measure(name: string, readers: number, maxValues: number): Promise<Sample> {
-	const runtime = new core.Runtime(caps, quiet, DIRS);
+	const runtime = new core.Runtime(caps, quiet);
 	counters.starts = 0;
 	counters.polls = 0;
 	const cpu = process.cpuUsage();

@@ -1,4 +1,5 @@
 import type { SubjectRules, Table } from './store.ts';
+import type { Agent } from './agents.ts';
 import type { Effect } from './define.ts';
 
 // What an agent may do without asking, decided in one place.
@@ -21,12 +22,12 @@ export type Rule = 'allow' | 'ask' | 'deny';
 export type Policy = { read: Rule; readSensitive: Rule; mutating: 'allow' | 'ask'; send: 'ask' | 'deny' };
 export const DEFAULT_POLICY: Policy = { read: 'allow', readSensitive: 'ask', mutating: 'ask', send: 'ask' };
 
-export type Agent = { name: string; groups: string[]; policy: Policy };
+/** An agent as the store keeps it. In the app it is an `Agent` (agents.ts), which the registry makes from this. */
+export type AgentRecord = { name: string; groups: string[]; policy: Policy };
 
 /**
  * Who a run is for: the user, who may run and read anything, or an agent,
- * checked against its policy. There is no way to name an agent the runtime
- * doesn't hold: an agent object it didn't register reaches nothing.
+ * checked against its own rules.
  */
 export type Principal = { kind: 'user' } | { kind: 'agent'; agent: Agent };
 
@@ -74,18 +75,28 @@ export function hasFloor(subject: Subject): boolean {
 	return subject.effect === 'destructive' || subject.approval === 'always';
 }
 
-/** Rules set for single capabilities, per agent: they come before the agent's own rules. */
-export class Overrides {
+/**
+ * One agent's rules for single capabilities: what the user answered "always"
+ * to, or set by command. They come before the agent's own policy.
+ */
+export class CapabilityRules {
 	/** Kept in a table of the store, one record of rules per agent. */
-	constructor(private readonly byAgent: Table<SubjectRules>) { }
+	constructor(
+		private readonly byAgent: Table<SubjectRules>,
+		private readonly agentName: string,
+	) { }
 
-	get(agentName: string, subjectName: string, action: Action): Rule | undefined {
-		return this.byAgent.get(agentName)?.[subjectName]?.[action];
+	private get subjects(): SubjectRules {
+		return this.byAgent.get(this.agentName) ?? {};
 	}
 
-	/** Sets an override, or removes it when `rule` is undefined. */
-	set(agentName: string, subjectName: string, action: Action, rule: Rule | undefined) {
-		const subjects: SubjectRules = { ...this.byAgent.get(agentName) };
+	get(subjectName: string, action: Action): Rule | undefined {
+		return this.subjects[subjectName]?.[action];
+	}
+
+	/** Sets a rule, or removes it when `rule` is undefined. */
+	set(subjectName: string, action: Action, rule: Rule | undefined) {
+		const subjects: SubjectRules = { ...this.subjects };
 		const rules = { ...subjects[subjectName] };
 		if (rule === undefined) {
 			delete rules[action];
@@ -97,20 +108,27 @@ export class Overrides {
 		} else {
 			subjects[subjectName] = rules;
 		}
-		this.byAgent.set(agentName, subjects);
+		this.byAgent.set(this.agentName, subjects);
 	}
 
-	/** Removes every override of `action` for an agent: setting one of its own rules starts it over. */
-	clear(agentName: string, action: Action) {
-		for (const subjectName of Object.keys(this.byAgent.get(agentName) ?? {})) {
-			this.set(agentName, subjectName, action, undefined);
+	/** Removes every rule for `action`: setting one of the agent's own rules starts it over. */
+	clear(action: Action) {
+		for (const subjectName of Object.keys(this.subjects)) {
+			this.set(subjectName, action, undefined);
 		}
 	}
 
-	/** Every override of an agent, sorted, for listing. */
-	list(agentName: string): { subject: string; action: Action; rule: Rule }[] {
+	/** Removes every rule set for one capability or projection. */
+	reset(subjectName: string) {
+		for (const action of ACTIONS) {
+			this.set(subjectName, action, undefined);
+		}
+	}
+
+	/** Every rule, sorted, for listing. */
+	list(): { subject: string; action: Action; rule: Rule }[] {
 		const rows: { subject: string; action: Action; rule: Rule }[] = [];
-		for (const [subject, rules] of Object.entries(this.byAgent.get(agentName) ?? {})) {
+		for (const [subject, rules] of Object.entries(this.subjects)) {
 			for (const action of ACTIONS) {
 				const rule = rules[action];
 				if (rule) {
@@ -123,21 +141,20 @@ export class Overrides {
 }
 
 /**
- * What `agent` may do with `subject` without asking. Pure: the runtime looks
- * up the subject and the overrides, and acts on the answer.
+ * What an agent with `policy` may do with `subject` without asking.
+ * `override`: its rule for this one capability, if it has one. Pure.
  */
-export function decide(agent: Agent, subject: Subject, action: Action, overrides: Overrides): Rule {
-	const override = overrides.get(agent.name, subject.name, action);
+export function decide(policy: Policy, subject: Subject, action: Action, override: Rule | undefined): Rule {
 	if (action === 'read') {
-		return override ?? (subject.sensitive ? agent.policy.readSensitive : agent.policy.read);
+		return override ?? (subject.sensitive ? policy.readSensitive : policy.read);
 	}
 	if (action === 'send') {
-		return strictest([override ?? agent.policy.send, 'ask']);
+		return strictest([override ?? policy.send, 'ask']);
 	}
 	if (!isGated(subject)) {
 		return 'allow';
 	}
-	const ownRule: Rule = subject.effect === 'mutating' ? agent.policy.mutating : 'ask';
+	const ownRule: Rule = subject.effect === 'mutating' ? policy.mutating : 'ask';
 	const rule = override ?? ownRule;
 	if (hasFloor(subject)) {
 		return strictest([rule, 'ask']);

@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { mkdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
-import { DEFAULT_POLICY, HEADLESS, Runtime, USER, asAgent, loadCaps, memoryStore, newTaint, sqliteStore, type Agent, type Store, type Table } from '../src/index.ts';
+import { Agents, DEFAULT_POLICY, HEADLESS, Runtime, asAgent, loadCaps, memoryStore, newTaint, sqliteStore, type AgentRecord, type Store, type Table } from '../src/index.ts';
 
-// What phase 5 promises: a runtime keeps what it remembers in its store, so a
-// second implementation can persist it, and two runtimes share nothing unless
-// they are given the same one.
+// What is remembered about agents is in a store, which only the registry
+// (`Agents`) reads and writes: a second implementation can persist it, and two
+// registries share nothing unless they are given the same one.
 
 const CAPS = join(import.meta.dirname, 'fixtures', 'caps');
 const HOMES = join(import.meta.dirname, '..', '..', '..', '.proto-home', `store-test-${process.pid}`);
@@ -23,7 +23,11 @@ const IMPLEMENTATIONS: [string, () => Store][] = [
 ];
 
 const caps = await loadCaps(CAPS);
-const newAgent = (): Agent => ({ name: 'tester', groups: ['secret', 'out'], policy: { ...DEFAULT_POLICY, readSensitive: 'allow' } });
+const POLICY = { ...DEFAULT_POLICY, readSensitive: 'allow' as const };
+/** A registry over `store` with its homes under `home`, and the agent every test uses. */
+const registry = (home: string, store: Store) => new Agents(caps, homes(home), store);
+const newAgent = (agents: Agents) => agents.create('tester', ['secret', 'out'], POLICY);
+const gate = new Runtime(caps, HEADLESS);
 
 /** A store that notes every write, as one on disk would have to see it. */
 function recordingStore(memory: Store): { store: Store; writes: string[] } {
@@ -57,74 +61,86 @@ function recordingStore(memory: Store): { store: Store; writes: string[] } {
 
 for (const [where, newStore] of IMPLEMENTATIONS) {
 describe(`the store, ${where}`, () => {
-	test('two runtimes in one process have their own homes, agents and broken programs', async () => {
-		const first = new Runtime(caps, HEADLESS, homes('first'), newStore());
-		const second = new Runtime(caps, HEADLESS, homes('second'), newStore());
-		const agent = newAgent();
-		first.agents.set(agent.name, agent);
+	test('two registries in one process have their own homes, agents and broken programs', async () => {
+		const first = registry('first', newStore());
+		const second = registry('second', newStore());
+		const agent = newAgent(first);
 
-		const broken = await first.programs.save(agent.name, agent.groups, 'p', `export default async () => missing;`);
+		const broken = await agent.programs.save('p', `export default async () => missing;`);
 		assert.ok(!broken.ok);
-		assert.equal(first.programs.isBroken(agent.name, 'p'), true);
+		assert.equal(agent.programs.isBroken('p'), true);
 
-		assert.equal(second.agents.has(agent.name), false);
-		assert.equal(second.programs.isBroken(agent.name, 'p'), false);
-		assert.equal(await second.programs.read(agent.name, 'p'), undefined);
-		assert.deepEqual(await first.programs.list(agent.name), ['p']);
+		assert.equal(second.has(agent.name), false);
+		const namesake = newAgent(second);
+		assert.equal(namesake.programs.isBroken('p'), false);
+		assert.equal(await namesake.programs.read('p'), undefined);
+		assert.deepEqual(await agent.programs.list(), ['p']);
 	});
 
-	test('a second runtime on the same store picks up agents, rules, and what conversations hold', async () => {
+	test('a second registry on the same store picks up agents, rules, and what conversations hold', async () => {
 		const store = newStore();
-		const first = new Runtime(caps, HEADLESS, homes('shared'), store);
-		const agent = newAgent();
-		first.agents.set(agent.name, agent);
-		first.overrides.set(agent.name, 'secret/shares', 'read', 'deny');
+		const agent = newAgent(registry('shared', store));
+		agent.rules.set('secret/shares', 'read', 'deny');
 		const taint = newTaint();
 		taint.labels.add('sensitive');
 		taint.caps.add('secret/salary');
-		first.absorb(agent, taint);
+		agent.conversation.absorb(taint);
 
-		const second = new Runtime(caps, HEADLESS, homes('shared'), store);
-		assert.equal(second.agents.get(agent.name), agent);
-		assert.equal(second.decide(agent, 'secret/shares', 'read'), 'deny');
-		assert.deepEqual([...second.contextOf(agent).labels], ['sensitive']);
+		const restored = registry('shared', store).get(agent.name)!;
+		assert.deepEqual(restored.groups, agent.groups);
+		assert.equal(restored.ruleFor('secret/shares', 'read'), 'deny');
+		assert.deepEqual([...restored.conversation.holds.labels], ['sensitive']);
 		// Holding private data, an outside call asks, and HEADLESS refuses.
-		const run = await second.collect({ who: asAgent(agent), owner: agent.name, name: 'caps/out/ping' });
+		const run = await gate.collect({ who: asAgent(restored), owner: restored, name: 'caps/out/ping' });
 		assert.equal(run.ending.kind, 'failed');
 	});
 
 	test('every change reaches the store as a write', async () => {
 		const { store, writes } = recordingStore(newStore());
-		const runtime = new Runtime(caps, HEADLESS, homes('recorded'), store);
-		const agent = newAgent();
-		runtime.agents.set(agent.name, agent);
-		runtime.overrides.set(agent.name, 'secret/shares', 'read', 'ask');
+		const agent = newAgent(registry('recorded', store));
+		agent.setPolicy({ read: 'ask' });
+		agent.rules.set('secret/shares', 'read', 'ask');
 		const taint = newTaint();
 		taint.labels.add('sensitive');
-		runtime.absorb(agent, taint);
-		await runtime.programs.save(agent.name, agent.groups, 'bad', `export default async () => missing;`);
-		await runtime.programs.save(agent.name, agent.groups, 'bad', `export default async () => 1;`);
-		runtime.startFresh(agent.name);
+		agent.conversation.absorb(taint);
+		agent.conversation.keep([{ role: 'user', content: 'hello' }]);
+		await agent.programs.save('bad', `export default async () => missing;`);
+		await agent.programs.save('bad', `export default async () => 1;`);
+		agent.conversation.startFresh();
 
 		assert.deepEqual(writes, [
 			'set agents/tester',
+			'set agents/tester',
 			'set overrides/tester',
 			'set contexts/tester',
+			'set conversations/tester',
 			'set programs/tester/bad',
 			'set programs/tester/bad',
+			'delete conversations/tester',
 			'delete contexts/tester',
 		]);
 	});
 
-	test('reading what a conversation holds writes nothing', () => {
+	test('asking an agent what it holds, reaches or may do writes nothing', () => {
 		const { store, writes } = recordingStore(newStore());
-		const runtime = new Runtime(caps, HEADLESS, homes('read-only'), store);
-		const agent = newAgent();
-		runtime.agents.set(agent.name, agent);
+		const agent = newAgent(registry('read-only', store));
 		writes.length = 0;
-		runtime.contextOf(agent);
-		runtime.capsFor(USER);
+		void agent.conversation.holds;
+		void agent.conversation.messages;
+		agent.capabilities();
+		agent.ruleFor('secret/shares', 'read');
 		assert.deepEqual(writes, []);
+	});
+
+	test('starting fresh clears the messages and what they held together', () => {
+		const agent = newAgent(registry('fresh', newStore()));
+		const taint = newTaint();
+		taint.labels.add('untrusted');
+		agent.conversation.absorb(taint);
+		agent.conversation.keep([{ role: 'user', content: 'read this page' }]);
+		agent.conversation.startFresh();
+		assert.deepEqual(agent.conversation.messages, []);
+		assert.equal(agent.conversation.holds.labels.size, 0);
 	});
 });
 }
@@ -133,35 +149,31 @@ describe('the SQLite store', () => {
 	test('what it was told is there when the file is opened again', async () => {
 		const path = newFile();
 		const store = sqliteStore(path);
-		const runtime = new Runtime(caps, HEADLESS, homes('reopened'), store);
-		const agent = newAgent();
-		runtime.agents.set(agent.name, agent);
-		runtime.overrides.set(agent.name, 'secret/shares', 'read', 'deny');
+		const agent = newAgent(registry('reopened', store));
+		agent.rules.set('secret/shares', 'read', 'deny');
 		const taint = newTaint();
 		taint.labels.add('sensitive');
 		taint.caps.add('secret/salary');
-		runtime.absorb(agent, taint);
-		store.conversations.set(agent.name, [{ role: 'user', content: 'hello' }]);
-		await runtime.programs.save(agent.name, agent.groups, 'bad', `export default async () => missing;`);
+		agent.conversation.absorb(taint);
+		agent.conversation.keep([{ role: 'user', content: 'hello' }]);
+		await agent.programs.save('bad', `export default async () => missing;`);
 		store.close();
 
 		const reopened = sqliteStore(path);
-		const later = new Runtime(caps, HEADLESS, homes('reopened'), reopened);
-		const restored = later.agents.get(agent.name)!;
-		assert.deepEqual(restored, agent);
-		assert.equal(later.decide(restored, 'secret/shares', 'read'), 'deny');
-		assert.deepEqual(later.contextOf(restored), { labels: new Set(['sensitive']), sources: new Set(['secret/salary']) });
-		assert.deepEqual(reopened.conversations.get(agent.name), [{ role: 'user', content: 'hello' }]);
-		assert.equal(later.programs.isBroken(agent.name, 'bad'), true);
-		// The restored agent is one the runtime holds: it still reaches its capabilities.
-		assert.ok(later.capsFor(asAgent(restored)).length > 0);
+		const restored = registry('reopened', reopened).get(agent.name)!;
+		assert.deepEqual(restored.policy, POLICY);
+		assert.equal(restored.ruleFor('secret/shares', 'read'), 'deny');
+		assert.deepEqual(restored.conversation.holds, { labels: new Set(['sensitive']), sources: new Set(['secret/salary']) });
+		assert.deepEqual(restored.conversation.messages, [{ role: 'user', content: 'hello' }]);
+		assert.equal(restored.programs.isBroken('bad'), true);
+		assert.ok(restored.capabilities().length > 0);
 		reopened.close();
 	});
 
 	test('a value changed in place is stored once it is set again, and not before', () => {
 		const path = newFile();
 		const store = sqliteStore(path);
-		const agent = newAgent();
+		const agent: AgentRecord = { name: 'tester', groups: ['secret'], policy: { ...DEFAULT_POLICY } };
 		store.agents.set(agent.name, agent);
 		agent.policy.read = 'deny';
 		store.close();

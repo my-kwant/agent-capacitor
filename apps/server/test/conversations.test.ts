@@ -6,8 +6,8 @@ import type { Message, Model } from '@ajit/agents';
 import { loadCaps, memoryStore } from '@ajit/core';
 import { createApp } from '../src/app.ts';
 
-// A conversation's history is in the store, not in the server's own maps, so
-// a second app on the same store carries it on.
+// A conversation's messages are the agent's own, kept in the store, so a
+// second app on the same store carries it on.
 
 const CAPS = join(import.meta.dirname, 'scenarios', 'caps');
 const HOMES = join(import.meta.dirname, '..', '..', '..', '.proto-home', `conversations-test-${process.pid}`);

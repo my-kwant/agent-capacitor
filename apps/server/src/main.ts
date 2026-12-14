@@ -41,10 +41,10 @@ if (AJIT_MODEL) {
 	model = openaiModel(baseUrl, apiKey, AJIT_MODEL);
 	modelDescription = `model ${AJIT_MODEL}`;
 }
-const { terminal, shell, runtime } = createApp(caps, model, dirs, store);
+const { terminal, shell, agents } = createApp(caps, model, dirs, store);
 // What an agent reads goes to its model. The scripted one runs here; a real
 // one counts as off the machine unless the user says it is local.
-runtime.model = AJIT_MODEL && AJIT_MODEL_LOCATION !== 'local' ? 'external' : 'local';
+agents.model = AJIT_MODEL && AJIT_MODEL_LOCATION !== 'local' ? 'external' : 'local';
 
 const groupCount = new Set([...caps.values()].map((cap) => cap.group)).size;
 terminal.say(

@@ -1,4 +1,4 @@
-import { ACTIONS, CAPS_PREFIX, DEFAULT_POLICY, PROGRAM_NAME, USER, asAgent, parseCapabilityRef, withoutCapsPrefix, type Action, type Agent, type Rule, type Runtime } from '@ajit/core';
+import { CAPS_PREFIX, PROGRAM_NAME, USER, parseCapabilityRef, withoutCapsPrefix, type Action, type Agent, type Agents, type Rule, type Runtime } from '@ajit/core';
 import { KIND } from '@ajit/agents';
 import type { Conversations } from './conversations.ts';
 import { RESERVED_NAMES, type Terminal } from './terminal.ts';
@@ -54,6 +54,7 @@ function errorMessage(err: unknown): string {
 export class Shell {
 	constructor(
 		private readonly runtime: Runtime,
+		private readonly agents: Agents,
 		private readonly terminal: Terminal,
 		private readonly conversations: Conversations,
 	) { }
@@ -80,7 +81,7 @@ export class Shell {
 		if (addressed) {
 			const agentName = addressed[1]!.toLowerCase();
 			const message = addressed[2]!;
-			if (this.runtime.agents.has(agentName)) {
+			if (this.agents.has(agentName)) {
 				this.terminal.say('user', `🎙 @${agentName} ${message}`);
 				return this.conversations.send(agentName, message);
 			}
@@ -139,7 +140,7 @@ export class Shell {
 	}
 
 	private sendToAgent(agentName: string, text: string) {
-		if (!this.runtime.agents.has(agentName)) {
+		if (!this.agents.has(agentName)) {
 			return this.say(`No agent "${agentName}". Make one with: /new @${agentName || '<agent>'} <group,group>`);
 		}
 		if (text) {
@@ -148,14 +149,14 @@ export class Shell {
 	}
 
 	private createAgent(name: string | undefined, groupList: string) {
-		const { runtime } = this;
+		const { agents } = this;
 		if (name === undefined || !PROGRAM_NAME.test(name)) {
 			return this.say('Usage: /new @<agent> <group,group>');
 		}
 		if (RESERVED_NAMES.has(name)) {
 			return this.say(`"${name}" is reserved: pick another name.`);
 		}
-		if (runtime.agents.has(name)) {
+		if (agents.has(name)) {
 			return this.say(`"${name}" already exists.`);
 		}
 
@@ -169,9 +170,7 @@ export class Shell {
 			return this.say(`No such group: ${unknownGroups.join(', ')}. Groups: ${knownGroups.join(', ')}`);
 		}
 
-		runtime.agents.set(name, { name, groups: wantedGroups, policy: { ...DEFAULT_POLICY } });
-
-		const caps = runtime.capsFor(asAgent(runtime.agents.get(name)!));
+		const caps = agents.create(name, wantedGroups).capabilities();
 		const capNames = caps.map((cap) => cap.name);
 		const changingCaps = caps.filter((cap) => cap.capability.effect !== 'none').map((cap) => cap.name);
 		const externalCaps = caps.filter((cap) => cap.capability.external).map((cap) => cap.name);
@@ -189,7 +188,7 @@ export class Shell {
 	}
 
 	private listAgents() {
-		const agents = [...this.runtime.agents.values()];
+		const agents = this.agents.all();
 		if (agents.length === 0) {
 			return this.say('No agents yet. Try: /new @finance brave,finnhub');
 		}
@@ -201,7 +200,7 @@ export class Shell {
 	}
 
 	private startFresh(agentName: string) {
-		if (!this.runtime.agents.has(agentName)) {
+		if (!this.agents.has(agentName)) {
 			return this.say('Usage: /fresh @<agent>');
 		}
 		if (this.conversations.startFresh(agentName) === 'busy') {
@@ -216,7 +215,7 @@ export class Shell {
 	 * this agent; without, the agent's own.
 	 */
 	private setRule(rule: Rule, agentName: string, action: string | undefined, target: string | undefined) {
-		const agent = this.runtime.agents.get(agentName);
+		const agent = this.agents.get(agentName);
 		if (!agent || (action !== 'read' && action !== 'change' && action !== 'send')) {
 			return this.say(RULE_USAGE);
 		}
@@ -232,18 +231,16 @@ export class Shell {
 
 		// Setting an agent's rule starts it over: what was set for single capabilities of that kind goes too.
 		if (action === 'read') {
-			agent.policy[target === 'sensitive' ? 'readSensitive' : 'read'] = rule;
+			agent.setPolicy(target === 'sensitive' ? { readSensitive: rule } : { read: rule });
 		} else if (action === 'change') {
 			if (rule === 'deny') {
 				return this.say(`Changes can be allowed or asked about for an agent. To deny one, name it: /deny @${agentName} change caps/<group>/<name>`);
 			}
-			agent.policy.mutating = rule;
+			agent.setPolicy({ mutating: rule });
 		} else {
-			agent.policy.send = rule as 'ask' | 'deny';
+			agent.setPolicy({ send: rule as 'ask' | 'deny' });
 		}
-		// Changed in place, so set again: the store sees the write.
-		this.runtime.agents.set(agentName, agent);
-		this.runtime.overrides.clear(agentName, action);
+		agent.rules.clear(action);
 		return this.say(`@${agentName}: ${this.rulesText(agent)}${this.heldText(agent)}`);
 	}
 
@@ -258,20 +255,19 @@ export class Shell {
 		if (action !== 'read' && projectionName !== undefined) {
 			return this.say(`A projection is only read: set "${action}" on its capability.`);
 		}
-		this.runtime.overrides.set(agent.name, subjectName, action, rule);
-		const now = this.runtime.decide(agent, subjectName, action);
+		agent.rules.set(subjectName, action, rule);
+		const now = agent.ruleFor(subjectName, action);
 		const floor = rule === 'allow' && now !== 'allow' ? ` It still asks: ${target} asks before every run.` : '';
 		return this.say(`@${agent.name}: ${rule} ${action} ${target}.${floor}`);
 	}
 
 	/** Removes every rule set for one capability, so the agent's own rules decide again. */
 	private resetCapability(agentName: string, subjectName: string | undefined) {
-		if (!this.runtime.agents.has(agentName) || subjectName === undefined) {
+		const agent = this.agents.get(agentName);
+		if (!agent || subjectName === undefined) {
 			return this.say('Usage: /reset @<agent> caps/<group>/<name>');
 		}
-		for (const action of ACTIONS) {
-			this.runtime.overrides.set(agentName, subjectName, action, undefined);
-		}
+		agent.rules.reset(subjectName);
 		return this.say(`@${agentName}: ${CAPS_PREFIX}${subjectName} follows its own rules again.`);
 	}
 
@@ -279,24 +275,24 @@ export class Shell {
 	private rulesText(agent: Agent): string {
 		const { read, readSensitive, mutating, send } = agent.policy;
 		const own = [`${read} read`, `${readSensitive} read sensitive`, `${mutating} change`, `${send} send`];
-		const single = this.runtime.overrides.list(agent.name).map(({ subject, action, rule }) => `${rule} ${action} ${CAPS_PREFIX}${subject}`);
+		const single = agent.rules.list().map(({ subject, action, rule }) => `${rule} ${action} ${CAPS_PREFIX}${subject}`);
 		return [...own, ...single].join(', ');
 	}
 
 	/** What an agent's conversation already holds, which a tighter rule doesn't take back. */
 	private heldText(agent: Agent): string {
-		const context = this.runtime.contextOf(agent);
-		if (context.sources.size === 0) {
+		const { sources: held } = agent.conversation.holds;
+		if (held.size === 0) {
 			return '';
 		}
-		const sources = [...context.sources].sort().map((source) => `${CAPS_PREFIX}${source}`);
+		const sources = [...held].sort().map((source) => `${CAPS_PREFIX}${source}`);
 		return `. Its conversation still holds what it read from ${sources.join(', ')}: /fresh @${agent.name} starts it over.`;
 	}
 
 	private async list(target: string | undefined) {
 		const path = target?.replace(/\/+$/, '');
 		if (path === undefined || path === '') {
-			const agents = [...this.runtime.agents.keys()].map((agentName) => `@${agentName}`);
+			const agents = this.agents.names().map((agentName) => `@${agentName}`);
 			return this.say([CAPS_PREFIX, ...agents].join('\n'));
 		}
 		if (path === 'caps') {
@@ -307,8 +303,9 @@ export class Shell {
 			return this.listGroup(path, group);
 		}
 		const agentName = agentNamed(path);
-		if (agentName !== undefined && this.runtime.agents.has(agentName)) {
-			const programs = (await this.runtime.programs.list(agentName)).map((name) => `@${agentName}/${name}`);
+		const agent = agentName === undefined ? undefined : this.agents.get(agentName);
+		if (agent) {
+			const programs = (await agent.programs.list()).map((name) => `@${agentName}/${name}`);
 			return this.say(programs.join('\n') || '(no programs yet)');
 		}
 		return this.say(`/ls: ${target}: not found. Try: /ls caps, /ls caps/<group>, /ls @<agent>`);
@@ -338,9 +335,7 @@ export class Shell {
 		}
 		const programMatch = path.match(/^@([\w-]+)\/([\w-]+?)(\.ts)?$/);
 		if (programMatch) {
-			const owner = programMatch[1]!;
-			const programName = programMatch[2]!;
-			const source = await this.runtime.programs.read(owner, programName);
+			const source = await this.agents.get(programMatch[1]!)?.programs.read(programMatch[2]!);
 			return this.say(source ?? notFound);
 		}
 		return this.say(notFound);
@@ -348,8 +343,8 @@ export class Shell {
 
 	private async runAsUser(target: string, jsonWords: string[]) {
 		const [ownerWord, name = ''] = target.replace(/\.ts$/, '').split('/');
-		const owner = agentNamed(ownerWord) ?? '';
-		if (!this.runtime.agents.has(owner) || !PROGRAM_NAME.test(name)) {
+		const owner = this.agents.get(agentNamed(ownerWord) ?? '');
+		if (!owner || !PROGRAM_NAME.test(name)) {
 			return this.say('Usage: /run @<agent>/<program> [json input]');
 		}
 		let input: unknown;
@@ -367,13 +362,13 @@ export class Shell {
 			return this.say(`/run: ${errorMessage(run.ending.error)}`);
 		}
 		if (run.ending.kind === 'timed-out' && run.values.length === 0) {
-			return this.say(`/run: @${owner}/${name} gave nothing within 4 s.`);
+			return this.say(`/run: @${owner.name}/${name} gave nothing within 4 s.`);
 		}
 		if (run.gives === 'none') {
 			return this.say(`/run: ${target} is done. It gives nothing.`);
 		}
 		const output = run.values.length === 1 ? run.values[0] : run.values;
-		return this.terminal.json(`@${owner}/${name}`, output);
+		return this.terminal.json(`@${owner.name}/${name}`, output);
 	}
 
 	private listViews() {

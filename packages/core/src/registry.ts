@@ -1,5 +1,6 @@
 import { readdir } from 'node:fs/promises';
-import { capabilityRefText } from './target.ts';
+import type { Subject } from './policy.ts';
+import { capabilityRefText, parseCapabilityRef } from './target.ts';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { z } from 'zod';
@@ -144,4 +145,22 @@ export function capModule(name: string, schemas: Schemas, gives: Gives, projecti
 		lines.push(`export const ${projectionName} = __cap(${target}, ${JSON.stringify(gives)}, { ${input}output: ${projection.output} });`);
 	}
 	return lines.join('\n');
+}
+
+/**
+ * A capability, or a projection of it ("<cap>#<projection>"), as the policy
+ * sees it. Undefined for a name the catalogue doesn't hold.
+ */
+export function subjectOf(caps: ReadonlyMap<string, CatalogueEntry>, name: string): Subject | undefined {
+	const { cap: capName, projection } = parseCapabilityRef(name);
+	const cap = caps.get(capName);
+	if (!cap) {
+		return undefined;
+	}
+	const { effect, approval } = cap.capability;
+	const sensitive = projection === undefined ? cap.capability.sensitive : cap.projections[projection]?.sensitive;
+	if (sensitive === undefined) {
+		return undefined;
+	}
+	return { name, sensitive, effect, approval };
 }

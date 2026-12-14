@@ -1,4 +1,4 @@
-import { asAgent, capabilityRefText, type Action, type Agent, type CatalogueEntry, type Rule, type Runtime } from '@ajit/core';
+import { capabilityRefText, type Action, type Agent, type CatalogueEntry, type Rule } from '@ajit/core';
 import { DEFAULT_VIEWS, viewModules, type ViewSetup } from './views.ts';
 
 // What an agent is told: how to answer, how to write programs and views, and
@@ -10,9 +10,9 @@ import { DEFAULT_VIEWS, viewModules, type ViewSetup } from './views.ts';
  */
 export type Listing = 'full' | 'slim';
 
-export async function systemPrompt(runtime: Runtime, agent: Agent, listingStyle: Listing = 'full', views: ViewSetup = DEFAULT_VIEWS): Promise<string> {
-  const caps = runtime.capsFor(asAgent(agent));
-  const ruleOf: RuleOf = (subjectName, action) => runtime.decide(agent, subjectName, action);
+export async function systemPrompt(agent: Agent, listingStyle: Listing = 'full', views: ViewSetup = DEFAULT_VIEWS): Promise<string> {
+  const caps = agent.capabilities();
+  const ruleOf: RuleOf = (subjectName, action) => agent.ruleFor(subjectName, action);
   const entries = caps.map((cap) => describeCapability(cap, listingStyle, ruleOf));
   let listing = entries.join('\n\n');
   if (!listing) {
@@ -29,7 +29,7 @@ Keep replies short.`;
 /** What the prompt and the shell call each kind of capability, after the wrapper it was made with. */
 export const KIND = { one: 'request', many: 'stream', none: 'action' } as const;
 
-/** What the agent may do with a capability or projection: the runtime's decision, so the prompt never disagrees with it. */
+/** What the agent may do with a capability or projection: the agent's own answer, so the prompt never disagrees with it. */
 type RuleOf = (subjectName: string, action: Action) => Rule;
 
 function describeCapability(cap: CatalogueEntry, listingStyle: Listing, ruleOf: RuleOf): string {

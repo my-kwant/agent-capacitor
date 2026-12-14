@@ -34,7 +34,7 @@ async function shell() {
 		routed.push(text);
 	};
 	await app.shell.command('/new @helper act,secret,out');
-	const helper = app.runtime.agents.get('helper')!;
+	const helper = app.agents.get('helper')!;
 	return { ...app, lines, routed, helper, type: (line: string) => app.shell.command(line) };
 }
 
@@ -59,12 +59,12 @@ describe('lines', () => {
 
 describe('agents', () => {
 	test('/new takes @<agent>, and refuses a bare name', async () => {
-		const { type, runtime, lines } = await shell();
+		const { type, agents, lines } = await shell();
 		await type('/new second act');
-		assert.equal(runtime.agents.has('second'), false);
+		assert.equal(agents.has('second'), false);
 		assert.match(lines.at(-1)!, /^Usage: \/new @<agent>/);
 		await type('/new @second act');
-		assert.equal(runtime.agents.has('second'), true);
+		assert.equal(agents.has('second'), true);
 	});
 
 	test('/fresh @<agent> starts over; a bare name shows the usage', async () => {
@@ -101,11 +101,11 @@ describe('rules', () => {
 	});
 
 	test('a capability is named as a program imports it, and /reset removes its rules', async () => {
-		const { type, runtime, helper, lines } = await shell();
+		const { type, helper, lines } = await shell();
 		await type('/deny @helper read caps/secret/salary');
 		await type('/deny @helper send caps/out/send');
-		assert.equal(runtime.decide(helper, 'secret/salary', 'read'), 'deny');
-		assert.equal(runtime.decide(helper, 'out/send', 'send'), 'deny');
+		assert.equal(helper.ruleFor('secret/salary', 'read'), 'deny');
+		assert.equal(helper.ruleFor('out/send', 'send'), 'deny');
 		await type('/agents');
 		assert.match(lines.at(-1)!, /deny send caps\/out\/send, deny read caps\/secret\/salary/);
 
@@ -113,8 +113,8 @@ describe('rules', () => {
 		assert.match(lines.at(-1)!, /^No capability or projection "secret\/salary"/);
 
 		await type('/reset @helper caps/secret/salary');
-		assert.equal(runtime.decide(helper, 'secret/salary', 'read'), 'ask');
-		assert.equal(runtime.decide(helper, 'out/send', 'send'), 'deny', 'the other capability keeps its rule');
+		assert.equal(helper.ruleFor('secret/salary', 'read'), 'ask');
+		assert.equal(helper.ruleFor('out/send', 'send'), 'deny', 'the other capability keeps its rule');
 	});
 
 	test('a floored capability says it still asks', async () => {

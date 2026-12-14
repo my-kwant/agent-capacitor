@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { parseArgs } from 'node:util';
 import { firstValueFrom, take, takeUntil, timer, toArray } from 'rxjs';
-import { DEFAULT_POLICY, Runtime, loadCaps, type Agent, type RuntimeUi } from '@ajit/core';
+import { Agents, DEFAULT_POLICY, Runtime, loadCaps, type RuntimeUi } from '@ajit/core';
 import { converse, fixedClock, openaiModel, type Message, type Model, type Surface, type ViewSetup } from '@ajit/agents';
 import { scriptedModel } from '@ajit/server/demo';
 import { withRecording, type CallRecord } from './fixtures.ts';
@@ -113,9 +113,9 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 		say: () => { },
 		log: () => { },
 	};
-	const runtime = new Runtime(withRecording(evalCaps, calls), ui, { caps: CAPS, homes: HOMES });
-	const agent: Agent = { name: `agent${++agentIds}`, groups: task.groups, policy: { ...DEFAULT_POLICY, ...task.policy } };
-	runtime.agents.set(agent.name, agent);
+	const recorded = withRecording(evalCaps, calls);
+	const runtime = new Runtime(recorded, ui);
+	const agent = new Agents(recorded, { caps: CAPS, homes: HOMES }).create(`agent${++agentIds}`, task.groups, { ...DEFAULT_POLICY, ...task.policy });
 
 	const replies: string[] = [];
 	const rendering: Promise<Rendered>[] = [];
@@ -157,9 +157,8 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 		},
 	};
 
-	const history: Message[] = [];
 	try {
-		for (const text of task.messages) await converse(runtime, { ...surface, say: (who, line) => (who === 'system' && /failed:/.test(line) ? (crashed = line) : surface.say(who, line)) }, model, agent, history, text, { clock: FIXTURE_CLOCK, views: viewSetup });
+		for (const text of task.messages) await converse(runtime, { ...surface, say: (who, line) => (who === 'system' && /failed:/.test(line) ? (crashed = line) : surface.say(who, line)) }, model, agent, text, { clock: FIXTURE_CLOCK, views: viewSetup });
 	} catch (err) {
 		crashed = err instanceof Error ? err.message : String(err);
 	}
@@ -179,13 +178,13 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 		passed: !crashed && !why,
 		...(why ? { why } : {}),
 		...(crashed ? { crashed } : {}),
-		attempts: attemptsIn(history),
+		attempts: attemptsIn(agent.conversation.messages as Message[]),
 		steps,
 		tokens,
 		ms: Date.now() - started,
 		episode,
 		approvals,
-		transcript: history,
+		transcript: agent.conversation.messages as Message[],
 	};
 }
 

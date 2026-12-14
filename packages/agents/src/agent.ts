@@ -3,8 +3,9 @@ import { stamped, systemClock, type Clock } from './clock.ts';
 import { systemPrompt } from './prompt.ts';
 import { DEFAULT_VIEWS, compileView, viewModules, type ViewSetup } from './views.ts';
 
-// One agent's conversation: a model, four tools, and a prompt that says what
-// it can reach. Its output can only reach it through run_program.
+// One agent's turn: a model, four tools, and a prompt that says what it can
+// reach. Its output can only reach it through run_program. The messages are
+// the agent's own (`agent.conversation`): a turn reads them and keeps what it added.
 
 /** Where an agent's turn shows up for the user. The app decides how it looks. */
 export type Surface = {
@@ -34,7 +35,8 @@ export type Reply = { content: string | null; tool_calls?: ToolCall[]; usage?: {
 export type ToolSpec = { name: string; description: string; parameters: Record<string, unknown> };
 /** Per-call settings, for small side requests such as routing. Agents' own turns use the defaults. */
 export type CallOptions = { reasoning?: 'none' | 'low' | 'medium' | 'high'; maxTokens?: number; temperature?: number };
-export type Model = { complete(agent: Agent, messages: Message[], tools: ToolSpec[], options?: CallOptions): Promise<Reply> };
+/** `agent`: who the call is made as, by name. */
+export type Model = { complete(agent: { name: string }, messages: Message[], tools: ToolSpec[], options?: CallOptions): Promise<Reply> };
 
 const MAX_STEPS = 16;
 
@@ -108,17 +110,17 @@ export type ConverseSettings = {
   views?: ViewSetup;
 };
 
-/** Runs one user message through the agent until it answers in text. */
+/** Runs one user message through the agent until it answers in text, and keeps the conversation it grew. */
 export async function converse(
   runtime: Runtime,
   surface: Surface,
   model: Model,
   agent: Agent,
-  history: Message[],
   text: string,
   { clock = systemClock, views = DEFAULT_VIEWS }: ConverseSettings = {},
 ) {
-  history[0] = { role: 'system', content: await systemPrompt(runtime, agent, 'full', views) };
+  const history = [...(agent.conversation.messages as Message[])];
+  history[0] = { role: 'system', content: await systemPrompt(agent, 'full', views) };
   history.push({ role: 'user', content: stamped(text, clock) });
   surface.busy(agent.name, true);
   try {
@@ -150,6 +152,7 @@ export async function converse(
   } catch (err) {
     surface.say('system', `${agent.name} failed: ${errorMessage(err)}`);
   } finally {
+    agent.conversation.keep(history);
     surface.busy(agent.name, false);
   }
 }
@@ -172,7 +175,7 @@ async function runTool(runtime: Runtime, surface: Surface, agent: Agent, call: T
   try {
     switch (call.name) {
       case 'write_program':
-        return await writeProgram(runtime, agent, args, note);
+        return await writeProgram(agent, args, note);
       case 'run_program':
         return await runProgram(runtime, agent, args, note);
       case 'show_view':
@@ -189,13 +192,13 @@ async function runTool(runtime: Runtime, surface: Surface, agent: Agent, call: T
   }
 }
 
-async function writeProgram(runtime: Runtime, agent: Agent, args: Record<string, any>, note: Note) {
+async function writeProgram(agent: Agent, args: Record<string, any>, note: Note) {
   const name = String(args.name ?? '');
   if (!PROGRAM_NAME.test(name)) {
     return { error: 'Invalid name: use lowercase letters, digits and "-".' };
   }
   const source = String(args.source ?? '');
-  const result = await runtime.programs.save(agent.name, agent.groups, name, source);
+  const result = await agent.programs.save(name, source);
   if (result.ok) {
     note(`wrote ~/${name}.ts`, source);
   } else {
@@ -219,12 +222,12 @@ async function showView(runtime: Runtime, surface: Surface, agent: Agent, args: 
   }
   const viewSource = String(args.source ?? '');
   // Resolved for this agent: the view opens it without knowing whether it is a capability or a program.
-  const source = runtime.resolve(asAgent(agent), agent.name, program);
+  const source = runtime.resolve(asAgent(agent), agent, program);
   if (source.shape?.gives === 'none') {
     return { error: `${program} gives nothing, so a view has nothing to show. Run it with run_program.` };
   }
 
-  const checked = await runtime.programs.checkView(agent.name, agent.groups, program, viewSource, viewModules(views));
+  const checked = await agent.programs.checkView(program, viewSource, viewModules(views));
   if (!checked.ok) {
     note('view has type errors', checked.errors);
     return checked;

@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util';
 import OpenAI from 'openai';
 import { systemPrompt, TOOLS, type Listing } from '@ajit/agents';
 import { loadCaps, type CatalogueEntry } from '@ajit/core';
-import { DEFAULT_POLICY, HEADLESS, Runtime } from '@ajit/core';
+import { Agents } from '@ajit/core';
 
 const CAPS_DIR = join(import.meta.dirname, '..', 'caps');
 // These evals write no programs: the homes are never created.
@@ -97,10 +97,8 @@ type Score = {
 
 async function ask(question: Question, size: number, listing: Listing): Promise<Score> {
 	const caps = catalogFor(question, size);
-	const runtime = new Runtime(new Map(caps.map((c) => [c.name, c])), HEADLESS, DIRS);
-	const agent = { name: 'eval', groups: [...new Set(caps.map((c) => c.group))], policy: { ...DEFAULT_POLICY } };
-	runtime.agents.set(agent.name, agent);
-	const system = await systemPrompt(runtime, agent, listing);
+	const agent = new Agents(new Map(caps.map((c) => [c.name, c])), DIRS).create('eval', [...new Set(caps.map((c) => c.group))]);
+	const system = await systemPrompt(agent, listing);
 
 	const started = Date.now();
 	const base: Omit<Score, 'correct' | 'wrong' | 'missing' | 'wroteProgram' | 'noCall' | 'validInputs' | 'runs' | 'calls'> = {

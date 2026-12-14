@@ -1,5 +1,5 @@
-import { converse, route, type Message, type Model } from '@ajit/agents';
-import type { Agent, Runtime } from '@ajit/core';
+import { converse, route, type Model } from '@ajit/agents';
+import type { Agents, Runtime } from '@ajit/core';
 import type { Terminal } from './terminal.ts';
 
 // Who a message goes to, and in what order.
@@ -60,7 +60,7 @@ function errorMessage(err: unknown): string {
 }
 
 export class Conversations {
-	/** Each agent's line of waiting messages. What it has said and heard is in the store. */
+	/** Each agent's line of waiting messages. What it has said and heard is the agent's own. */
 	private readonly lines = new Map<string, Line>();
 	/** The agent that answered last, for follow-ups. */
 	private lastAgent: string | undefined;
@@ -69,6 +69,7 @@ export class Conversations {
 
 	constructor(
 		private readonly runtime: Runtime,
+		private readonly agents: Agents,
 		private readonly terminal: Terminal,
 		private readonly model: Model,
 	) { }
@@ -77,27 +78,13 @@ export class Conversations {
 		this.terminal.say('system', text);
 	}
 
-	private get histories() {
-		return this.runtime.store.conversations;
-	}
-
 	private lineOf(name: string): Line {
 		return this.lines.get(name) ?? IDLE;
 	}
 
-	/** One turn: the agent answers `text`, and the history it grew is stored again. */
-	private async turn(agent: Agent, text: string) {
-		const history = (this.histories.get(agent.name) as Message[] | undefined) ?? [{ role: 'system', content: '' }];
-		try {
-			await converse(this.runtime, this.terminal, this.model, agent, history, text);
-		} finally {
-			this.histories.set(agent.name, history);
-		}
-	}
-
 	/** Queues a message for one agent. It starts once the messages ahead of it are done. */
 	send(name: string, text: string) {
-		const agent = this.runtime.agents.get(name)!;
+		const agent = this.agents.get(name)!;
 		const line = this.lineOf(name);
 		this.lastAgent = name;
 
@@ -108,7 +95,7 @@ export class Conversations {
 		}
 
 		const done = waitFor(line)
-			.then(() => this.turn(agent, text))
+			.then(() => converse(this.runtime, this.terminal, this.model, agent, text))
 			.catch((err) => {
 				this.say(`${name} failed: ${errorMessage(err)}`);
 			})
@@ -119,19 +106,17 @@ export class Conversations {
 	}
 
 	/**
-	 * Starts an agent's conversation over: its history goes, and with it what
-	 * the runtime knew it held, so private data or outside text it read no
-	 * longer makes its calls ask. Refused while it is working.
+	 * Starts an agent's conversation over, so private data or outside text it
+	 * read no longer makes its calls ask. Refused while it is working.
 	 */
 	startFresh(name: string): 'started' | 'busy' {
 		if (this.lineOf(name).kind === 'busy') {
 			return 'busy';
 		}
-		this.histories.delete(name);
 		if (this.lastAgent === name) {
 			this.lastAgent = undefined;
 		}
-		this.runtime.startFresh(name);
+		this.agents.get(name)?.conversation.startFresh();
 		return 'started';
 	}
 
@@ -163,20 +148,19 @@ export class Conversations {
 	}
 
 	private async routeOne(text: string) {
-		const { runtime } = this;
-		if (runtime.agents.size === 0) {
+		const { runtime, agents } = this;
+		if (agents.size === 0) {
 			return this.say('No agents yet. Make one first, e.g.: /new @finance brave,finnhub');
 		}
 		let picked;
 		try {
-			picked = await route(runtime, this.model, text, this.lastAgent);
+			picked = await route(agents.all(), this.model, text, this.lastAgent);
 		} catch (err) {
 			return this.say(`Routing failed: ${errorMessage(err)}. Address an agent with @<name>.`);
 		}
 		if ('none' in picked) {
 			const groups = [...new Set([...runtime.caps.values()].map((cap) => cap.group))];
-			const agents = [...runtime.agents.keys()];
-			return this.say(`No agent fits this (${picked.reason}). Agents: ${agents.join(', ')}. Groups you could give one: ${groups.join(', ')}.`);
+			return this.say(`No agent fits this (${picked.reason}). Agents: ${agents.names().join(', ')}. Groups you could give one: ${groups.join(', ')}.`);
 		}
 		this.say(`→ ${picked.agent}`);
 		this.send(picked.agent, text);

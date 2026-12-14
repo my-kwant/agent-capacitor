@@ -105,28 +105,32 @@ async function projectionNames(capPath: string): Promise<string[]> {
 
 export type CheckResult = { ok: true } | { ok: false; errors: string };
 
+/** Whose programs: the agent's name, for its home, and its groups, for what its programs may import. */
+export type ProgramsOwner = { readonly name: string; readonly groups: readonly string[] };
+
 /**
- * An installation's programs: files in each agent's home under `dirs.homes`,
- * typechecked against the capabilities under `dirs.caps`. What each save
- * found (broken, or what the program gives and declares) is kept in the
+ * One agent's programs: files in its home under `dirs.homes`, typechecked
+ * against the capabilities under `dirs.caps` that its groups reach. What each
+ * save found (broken, or what the program gives and declares) is kept in the
  * store's table.
  */
 export class Programs {
 	constructor(
-		readonly dirs: Dirs,
+		private readonly dirs: Dirs,
 		/** What the last save of each program found, as "<agent>/<name>". */
 		private readonly records: Table<ProgramRecord>,
 		/** The catalogue: what a program's capability imports are bundled from. */
 		private readonly caps: ReadonlyMap<string, CatalogueEntry>,
+		private readonly owner: ProgramsOwner,
 	) { }
 
-	private path(agent: string, name: string): string {
-		return join(this.dirs.homes, agent, `${name}.ts`);
+	private recordOf(name: string): ProgramRecord | undefined {
+		return this.records.get(`${this.owner.name}/${name}`);
 	}
 
 	/** A program whose last save didn't typecheck. It doesn't run. */
-	isBroken(agent: string, name: string): boolean {
-		return this.records.get(`${agent}/${name}`)?.state === 'broken';
+	isBroken(name: string): boolean {
+		return this.recordOf(name)?.state === 'broken';
 	}
 
 	/**
@@ -135,29 +139,30 @@ export class Programs {
 	 * Undefined for one that is broken, was never saved through here, or whose
 	 * kind couldn't be told.
 	 */
-	shapeOf(agent: string, name: string): Shape | undefined {
-		const record = this.records.get(`${agent}/${name}`);
+	shapeOf(name: string): Shape | undefined {
+		const record = this.recordOf(name);
 		if (record?.state !== 'checked' || record.gives === undefined) {
 			return undefined;
 		}
 		return record.schema === undefined ? { gives: record.gives } : { gives: record.gives, schema: record.schema };
 	}
 
-	/** An agent's program names, sorted. */
-	async list(agent: string): Promise<string[]> {
-		const files = await readdir(join(this.dirs.homes, agent)).catch(() => []);
+	/** The program names, sorted. */
+	async list(): Promise<string[]> {
+		const files = await readdir(join(this.dirs.homes, this.owner.name)).catch(() => []);
 		return files.filter((file) => PROGRAM_FILE.test(file)).map((file) => file.replace(/\.ts$/, '')).sort();
 	}
 
 	/** A program's source, or undefined if there is none. */
-	read(agent: string, name: string): Promise<string | undefined> {
-		return readFile(this.path(agent, name), 'utf8').catch(() => undefined);
+	read(name: string): Promise<string | undefined> {
+		return readFile(join(this.dirs.homes, this.owner.name, `${name}.ts`), 'utf8').catch(() => undefined);
 	}
 
 	/** Saves a program, typechecks it, and records what was found. */
-	async save(agent: string, groups: readonly string[], name: string, source: string): Promise<CheckResult> {
-		const key = `${agent}/${name}`;
-		const result = await saveProgram(this.dirs, agent, groups, name, source);
+	async save(name: string, source: string): Promise<CheckResult> {
+		const { dirs, owner } = this;
+		const key = `${owner.name}/${name}`;
+		const result = await saveProgram(dirs, owner.name, owner.groups, name, source);
 		if (!result.ok) {
 			this.records.set(key, { state: 'broken' });
 			return result;
@@ -165,8 +170,8 @@ export class Programs {
 		// Two probes, side by side: its kind from its types, and its schemas from
 		// loading it. A module that fails to load declares nothing here; running it says why.
 		const [gives, schema] = await Promise.all([
-			kindFromTypes(this.dirs, agent, groups, name),
-			this.bundle(agent, name).then(declaredSchemas).catch(() => undefined),
+			kindFromTypes(dirs, owner.name, owner.groups, name),
+			this.bundle(name).then(declaredSchemas).catch(() => undefined),
 		]);
 		const record: ProgramRecord = { state: 'checked' };
 		if (gives !== undefined) {
@@ -179,12 +184,13 @@ export class Programs {
 		return result;
 	}
 
-	checkView(agent: string, groups: readonly string[], target: string, source: string, modules: readonly string[] = []): Promise<CheckResult> {
-		return checkView(this.dirs, agent, groups, target, source, modules);
+	/** Typechecks a view's source against what `target` (a program, or "caps/…") gives. */
+	checkView(target: string, source: string, modules: readonly string[] = []): Promise<CheckResult> {
+		return checkView(this.dirs, this.owner.name, this.owner.groups, target, source, modules);
 	}
 
-	bundle(agent: string, name: string): Promise<string> {
-		return bundleProgram(this.dirs, agent, name, this.caps);
+	bundle(name: string): Promise<string> {
+		return bundleProgram(this.dirs, this.owner.name, name, this.caps);
 	}
 }
 
