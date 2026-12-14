@@ -25,39 +25,39 @@ export type Choice = { id: string; label: string };
 
 /** A question only the runtime can raise: approvals and reads. */
 export type Approval = {
-  text: string;
-  choices: Choice[];
-  /** What is being sent or changed, shown with the question. */
-  detail?: string;
-  /** Whether a spoken answer may settle it. Changes and private data leaving the network need a key or a click. */
-  voice: boolean;
+	text: string;
+	choices: Choice[];
+	/** What is being sent or changed, shown with the question. */
+	detail?: string;
+	/** Whether a spoken answer may settle it. Changes and private data leaving the network need a key or a click. */
+	voice: boolean;
 };
 
 /** How the runtime reaches the user. */
 export type RuntimeUi = {
-  /** Asks and resolves with the id of the chosen choice. An aborted `signal` answers "no". */
-  ask(approval: Approval, signal?: AbortSignal): Promise<string>;
-  /** Shows an output to the user. `readBy` names the agent that received it too. */
-  show(title: string, value: unknown, readBy?: string): void;
-  /** Says something the user should know, such as a policy change. */
-  say(text: string): void;
-  /** A program's console output: the user's screen, never the agent. */
-  log(who: string, text: string): void;
+	/** Asks and resolves with the id of the chosen choice. An aborted `signal` answers "no". */
+	ask(approval: Approval, signal?: AbortSignal): Promise<string>;
+	/** Shows an output to the user. `readBy` names the agent that received it too. */
+	show(title: string, value: unknown, readBy?: string): void;
+	/** Says something the user should know, such as a policy change. */
+	say(text: string): void;
+	/** A program's console output: the user's screen, never the agent. */
+	log(who: string, text: string): void;
 };
 
 /** A user who sees nothing and refuses every request: for evals and tests where nobody is there. */
 export const HEADLESS: RuntimeUi = {
-  ask: async () => 'no',
-  show: () => {},
-  say: () => {},
-  log: () => {},
+	ask: async () => 'no',
+	show: () => { },
+	say: () => { },
+	log: () => { },
 };
 
 /** What a run touched, for deciding where its output may go. `declined`: refusals the runtime wrote, safe to show any agent. */
 export type Taint = { sensitive: boolean; caps: Set<string>; declined: string[] };
 
 export function newTaint(): Taint {
-  return { sensitive: false, caps: new Set(), declined: [] };
+	return { sensitive: false, caps: new Set(), declined: [] };
 }
 
 /** Wraps a wait on the user, so a run's time limit stops counting meanwhile. */
@@ -74,48 +74,48 @@ const withoutHolding: Hold = (waiting) => waiting;
 
 /** Which program or capability to run, and for whom. */
 export type RunTarget = {
-  /** The agent the run is checked against, or ROOT. */
-  who: string;
-  /** Whose home the program is in. */
-  owner: string;
-  /** A program name, or "caps/<group>/<name>". */
-  name: string;
-  input?: unknown;
+	/** The agent the run is checked against, or ROOT. */
+	who: string;
+	/** Whose home the program is in. */
+	owner: string;
+	/** A program name, or "caps/<group>/<name>". */
+	name: string;
+	input?: unknown;
 };
 
 export type RunRequest = RunTarget & {
-  signal: AbortSignal;
-  /** Collects what the output is derived from. */
-  taint: Taint;
-  /** Wraps every wait on the user. */
-  hold?: Hold;
-  /** Told, once the run starts, whether it gives many values and which schemas it declares. */
-  onStart?: (shape: Shape) => void;
+	signal: AbortSignal;
+	/** Collects what the output is derived from. */
+	taint: Taint;
+	/** Wraps every wait on the user. */
+	hold?: Hold;
+	/** Told, once the run starts, whether it gives many values and which schemas it declares. */
+	onStart?: (shape: Shape) => void;
 };
 
 export type CollectRequest = RunTarget & {
-  /** Stop after this many values. */
-  maxValues?: number;
-  limit?: Limit;
+	/** Stop after this many values. */
+	maxValues?: number;
+	limit?: Limit;
 };
 
 /** How a collected run ended. */
 export type Ending =
-  /** It gave every value it had, or as many as were asked for. */
-  | { kind: 'complete' }
-  /** Its time limit passed. `values` holds what it gave before then. */
-  | { kind: 'timed-out' }
-  /** It threw. Never rethrown, so the caller can decide who may see the error. */
-  | { kind: 'failed'; error: unknown };
+	/** It gave every value it had, or as many as were asked for. */
+	| { kind: 'complete' }
+	/** Its time limit passed. `values` holds what it gave before then. */
+	| { kind: 'timed-out' }
+	/** It threw. Never rethrown, so the caller can decide who may see the error. */
+	| { kind: 'failed'; error: unknown };
 
 export type CollectResult = {
-  values: unknown[];
-  taint: Taint;
-  ending: Ending;
-  /** The schemas the run declares, as zod source, once it has started. */
-  schema: string | undefined;
-  /** The time limit it ran under, in milliseconds. */
-  limit: number;
+	values: unknown[];
+	taint: Taint;
+	ending: Ending;
+	/** The schemas the run declares, as zod source, once it has started. */
+	schema: string | undefined;
+	/** The time limit it ran under, in milliseconds. */
+	limit: number;
 };
 
 /** The reason a run's signal is aborted with when its time limit passes. */
@@ -123,10 +123,10 @@ const TIME_LIMIT_PASSED = Symbol('time limit passed');
 
 /** Until a run says what it gives, it gets the limit for one value. */
 function startingLimitMs(limit: Limit): number {
-  if (typeof limit === 'number') {
-    return limit;
-  }
-  return limit.one;
+	if (typeof limit === 'number') {
+		return limit;
+	}
+	return limit.one;
 }
 
 /**
@@ -135,325 +135,325 @@ function startingLimitMs(limit: Limit): number {
  * reduces a stream (take 5, then average) gives its one value late.
  */
 function samplingMs(limit: Limit): number {
-  if (typeof limit === 'number') {
-    return limit;
-  }
-  return limit.many;
+	if (typeof limit === 'number') {
+		return limit;
+	}
+	return limit.many;
 }
 
 /** A run stopped by its time limit isn't a failure: it gave what it had. */
 function endingAfterError(error: unknown, signal: AbortSignal): Ending {
-  if (signal.reason === TIME_LIMIT_PASSED) {
-    return { kind: 'timed-out' };
-  }
-  return { kind: 'failed', error };
+	if (signal.reason === TIME_LIMIT_PASSED) {
+		return { kind: 'timed-out' };
+	}
+	return { kind: 'failed', error };
 }
 
 function endingAfterStop(signal: AbortSignal): Ending {
-  if (signal.reason === TIME_LIMIT_PASSED) {
-    return { kind: 'timed-out' };
-  }
-  return { kind: 'complete' };
+	if (signal.reason === TIME_LIMIT_PASSED) {
+		return { kind: 'timed-out' };
+	}
+	return { kind: 'complete' };
 }
 
 export class Runtime {
-  readonly agents = new Map<string, Agent>();
-  /** Capability runs that change nothing, shared by everyone reading the same input. */
-  readonly shared = new SharedRuns();
-  /** How programs give values over time: RxJS Observables, or async generators, which may not import RxJS. */
-  programStyle: ProgramStyle = 'rxjs';
+	readonly agents = new Map<string, Agent>();
+	/** Capability runs that change nothing, shared by everyone reading the same input. */
+	readonly shared = new SharedRuns();
+	/** How programs give values over time: RxJS Observables, or async generators, which may not import RxJS. */
+	programStyle: ProgramStyle = 'rxjs';
 
-  constructor(
-    readonly caps: Map<string, Capability>,
-    private readonly ui: RuntimeUi,
-  ) {}
+	constructor(
+		readonly caps: Map<string, Capability>,
+		private readonly ui: RuntimeUi,
+	) { }
 
-  // ─── Agents ────────────────────────────────────────────────────────────────
+	// ─── Agents ────────────────────────────────────────────────────────────────
 
-  capsFor(who: string): Capability[] {
-    const agent = this.agents.get(who);
-    const allCaps = [...this.caps.values()];
-    if (who === ROOT) {
-      return allCaps;
-    }
-    return allCaps.filter((cap) => agent !== undefined && agent.groups.includes(cap.group));
-  }
+	capsFor(who: string): Capability[] {
+		const agent = this.agents.get(who);
+		const allCaps = [...this.caps.values()];
+		if (who === ROOT) {
+			return allCaps;
+		}
+		return allCaps.filter((cap) => agent !== undefined && agent.groups.includes(cap.group));
+	}
 
-  // ─── Running programs ──────────────────────────────────────────────────────
+	// ─── Running programs ──────────────────────────────────────────────────────
 
-  /**
-   * Runs one of `owner`'s programs, or a capability directly. Capabilities it
-   * starts are checked against `who`'s groups and policy; mutating ones ask first.
-   */
-  async *run(request: RunRequest): AsyncGenerator<unknown> {
-    const { who, owner, name, input, signal, taint, onStart } = request;
-    const hold = request.hold ?? withoutHolding;
+	/**
+	 * Runs one of `owner`'s programs, or a capability directly. Capabilities it
+	 * starts are checked against `who`'s groups and policy; mutating ones ask first.
+	 */
+	async *run(request: RunRequest): AsyncGenerator<unknown> {
+		const { who, owner, name, input, signal, taint, onStart } = request;
+		const hold = request.hold ?? withoutHolding;
 
-    const openCapability = async (capName: string, capInput: unknown) => {
-      const cap = this.capsFor(who).find((candidate) => candidate.name === capName);
-      if (!cap) {
-        throw new Error(`"caps/${capName}" isn't available to ${who}.`);
-      }
-      await this.askBeforeStarting({ who, cap, input: capInput, taint, signal, hold });
-      taint.caps.add(cap.name);
-      if (cap.invokable.sensitive) {
-        taint.sensitive = true;
-      }
-      return valuesOf(this.shared.open(cap, capInput), signal);
-    };
+		const openCapability = async (capName: string, capInput: unknown) => {
+			const cap = this.capsFor(who).find((candidate) => candidate.name === capName);
+			if (!cap) {
+				throw new Error(`"caps/${capName}" isn't available to ${who}.`);
+			}
+			await this.askBeforeStarting({ who, cap, input: capInput, taint, signal, hold });
+			taint.caps.add(cap.name);
+			if (cap.invokable.sensitive) {
+				taint.sensitive = true;
+			}
+			return valuesOf(this.shared.open(cap, capInput), signal);
+		};
 
-    // A capability is an invokable too, so it runs without a program around it.
-    if (name.startsWith(CAPABILITY_PREFIX)) {
-      const capName = name.slice(CAPABILITY_PREFIX.length);
-      const cap = this.caps.get(capName);
-      if (cap && onStart) {
-        onStart({ many: cap.many, schema: cap.schemaSource });
-      }
-      yield* await openCapability(capName, input);
-      return;
-    }
+		// A capability is an invokable too, so it runs without a program around it.
+		if (name.startsWith(CAPABILITY_PREFIX)) {
+			const capName = name.slice(CAPABILITY_PREFIX.length);
+			const cap = this.caps.get(capName);
+			if (cap && onStart) {
+				onStart({ many: cap.many, schema: cap.schemaSource });
+			}
+			yield* await openCapability(capName, input);
+			return;
+		}
 
-    const source = await readFile(programPath(owner, name)).catch(() => undefined);
-    if (!source) {
-      throw new Error(`There is no program "${name}". Write it with write_program first.`);
-    }
-    if (isBroken(owner, name)) {
-      throw new Error(`~/${name}.ts has type errors. Fix them with write_program before running it.`);
-    }
+		const source = await readFile(programPath(owner, name)).catch(() => undefined);
+		if (!source) {
+			throw new Error(`There is no program "${name}". Write it with write_program first.`);
+		}
+		if (isBroken(owner, name)) {
+			throw new Error(`~/${name}.ts has type errors. Fix them with write_program before running it.`);
+		}
 
-    const log = (text: string) => {
-      this.ui.log(who, `~/${name}.ts: ${text.slice(0, 500)}`);
-    };
-    const bundle = await bundleProgram(owner, name, this.caps, this.programStyle);
-    const host = { open: openCapability, log, ...(onStart ? { started: onStart } : {}) };
-    yield* runInSandbox(bundle, input, host, signal);
-  }
+		const log = (text: string) => {
+			this.ui.log(who, `~/${name}.ts: ${text.slice(0, 500)}`);
+		};
+		const bundle = await bundleProgram(owner, name, this.caps, this.programStyle);
+		const host = { open: openCapability, log, ...(onStart ? { started: onStart } : {}) };
+		yield* runInSandbox(bundle, input, host, signal);
+	}
 
-  /** Asks the user where policy says to, before a capability starts. Throws if refused. */
-  private async askBeforeStarting(request: { who: string; cap: Capability; input: unknown; taint: Taint; signal: AbortSignal; hold: Hold }) {
-    const { who, cap, input, taint, signal, hold } = request;
-    const { effect, external, description } = cap.invokable;
+	/** Asks the user where policy says to, before a capability starts. Throws if refused. */
+	private async askBeforeStarting(request: { who: string; cap: Capability; input: unknown; taint: Taint; signal: AbortSignal; hold: Hold }) {
+		const { who, cap, input, taint, signal, hold } = request;
+		const { effect, external, description } = cap.invokable;
 
-    const decline = (message: string) => {
-      taint.declined.push(message);
-      return new Error(message);
-    };
+		const decline = (message: string) => {
+			taint.declined.push(message);
+			return new Error(message);
+		};
 
-    let shownInput: string | undefined;
-    if (input !== undefined && input !== null) {
-      shownInput = JSON.stringify(input, null, 2);
-    }
+		let shownInput: string | undefined;
+		if (input !== undefined && input !== null) {
+			shownInput = JSON.stringify(input, null, 2);
+		}
 
-    const sendsPrivateDataOut = external && taint.sensitive && cap.invokable.input !== undefined;
-    if (sendsPrivateDataOut) {
-      const approval: Approval = {
-        text: `${who} wants to send data that may come from private data to ${cap.name}, which leaves your network.`,
-        choices: [
-          { id: 'once', label: 'allow once' },
-          { id: 'no', label: 'no' },
-        ],
-        voice: false,
-      };
-      if (shownInput) {
-        approval.detail = shownInput;
-      }
-      const answer = await hold(this.ui.ask(approval, signal));
-      if (answer !== 'once') {
-        throw decline(`The user declined sending private data to ${cap.name}.`);
-      }
-    }
+		const sendsPrivateDataOut = external && taint.sensitive && cap.invokable.input !== undefined;
+		if (sendsPrivateDataOut) {
+			const approval: Approval = {
+				text: `${who} wants to send data that may come from private data to ${cap.name}, which leaves your network.`,
+				choices: [
+					{ id: 'once', label: 'allow once' },
+					{ id: 'no', label: 'no' },
+				],
+				voice: false,
+			};
+			if (shownInput) {
+				approval.detail = shownInput;
+			}
+			const answer = await hold(this.ui.ask(approval, signal));
+			if (answer !== 'once') {
+				throw decline(`The user declined sending private data to ${cap.name}.`);
+			}
+		}
 
-    if (effect === 'none') {
-      return;
-    }
-    const agent = this.agents.get(who);
-    if (effect === 'mutating' && agent?.policy.mutating === 'allow') {
-      return;
-    }
+		if (effect === 'none') {
+			return;
+		}
+		const agent = this.agents.get(who);
+		if (effect === 'mutating' && agent?.policy.mutating === 'allow') {
+			return;
+		}
 
-    let choices: Choice[];
-    if (effect === 'destructive' || !agent) {
-      choices = [
-        { id: 'once', label: 'yes' },
-        { id: 'no', label: 'no' },
-      ];
-    } else {
-      choices = [
-        { id: 'once', label: 'yes' },
-        { id: 'always', label: `always for ${who}` },
-        { id: 'no', label: 'no' },
-      ];
-    }
+		let choices: Choice[];
+		if (effect === 'destructive' || !agent) {
+			choices = [
+				{ id: 'once', label: 'yes' },
+				{ id: 'no', label: 'no' },
+			];
+		} else {
+			choices = [
+				{ id: 'once', label: 'yes' },
+				{ id: 'always', label: `always for ${who}` },
+				{ id: 'no', label: 'no' },
+			];
+		}
 
-    let verb = 'wants to';
-    if (effect === 'destructive') {
-      verb = 'wants to do something that may lose data';
-    }
+		let verb = 'wants to';
+		if (effect === 'destructive') {
+			verb = 'wants to do something that may lose data';
+		}
 
-    // Changes need a key or a click: a misheard "yes" mustn't restart anything.
-    const approval: Approval = {
-      text: `${who} ${verb}: ${description.toLowerCase()} (${cap.name})`,
-      choices,
-      voice: false,
-    };
-    if (shownInput) {
-      approval.detail = shownInput;
-    }
-    const answer = await hold(this.ui.ask(approval, signal));
+		// Changes need a key or a click: a misheard "yes" mustn't restart anything.
+		const approval: Approval = {
+			text: `${who} ${verb}: ${description.toLowerCase()} (${cap.name})`,
+			choices,
+			voice: false,
+		};
+		if (shownInput) {
+			approval.detail = shownInput;
+		}
+		const answer = await hold(this.ui.ask(approval, signal));
 
-    if (answer === 'always' && agent) {
-      agent.policy.mutating = 'allow';
-      this.ui.say(`${who} may now make changes without asking. Undo with: policy ${who} mutating ask`);
-    }
-    if (answer === 'no') {
-      throw decline(`The user declined: ${description}.`);
-    }
-  }
+		if (answer === 'always' && agent) {
+			agent.policy.mutating = 'allow';
+			this.ui.say(`${who} may now make changes without asking. Undo with: policy ${who} mutating ask`);
+		}
+		if (answer === 'no') {
+			throw decline(`The user declined: ${description}.`);
+		}
+	}
 
-  /** Whether `who` may read what `taint` describes without being asked. A run that read nothing is always readable. */
-  readable(who: string, taint: Taint): boolean {
-    const agent = this.agents.get(who);
-    if (!agent || taint.caps.size === 0) {
-      return true;
-    }
-    const rule = taint.sensitive ? agent.policy.readSensitive : agent.policy.read;
-    return rule === 'allow';
-  }
+	/** Whether `who` may read what `taint` describes without being asked. A run that read nothing is always readable. */
+	readable(who: string, taint: Taint): boolean {
+		const agent = this.agents.get(who);
+		if (!agent || taint.caps.size === 0) {
+			return true;
+		}
+		const rule = taint.sensitive ? agent.policy.readSensitive : agent.policy.read;
+		return rule === 'allow';
+	}
 
-  /**
-   * Decides whether `who` may read an output derived from `taint`, asking if
-   * policy says so. The user sees the output either way.
-   */
-  async mayRead(who: string, value: unknown, taint: Taint, title: string): Promise<boolean> {
-    const agent = this.agents.get(who);
-    if (!agent) {
-      return true;
-    }
-    const policyKey = taint.sensitive ? 'readSensitive' : 'read';
-    const rule = agent.policy[policyKey];
+	/**
+	 * Decides whether `who` may read an output derived from `taint`, asking if
+	 * policy says so. The user sees the output either way.
+	 */
+	async mayRead(who: string, value: unknown, taint: Taint, title: string): Promise<boolean> {
+		const agent = this.agents.get(who);
+		if (!agent) {
+			return true;
+		}
+		const policyKey = taint.sensitive ? 'readSensitive' : 'read';
+		const rule = agent.policy[policyKey];
 
-    if (rule === 'allow') {
-      this.ui.show(title, value, who);
-      return true;
-    }
-    this.ui.show(title, value);
-    if (rule === 'deny') {
-      return false;
-    }
+		if (rule === 'allow') {
+			this.ui.show(title, value, who);
+			return true;
+		}
+		this.ui.show(title, value);
+		if (rule === 'deny') {
+			return false;
+		}
 
-    const what = taint.sensitive ? 'private data' : 'this';
-    const answer = await this.ui.ask({
-      text: `${who} wants to read ${what} from ${[...taint.caps].join(', ')}.`,
-      choices: [
-        { id: 'once', label: 'once' },
-        { id: 'always', label: `always for ${who}` },
-        { id: 'no', label: 'no' },
-      ],
-      // Reading is not a change: a spoken answer may settle it.
-      voice: true,
-    });
+		const what = taint.sensitive ? 'private data' : 'this';
+		const answer = await this.ui.ask({
+			text: `${who} wants to read ${what} from ${[...taint.caps].join(', ')}.`,
+			choices: [
+				{ id: 'once', label: 'once' },
+				{ id: 'always', label: `always for ${who}` },
+				{ id: 'no', label: 'no' },
+			],
+			// Reading is not a change: a spoken answer may settle it.
+			voice: true,
+		});
 
-    if (answer === 'always') {
-      agent.policy[policyKey] = 'allow';
-      const kind = taint.sensitive ? 'private' : 'non-private';
-      const command = policyKey === 'read' ? 'read' : 'read-sensitive';
-      this.ui.say(`${who} may now read ${kind} data. Undo with: policy ${who} ${command} ask`);
-    }
-    return answer !== 'no';
-  }
+		if (answer === 'always') {
+			agent.policy[policyKey] = 'allow';
+			const kind = taint.sensitive ? 'private' : 'non-private';
+			const command = policyKey === 'read' ? 'read' : 'read-sensitive';
+			this.ui.say(`${who} may now read ${kind} data. Undo with: policy ${who} ${command} ask`);
+		}
+		return answer !== 'no';
+	}
 
-  /**
-   * Runs a program until it has given `maxValues` values or its time limit
-   * has passed, and says how it ended. Never throws.
-   *
-   * The flow:
-   *   1. A Deadline starts with the limit for one value. When the run starts
-   *      and says it gives many, `onStart` switches it to the limit for many.
-   *      Every wait on the user pauses it (`hold`).
-   *   2. The loop pulls values, each pull raced against the abort, so a
-   *      capability that ignores its signal can't hold the turn past the limit.
-   *   3. Whatever happens, `finally` stops the deadline, aborts the run, and
-   *      closes the iterator without waiting for it.
-   *   4. The ending is read from where the loop left off and from the signal's
-   *      abort reason, which says whether the time limit stopped it.
-   */
-  async collect(request: CollectRequest): Promise<CollectResult> {
-    const { maxValues = 10, limit = 4000 } = request;
-    const controller = new AbortController();
-    const signal = controller.signal;
-    const taint = newTaint();
-    const values: unknown[] = [];
+	/**
+	 * Runs a program until it has given `maxValues` values or its time limit
+	 * has passed, and says how it ended. Never throws.
+	 *
+	 * The flow:
+	 *   1. A Deadline starts with the limit for one value. When the run starts
+	 *      and says it gives many, `onStart` switches it to the limit for many.
+	 *      Every wait on the user pauses it (`hold`).
+	 *   2. The loop pulls values, each pull raced against the abort, so a
+	 *      capability that ignores its signal can't hold the turn past the limit.
+	 *   3. Whatever happens, `finally` stops the deadline, aborts the run, and
+	 *      closes the iterator without waiting for it.
+	 *   4. The ending is read from where the loop left off and from the signal's
+	 *      abort reason, which says whether the time limit stopped it.
+	 */
+	async collect(request: CollectRequest): Promise<CollectResult> {
+		const { maxValues = 10, limit = 4000 } = request;
+		const controller = new AbortController();
+		const signal = controller.signal;
+		const taint = newTaint();
+		const values: unknown[] = [];
 
-    const deadline = new Deadline(startingLimitMs(limit), () => {
-      controller.abort(TIME_LIMIT_PASSED);
-    });
+		const deadline = new Deadline(startingLimitMs(limit), () => {
+			controller.abort(TIME_LIMIT_PASSED);
+		});
 
-    let shape: Shape | undefined;
-    const onStart = (startedShape: Shape) => {
-      shape = startedShape;
-    };
-    const onFirstValue = () => {
-      if (shape?.many) {
-        deadline.leave(samplingMs(limit));
-      }
-    };
+		let shape: Shape | undefined;
+		const onStart = (startedShape: Shape) => {
+			shape = startedShape;
+		};
+		const onFirstValue = () => {
+			if (shape?.many) {
+				deadline.leave(samplingMs(limit));
+			}
+		};
 
-    const aborted = new Promise<'aborted'>((resolve) => {
-      signal.addEventListener('abort', () => resolve('aborted'), { once: true });
-    });
+		const aborted = new Promise<'aborted'>((resolve) => {
+			signal.addEventListener('abort', () => resolve('aborted'), { once: true });
+		});
 
-    const iterator = this.run({
-      who: request.who,
-      owner: request.owner,
-      name: request.name,
-      input: request.input,
-      signal,
-      taint,
-      hold: (waiting) => deadline.pauseWhile(waiting),
-      onStart,
-    });
+		const iterator = this.run({
+			who: request.who,
+			owner: request.owner,
+			name: request.name,
+			input: request.input,
+			signal,
+			taint,
+			hold: (waiting) => deadline.pauseWhile(waiting),
+			onStart,
+		});
 
-    let ending: Ending;
-    deadline.start();
-    try {
-      ending = await pullValues(iterator, values, maxValues, aborted, signal, onFirstValue);
-    } catch (error) {
-      ending = endingAfterError(error, signal);
-    } finally {
-      deadline.stop();
-      controller.abort();
-      // Not awaited: it may be stuck in a capability. The abort tells that capability to stop.
-      iterator.return(undefined).catch(() => {});
-    }
+		let ending: Ending;
+		deadline.start();
+		try {
+			ending = await pullValues(iterator, values, maxValues, aborted, signal, onFirstValue);
+		} catch (error) {
+			ending = endingAfterError(error, signal);
+		} finally {
+			deadline.stop();
+			controller.abort();
+			// Not awaited: it may be stuck in a capability. The abort tells that capability to stop.
+			iterator.return(undefined).catch(() => { });
+		}
 
-    return { values, taint, ending, schema: shape?.schema, limit: deadline.limitMs };
-  }
+		return { values, taint, ending, schema: shape?.schema, limit: deadline.limitMs };
+	}
 }
 
 /** Pulls values into `values` until there are `maxValues`, the run ends, or it is aborted. */
 async function pullValues(
-  iterator: AsyncGenerator<unknown>,
-  values: unknown[],
-  maxValues: number,
-  aborted: Promise<'aborted'>,
-  signal: AbortSignal,
-  onFirstValue: () => void,
+	iterator: AsyncGenerator<unknown>,
+	values: unknown[],
+	maxValues: number,
+	aborted: Promise<'aborted'>,
+	signal: AbortSignal,
+	onFirstValue: () => void,
 ): Promise<Ending> {
-  while (values.length < maxValues) {
-    const pending = iterator.next();
-    // If it loses the race, its later failure is nobody's to handle.
-    pending.catch(() => {});
-    const next = await Promise.race([pending, aborted]);
-    if (next === 'aborted') {
-      return endingAfterStop(signal);
-    }
-    if (next.done) {
-      return { kind: 'complete' };
-    }
-    values.push(next.value);
-    if (values.length === 1) {
-      onFirstValue();
-    }
-  }
-  return { kind: 'complete' };
+	while (values.length < maxValues) {
+		const pending = iterator.next();
+		// If it loses the race, its later failure is nobody's to handle.
+		pending.catch(() => { });
+		const next = await Promise.race([pending, aborted]);
+		if (next === 'aborted') {
+			return endingAfterStop(signal);
+		}
+		if (next.done) {
+			return { kind: 'complete' };
+		}
+		values.push(next.value);
+		if (values.length === 1) {
+			onFirstValue();
+		}
+	}
+	return { kind: 'complete' };
 }

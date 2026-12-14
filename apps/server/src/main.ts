@@ -19,9 +19,9 @@ const PROJECT = join(import.meta.dirname, '..', '..', '..');
 // The root's .env, wherever the server is started from: `npm start` runs it
 // in apps/server.
 try {
-  loadEnvFile(join(PROJECT, '.env'));
+	loadEnvFile(join(PROJECT, '.env'));
 } catch {
-  // No .env file: settings come from the environment alone.
+	// No .env file: settings come from the environment alone.
 }
 const port = Number(process.env.AJIT_PROTO_PORT || 4321);
 const capsSource = capabilitiesDir();
@@ -34,7 +34,7 @@ await rm(dirs.homes, { recursive: true, force: true });
 
 const caps = await loadCaps(dirs.caps);
 if (capsSource.kind === 'demo') {
-  console.log(`No caps/ folder: using the eval's demo capabilities, on fixed data (${capsSource.dir}).`);
+	console.log(`No caps/ folder: using the eval's demo capabilities, on fixed data (${capsSource.dir}).`);
 }
 const terminal = new Terminal();
 const runtime = new Runtime(caps, terminal.runtimeUi);
@@ -42,18 +42,18 @@ const { AJIT_BASE_URL, AJIT_API_KEY, AJIT_MODEL } = process.env;
 let model = scriptedModel();
 let modelDescription = 'scripted model (set AJIT_MODEL for a real one)';
 if (AJIT_MODEL) {
-  const baseUrl = AJIT_BASE_URL || 'http://localhost:1234/v1';
-  const apiKey = AJIT_API_KEY || 'lm-studio';
-  model = openaiModel(baseUrl, apiKey, AJIT_MODEL);
-  modelDescription = `model ${AJIT_MODEL}`;
+	const baseUrl = AJIT_BASE_URL || 'http://localhost:1234/v1';
+	const apiKey = AJIT_API_KEY || 'lm-studio';
+	model = openaiModel(baseUrl, apiKey, AJIT_MODEL);
+	modelDescription = `model ${AJIT_MODEL}`;
 }
 const conversations = new Conversations(runtime, terminal, model);
 const shell = new Shell(runtime, terminal, conversations);
 
 const groupCount = new Set([...caps.values()].map((cap) => cap.group)).size;
 terminal.say(
-  'system',
-  `a-jit · ${caps.size} capabilities in ${groupCount} groups · ${modelDescription}
+	'system',
+	`a-jit · ${caps.size} capabilities in ${groupCount} groups · ${modelDescription}
 Try:  create agent finance brave,finnhub
       @finance morning digest, potential catalysts
       create agent sysadmin host,nas
@@ -68,12 +68,12 @@ startHttp({ terminal, shell, port });
  * evals' fixed-data set, so a fresh clone has something to try.
  */
 function capabilitiesDir(): { kind: 'configured' | 'own' | 'demo'; dir: string } {
-  if (process.env.AJIT_CAPS) {
-    return { kind: 'configured', dir: resolve(PROJECT, process.env.AJIT_CAPS) };
-  }
-  const own = join(PROJECT, 'caps');
-  if (existsSync(own)) {
-    return { kind: 'own', dir: own };
-  }
-  return { kind: 'demo', dir: join(PROJECT, 'evals', 'caps') };
+	if (process.env.AJIT_CAPS) {
+		return { kind: 'configured', dir: resolve(PROJECT, process.env.AJIT_CAPS) };
+	}
+	const own = join(PROJECT, 'caps');
+	if (existsSync(own)) {
+		return { kind: 'own', dir: own };
+	}
+	return { kind: 'demo', dir: join(PROJECT, 'evals', 'caps') };
 }

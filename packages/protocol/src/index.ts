@@ -14,32 +14,32 @@ export const Option = z.object({ id: z.string(), label: z.string() });
 export type Option = z.infer<typeof Option>;
 
 export const PageEvent = z.discriminatedUnion('kind', [
-  /** A line in the log, from "user", "system" or an agent. */
-  z.object({ kind: z.literal('line'), who: z.string(), text: z.string() }),
-  /** A quieter line: what an agent is doing, with optional detail to expand. */
-  z.object({ kind: z.literal('note'), who: z.string(), text: z.string(), detail: z.optional(z.string()) }),
-  z.object({ kind: z.literal('busy'), who: z.string(), busy: z.boolean() }),
-  /** Output shown in the JSON view. `collapsed` when an agent also read it. */
-  z.object({ kind: z.literal('json'), id: z.string(), title: z.string(), value: z.unknown(), collapsed: z.optional(z.boolean()) }),
-  /** A live view: `html` is a sandboxed srcdoc; its values follow as view-value. */
-  z.object({ kind: z.literal('view'), id: z.string(), who: z.string(), title: z.string(), html: z.string() }),
-  z.object({ kind: z.literal('view-value'), id: z.string(), value: z.unknown() }),
-  z.object({ kind: z.literal('view-status'), id: z.string(), status: z.enum(['done', 'error']), error: z.optional(z.string()) }),
-  /**
-   * A question for the user. `from` is "system" for the runtime's own prompts,
-   * which only it can raise, or the asking agent's name. `voice`: whether a
-   * spoken answer may settle it.
-   */
-  z.object({
-    kind: z.literal('prompt'),
-    id: z.string(),
-    from: z.string(),
-    text: z.string(),
-    detail: z.optional(z.string()),
-    options: z.array(Option),
-    voice: z.boolean(),
-  }),
-  z.object({ kind: z.literal('prompt-done'), id: z.string(), answer: z.string() }),
+	/** A line in the log, from "user", "system" or an agent. */
+	z.object({ kind: z.literal('line'), who: z.string(), text: z.string() }),
+	/** A quieter line: what an agent is doing, with optional detail to expand. */
+	z.object({ kind: z.literal('note'), who: z.string(), text: z.string(), detail: z.optional(z.string()) }),
+	z.object({ kind: z.literal('busy'), who: z.string(), busy: z.boolean() }),
+	/** Output shown in the JSON view. `collapsed` when an agent also read it. */
+	z.object({ kind: z.literal('json'), id: z.string(), title: z.string(), value: z.unknown(), collapsed: z.optional(z.boolean()) }),
+	/** A live view: `html` is a sandboxed srcdoc; its values follow as view-value. */
+	z.object({ kind: z.literal('view'), id: z.string(), who: z.string(), title: z.string(), html: z.string() }),
+	z.object({ kind: z.literal('view-value'), id: z.string(), value: z.unknown() }),
+	z.object({ kind: z.literal('view-status'), id: z.string(), status: z.enum(['done', 'error']), error: z.optional(z.string()) }),
+	/**
+	 * A question for the user. `from` is "system" for the runtime's own prompts,
+	 * which only it can raise, or the asking agent's name. `voice`: whether a
+	 * spoken answer may settle it.
+	 */
+	z.object({
+		kind: z.literal('prompt'),
+		id: z.string(),
+		from: z.string(),
+		text: z.string(),
+		detail: z.optional(z.string()),
+		options: z.array(Option),
+		voice: z.boolean(),
+	}),
+	z.object({ kind: z.literal('prompt-done'), id: z.string(), answer: z.string() }),
 ]);
 export type PageEvent = z.infer<typeof PageEvent>;
 

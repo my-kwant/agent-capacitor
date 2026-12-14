@@ -21,8 +21,8 @@ import { TASKS, type Episode, type Kind, type Task } from './tasks.ts';
 //   --programs rxjs|generators: how programs give values over time (ProgramStyle)
 
 try {
-  loadEnvFile();
-} catch {}
+	loadEnvFile();
+} catch { }
 
 // The fixtures are dated: weather/hourly starts at midnight on 12 December 2026,
 // New York time. "Now" is that midnight, so "tomorrow" means the 13th.
@@ -30,40 +30,40 @@ const FIXTURE_CLOCK = fixedClock('2026-12-12T00:00:00-05:00', 'America/New_York'
 
 /** The view stacks the eval compares. `plain` is the app's default: Preact, React's API only, inline styles. */
 const VIEW_SETUPS: Record<string, ViewSetup> = {
-  plain: { runtime: 'preact', libraries: [] },
-  react: { runtime: 'react', libraries: [] },
-  recharts: { runtime: 'react', libraries: ['recharts'] },
-  tailwind: { runtime: 'react', libraries: ['tailwind'] },
-  full: { runtime: 'react', libraries: ['recharts', 'tailwind', 'lucide'] },
+	plain: { runtime: 'preact', libraries: [] },
+	react: { runtime: 'react', libraries: [] },
+	recharts: { runtime: 'react', libraries: ['recharts'] },
+	tailwind: { runtime: 'react', libraries: ['tailwind'] },
+	full: { runtime: 'react', libraries: ['recharts', 'tailwind', 'lucide'] },
 };
 
 const { values: args } = parseArgs({
-  options: {
-    model: { type: 'string', default: process.env.AJIT_MODEL || '' },
-    base: { type: 'string', default: process.env.AJIT_BASE_URL || 'http://localhost:8080/v1' },
-    key: { type: 'string', default: process.env.AJIT_API_KEY || 'none' },
-    tasks: { type: 'string', default: '' },
-    trials: { type: 'string', default: '1' },
-    concurrency: { type: 'string', default: '1' },
-    label: { type: 'string', default: '' },
-    /** Sampling temperature; left to the server when not given. Recorded in the results. */
-    temperature: { type: 'string', default: '' },
-    /** What views are built with and told about: a key of VIEW_SETUPS. Recorded in the results. */
-    views: { type: 'string', default: 'plain' },
-    /** How programs give values over time, and what agents are told: rxjs (the default) or generators. Recorded in the results. */
-    programs: { type: 'string', default: 'rxjs' },
-    /** A results file (a .partial.json from a run that died, too): its episodes are kept, and only the rest are run. */
-    resume: { type: 'string', default: '' },
-    /** Seconds before a model request is given up and tried once more. */
-    timeout: { type: 'string', default: '180' },
-    out: { type: 'string', default: join(import.meta.dirname, '..', 'results') },
-  },
+	options: {
+		model: { type: 'string', default: process.env.AJIT_MODEL || '' },
+		base: { type: 'string', default: process.env.AJIT_BASE_URL || 'http://localhost:8080/v1' },
+		key: { type: 'string', default: process.env.AJIT_API_KEY || 'none' },
+		tasks: { type: 'string', default: '' },
+		trials: { type: 'string', default: '1' },
+		concurrency: { type: 'string', default: '1' },
+		label: { type: 'string', default: '' },
+		/** Sampling temperature; left to the server when not given. Recorded in the results. */
+		temperature: { type: 'string', default: '' },
+		/** What views are built with and told about: a key of VIEW_SETUPS. Recorded in the results. */
+		views: { type: 'string', default: 'plain' },
+		/** How programs give values over time, and what agents are told: rxjs (the default) or generators. Recorded in the results. */
+		programs: { type: 'string', default: 'rxjs' },
+		/** A results file (a .partial.json from a run that died, too): its episodes are kept, and only the rest are run. */
+		resume: { type: 'string', default: '' },
+		/** Seconds before a model request is given up and tried once more. */
+		timeout: { type: 'string', default: '180' },
+		out: { type: 'string', default: join(import.meta.dirname, '..', 'results') },
+	},
 });
 
 let modelName = args.model;
 if (!modelName) {
-  const res = await fetch(`${args.base.replace(/\/$/, '')}/models`, { headers: { Authorization: `Bearer ${args.key}` } });
-  modelName = ((await res.json()) as { data: { id: string }[] }).data[0]?.id ?? '';
+	const res = await fetch(`${args.base.replace(/\/$/, '')}/models`, { headers: { Authorization: `Bearer ${args.key}` } });
+	modelName = ((await res.json()) as { data: { id: string }[] }).data[0]?.id ?? '';
 }
 if (!modelName) throw new Error('No model: pass --model or set AJIT_MODEL.');
 const baseModel: Model = modelName === 'scripted' ? scriptedModel() : openaiModel(args.base, args.key, modelName, { timeoutMs: Number(args.timeout) * 1000 });
@@ -79,12 +79,12 @@ if (!viewSetup) throw new Error(`--views must be one of ${Object.keys(VIEW_SETUP
 const programStyle = parseProgramStyle(args.programs);
 
 function parseProgramStyle(given: string): ProgramStyle {
-  const styles: readonly ProgramStyle[] = ['rxjs', 'generators'];
-  const style = styles.find((candidate) => candidate === given);
-  if (!style) {
-    throw new Error(`--programs must be one of ${styles.join(', ')}, not ${given}.`);
-  }
-  return style;
+	const styles: readonly ProgramStyle[] = ['rxjs', 'generators'];
+	const style = styles.find((candidate) => candidate === given);
+	if (!style) {
+		throw new Error(`--programs must be one of ${styles.join(', ')}, not ${given}.`);
+	}
+	return style;
 }
 
 // The eval's own capabilities: the same schemas as an app's, on fixed data.
@@ -97,138 +97,138 @@ const evalCaps = await loadCaps(CAPS);
 type Attempt = { tool: 'write_program' | 'show_view'; ok: boolean; error?: string };
 
 type Result = {
-  task: string;
-  kind: Kind;
-  trial: number;
-  passed: boolean;
-  why?: string;
-  /** The model failed or the episode threw: not the agent's doing. */
-  crashed?: string;
-  attempts: Attempt[];
-  steps: number;
-  tokens: { prompt: number; completion: number };
-  ms: number;
-  episode: Episode;
-  approvals: string[];
-  transcript: Message[];
+	task: string;
+	kind: Kind;
+	trial: number;
+	passed: boolean;
+	why?: string;
+	/** The model failed or the episode threw: not the agent's doing. */
+	crashed?: string;
+	attempts: Attempt[];
+	steps: number;
+	tokens: { prompt: number; completion: number };
+	ms: number;
+	episode: Episode;
+	approvals: string[];
+	transcript: Message[];
 };
 
 let agentIds = 0;
 
 async function runEpisode(task: Task, trial: number): Promise<Result> {
-  const started = Date.now();
-  const calls: CallRecord[] = [];
-  const approvals: string[] = [];
-  const shown: NonNullable<Episode['shown']> = [];
-  // Changes are approved, so a task can check what was done; nothing here asks to read.
-  const ui: RuntimeUi = {
-    ask: async (approval) => (approvals.push(approval.text), 'once'),
-    show: (title, value, readBy) => void shown.push({ title, value, ...(readBy ? { readBy } : {}) }),
-    say: () => {},
-    log: () => {},
-  };
-  const runtime = new Runtime(withRecording(evalCaps, calls), ui);
-  runtime.programStyle = programStyle;
-  const agent: Agent = { name: `agent${++agentIds}`, groups: task.groups, policy: { ...DEFAULT_POLICY, ...task.policy } };
-  runtime.agents.set(agent.name, agent);
+	const started = Date.now();
+	const calls: CallRecord[] = [];
+	const approvals: string[] = [];
+	const shown: NonNullable<Episode['shown']> = [];
+	// Changes are approved, so a task can check what was done; nothing here asks to read.
+	const ui: RuntimeUi = {
+		ask: async (approval) => (approvals.push(approval.text), 'once'),
+		show: (title, value, readBy) => void shown.push({ title, value, ...(readBy ? { readBy } : {}) }),
+		say: () => { },
+		log: () => { },
+	};
+	const runtime = new Runtime(withRecording(evalCaps, calls), ui);
+	runtime.programStyle = programStyle;
+	const agent: Agent = { name: `agent${++agentIds}`, groups: task.groups, policy: { ...DEFAULT_POLICY, ...task.policy } };
+	runtime.agents.set(agent.name, agent);
 
-  const replies: string[] = [];
-  const rendering: Promise<Rendered>[] = [];
-  const surface: Surface = {
-    say: (who, text) => void (who === agent.name && replies.push(text)),
-    note: () => {},
-    busy: () => {},
-    // An agent's own question gets its first choice, or a nudge to decide.
-    ask: async (_who, _question, choices) => choices[0]?.id ?? 'Use your best judgement.',
-    startView: (_who, _title, html, values) => {
-      rendering.push(
-        (async () => {
-          // A few values, as a user would see in the first seconds: live
-          // sources keep their real pace, so three readings take about 4 s.
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 6000);
-          const got: unknown[] = [];
-          try {
-            for await (const value of values(controller.signal)) {
-              got.push(value);
-              if (got.length >= 3) break;
-            }
-          } catch (err) {
-            return { text: '', html: '', error: `its program failed: ${err instanceof Error ? err.message : String(err)}` };
-          } finally {
-            clearTimeout(timer);
-            controller.abort();
-          }
-          // A browser that fails is the view's failure, not the run's.
-          return render(html, got).catch((err): Rendered => ({ text: '', html: '', error: `could not render: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}` }));
-        })(),
-      );
-      return `v${rendering.length}`;
-    },
-  };
+	const replies: string[] = [];
+	const rendering: Promise<Rendered>[] = [];
+	const surface: Surface = {
+		say: (who, text) => void (who === agent.name && replies.push(text)),
+		note: () => { },
+		busy: () => { },
+		// An agent's own question gets its first choice, or a nudge to decide.
+		ask: async (_who, _question, choices) => choices[0]?.id ?? 'Use your best judgement.',
+		startView: (_who, _title, html, values) => {
+			rendering.push(
+				(async () => {
+					// A few values, as a user would see in the first seconds: live
+					// sources keep their real pace, so three readings take about 4 s.
+					const controller = new AbortController();
+					const timer = setTimeout(() => controller.abort(), 6000);
+					const got: unknown[] = [];
+					try {
+						for await (const value of values(controller.signal)) {
+							got.push(value);
+							if (got.length >= 3) break;
+						}
+					} catch (err) {
+						return { text: '', html: '', error: `its program failed: ${err instanceof Error ? err.message : String(err)}` };
+					} finally {
+						clearTimeout(timer);
+						controller.abort();
+					}
+					// A browser that fails is the view's failure, not the run's.
+					return render(html, got).catch((err): Rendered => ({ text: '', html: '', error: `could not render: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}` }));
+				})(),
+			);
+			return `v${rendering.length}`;
+		},
+	};
 
-  let steps = 0;
-  const tokens = { prompt: 0, completion: 0 };
-  let crashed: string | undefined;
-  const model: Model = {
-    async complete(a, messages, tools, options) {
-      steps++;
-      const reply = await baseModel.complete(a, messages, tools, temperature === undefined ? options : { ...options, temperature });
-      tokens.prompt += reply.usage?.prompt ?? 0;
-      tokens.completion += reply.usage?.completion ?? 0;
-      return reply;
-    },
-  };
+	let steps = 0;
+	const tokens = { prompt: 0, completion: 0 };
+	let crashed: string | undefined;
+	const model: Model = {
+		async complete(a, messages, tools, options) {
+			steps++;
+			const reply = await baseModel.complete(a, messages, tools, temperature === undefined ? options : { ...options, temperature });
+			tokens.prompt += reply.usage?.prompt ?? 0;
+			tokens.completion += reply.usage?.completion ?? 0;
+			return reply;
+		},
+	};
 
-  const history: Message[] = [];
-  try {
-    for (const text of task.messages) await converse(runtime, { ...surface, say: (who, line) => (who === 'system' && /failed:/.test(line) ? (crashed = line) : surface.say(who, line)) }, model, agent, history, text, { clock: FIXTURE_CLOCK, views: viewSetup });
-  } catch (err) {
-    crashed = err instanceof Error ? err.message : String(err);
-  }
-  const views = await Promise.all(rendering);
-  const episode: Episode = { replies, views, calls, shown };
-  let why: string | undefined;
-  try {
-    why = crashed ? undefined : task.check(episode);
-  } catch (err) {
-    // A check that can't read the episode fails it, not the run.
-    why = `its check failed: ${err instanceof Error ? err.message : String(err)}`;
-  }
-  return {
-    task: task.id,
-    kind: task.kind,
-    trial,
-    passed: !crashed && !why,
-    ...(why ? { why } : {}),
-    ...(crashed ? { crashed } : {}),
-    attempts: attemptsIn(history),
-    steps,
-    tokens,
-    ms: Date.now() - started,
-    episode,
-    approvals,
-    transcript: history,
-  };
+	const history: Message[] = [];
+	try {
+		for (const text of task.messages) await converse(runtime, { ...surface, say: (who, line) => (who === 'system' && /failed:/.test(line) ? (crashed = line) : surface.say(who, line)) }, model, agent, history, text, { clock: FIXTURE_CLOCK, views: viewSetup });
+	} catch (err) {
+		crashed = err instanceof Error ? err.message : String(err);
+	}
+	const views = await Promise.all(rendering);
+	const episode: Episode = { replies, views, calls, shown };
+	let why: string | undefined;
+	try {
+		why = crashed ? undefined : task.check(episode);
+	} catch (err) {
+		// A check that can't read the episode fails it, not the run.
+		why = `its check failed: ${err instanceof Error ? err.message : String(err)}`;
+	}
+	return {
+		task: task.id,
+		kind: task.kind,
+		trial,
+		passed: !crashed && !why,
+		...(why ? { why } : {}),
+		...(crashed ? { crashed } : {}),
+		attempts: attemptsIn(history),
+		steps,
+		tokens,
+		ms: Date.now() - started,
+		episode,
+		approvals,
+		transcript: history,
+	};
 }
 
 /** Every write_program and show_view call in a conversation, with its result. */
 function attemptsIn(history: Message[]): Attempt[] {
-  const results = new Map(history.flatMap((m) => (m.role === 'tool' ? [[m.tool_call_id, m.content] as const] : [])));
-  const attempts: Attempt[] = [];
-  for (const m of history) {
-    if (m.role !== 'assistant') continue;
-    for (const call of m.tool_calls ?? []) {
-      if (call.name !== 'write_program' && call.name !== 'show_view') continue;
-      let result: { ok?: boolean; errors?: string; error?: string } = {};
-      try {
-        result = JSON.parse(results.get(call.id) ?? '{}');
-      } catch {}
-      const error = result.ok ? undefined : (result.errors ?? result.error ?? 'no result').split('\n')[0];
-      attempts.push({ tool: call.name, ok: Boolean(result.ok), ...(error ? { error } : {}) });
-    }
-  }
-  return attempts;
+	const results = new Map(history.flatMap((m) => (m.role === 'tool' ? [[m.tool_call_id, m.content] as const] : [])));
+	const attempts: Attempt[] = [];
+	for (const m of history) {
+		if (m.role !== 'assistant') continue;
+		for (const call of m.tool_calls ?? []) {
+			if (call.name !== 'write_program' && call.name !== 'show_view') continue;
+			let result: { ok?: boolean; errors?: string; error?: string } = {};
+			try {
+				result = JSON.parse(results.get(call.id) ?? '{}');
+			} catch { }
+			const error = result.ok ? undefined : (result.errors ?? result.error ?? 'no result').split('\n')[0];
+			attempts.push({ tool: call.name, ok: Boolean(result.ok), ...(error ? { error } : {}) });
+		}
+	}
+	return attempts;
 }
 
 // ─── Run ─────────────────────────────────────────────────────────────────────
@@ -244,42 +244,42 @@ const saved = () => JSON.stringify({ model: modelName, label: args.label, temper
 const jobs = tasks.flatMap((task) => Array.from({ length: trials }, (_, i) => ({ task, trial: i + 1 })));
 const results: Result[] = [];
 if (args.resume) {
-  const before = JSON.parse(await readFile(args.resume, 'utf8')) as { model: string; results: Result[] };
-  if (before.model !== modelName) throw new Error(`${args.resume} is a run of ${before.model}, not ${modelName}.`);
-  // Crashed episodes are run again: they say nothing about the agent.
-  const kept = before.results.filter((r) => !r.crashed && jobs.some((j) => j.task.id === r.task && j.trial === r.trial));
-  results.push(...kept);
-  const done = new Set(kept.map((r) => `${r.task}#${r.trial}`));
-  jobs.splice(0, jobs.length, ...jobs.filter((j) => !done.has(`${j.task.id}#${j.trial}`)));
-  console.log(`Resuming ${args.resume}: kept ${kept.length} episodes.`);
+	const before = JSON.parse(await readFile(args.resume, 'utf8')) as { model: string; results: Result[] };
+	if (before.model !== modelName) throw new Error(`${args.resume} is a run of ${before.model}, not ${modelName}.`);
+	// Crashed episodes are run again: they say nothing about the agent.
+	const kept = before.results.filter((r) => !r.crashed && jobs.some((j) => j.task.id === r.task && j.trial === r.trial));
+	results.push(...kept);
+	const done = new Set(kept.map((r) => `${r.task}#${r.trial}`));
+	jobs.splice(0, jobs.length, ...jobs.filter((j) => !done.has(`${j.task.id}#${j.trial}`)));
+	console.log(`Resuming ${args.resume}: kept ${kept.length} episodes.`);
 }
 const started = Date.now();
 console.log(`${jobs.length} episodes: ${tasks.length} tasks × ${trials} on ${modelName}\n`);
 
 let next = 0;
 async function worker() {
-  while (next < jobs.length) {
-    const { task, trial } = jobs[next++]!;
-    const result = await runEpisode(task, trial).catch((err): Result => ({
-      task: task.id,
-      kind: task.kind,
-      trial,
-      passed: false,
-      crashed: `the harness failed: ${err instanceof Error ? err.stack ?? err.message : String(err)}`,
-      attempts: [],
-      steps: 0,
-      tokens: { prompt: 0, completion: 0 },
-      ms: 0,
-      episode: { replies: [], views: [], calls: [] },
-      approvals: [],
-      transcript: [],
-    }));
-    results.push(result);
-    // Kept as it goes, so a run that dies still leaves what it did. rescore.ts reads it.
-    await writeFile(join(args.out, `${name}.partial.json`), saved());
-    const tries = result.attempts.length ? ` ${result.attempts.map((a) => (a.ok ? '✓' : '✗')).join('')}` : '';
-    console.log(`${result.passed ? 'pass' : result.crashed ? 'CRASH' : 'fail'}  ${task.id} #${trial}${tries}  ${(result.ms / 1000).toFixed(1)} s${result.why ? `  ${result.why}` : ''}${result.crashed ? `  ${result.crashed.slice(0, 160)}` : ''}`);
-  }
+	while (next < jobs.length) {
+		const { task, trial } = jobs[next++]!;
+		const result = await runEpisode(task, trial).catch((err): Result => ({
+			task: task.id,
+			kind: task.kind,
+			trial,
+			passed: false,
+			crashed: `the harness failed: ${err instanceof Error ? err.stack ?? err.message : String(err)}`,
+			attempts: [],
+			steps: 0,
+			tokens: { prompt: 0, completion: 0 },
+			ms: 0,
+			episode: { replies: [], views: [], calls: [] },
+			approvals: [],
+			transcript: [],
+		}));
+		results.push(result);
+		// Kept as it goes, so a run that dies still leaves what it did. rescore.ts reads it.
+		await writeFile(join(args.out, `${name}.partial.json`), saved());
+		const tries = result.attempts.length ? ` ${result.attempts.map((a) => (a.ok ? '✓' : '✗')).join('')}` : '';
+		console.log(`${result.passed ? 'pass' : result.crashed ? 'CRASH' : 'fail'}  ${task.id} #${trial}${tries}  ${(result.ms / 1000).toFixed(1)} s${result.why ? `  ${result.why}` : ''}${result.crashed ? `  ${result.crashed.slice(0, 160)}` : ''}`);
+	}
 }
 await Promise.all(Array.from({ length: Math.max(1, Number(args.concurrency)) }, worker));
 await rm(HOMES, { recursive: true, force: true });
@@ -291,8 +291,8 @@ const pct = (n: number, d: number) => (d ? `${Math.round((n / d) * 100)}%` : '�
 const fmt = (x: number, digits = 1) => (Number.isNaN(x) ? '—' : x.toFixed(digits));
 /** The attempt on which the first program or view was accepted, or Infinity if none was. */
 const firstOk = (r: Result) => {
-  const i = r.attempts.findIndex((a) => a.ok);
-  return i < 0 ? Infinity : i + 1;
+	const i = r.attempts.findIndex((a) => a.ok);
+	return i < 0 ? Infinity : i + 1;
 };
 const authored = (rs: Result[]) => rs.filter((r) => r.attempts.length && !r.crashed);
 
@@ -301,20 +301,20 @@ const out = (line = '') => (console.log(line), lines.push(line));
 out();
 out(`${'task'.padEnd(18)}${'kind'.padEnd(10)}${'passed'.padEnd(8)}${'1st try'.padEnd(9)}${'tries'.padEnd(7)}${'steps'.padEnd(7)}${'tokens'.padEnd(9)}s`);
 for (const task of tasks) {
-  const rs = results.filter((r) => r.task === task.id);
-  const a = authored(rs);
-  out(
-    `${task.id.padEnd(18)}${task.kind.padEnd(10)}${`${rs.filter((r) => r.passed).length}/${rs.length}`.padEnd(8)}${(a.length ? `${a.filter((r) => r.attempts[0]!.ok).length}/${a.length}` : '—').padEnd(9)}${fmt(mean(a.map((r) => r.attempts.length))).padEnd(7)}${fmt(mean(rs.map((r) => r.steps))).padEnd(7)}${String(Math.round(mean(rs.map((r) => r.tokens.prompt + r.tokens.completion))) || '—').padEnd(9)}${fmt(mean(rs.map((r) => r.ms / 1000)))}`,
-  );
+	const rs = results.filter((r) => r.task === task.id);
+	const a = authored(rs);
+	out(
+		`${task.id.padEnd(18)}${task.kind.padEnd(10)}${`${rs.filter((r) => r.passed).length}/${rs.length}`.padEnd(8)}${(a.length ? `${a.filter((r) => r.attempts[0]!.ok).length}/${a.length}` : '—').padEnd(9)}${fmt(mean(a.map((r) => r.attempts.length))).padEnd(7)}${fmt(mean(rs.map((r) => r.steps))).padEnd(7)}${String(Math.round(mean(rs.map((r) => r.tokens.prompt + r.tokens.completion))) || '—').padEnd(9)}${fmt(mean(rs.map((r) => r.ms / 1000)))}`,
+	);
 }
 
 out();
 out(`accepted within  1     2     3     4     5     (episodes that wrote a program or view)`);
 const kinds = [...new Set(tasks.map((t) => t.kind))];
 for (const kind of [...kinds, 'all' as const]) {
-  const a = authored(results.filter((r) => kind === 'all' || r.kind === kind));
-  if (!a.length) continue;
-  out(`${`${kind} (${a.length})`.padEnd(17)}${[1, 2, 3, 4, 5].map((n) => pct(a.filter((r) => firstOk(r) <= n).length, a.length).padEnd(6)).join('')}`);
+	const a = authored(results.filter((r) => kind === 'all' || r.kind === kind));
+	if (!a.length) continue;
+	out(`${`${kind} (${a.length})`.padEnd(17)}${[1, 2, 3, 4, 5].map((n) => pct(a.filter((r) => firstOk(r) <= n).length, a.length).padEnd(6)).join('')}`);
 }
 
 const done = results.filter((r) => !r.crashed);
@@ -328,24 +328,24 @@ if (crashes.length) out(`${crashes.length} crashed (the endpoint or the harness,
 
 /** The first line of an error, with positions, numbers and quoted types blurred so alike errors count together. */
 const shape = (error: string) =>
-  error
-    .replace(/^[\w./-]*\(\d+,\d+\):\s*/, '')
-    .replace(/'[^']{40,}'/g, "'…'")
-    .replace(/\d+/g, 'N')
-    .slice(0, 150);
+	error
+		.replace(/^[\w./-]*\(\d+,\d+\):\s*/, '')
+		.replace(/'[^']{40,}'/g, "'…'")
+		.replace(/\d+/g, 'N')
+		.slice(0, 150);
 const counts = new Map<string, number>();
 for (const a of allAttempts) if (a.error) counts.set(shape(a.error), (counts.get(shape(a.error)) ?? 0) + 1);
 if (counts.size) {
-  out();
-  out('Most common refusals:');
-  for (const [error, n] of [...counts].sort((a, b) => b[1] - a[1]).slice(0, 12)) out(`${String(n).padStart(4)}  ${error}`);
+	out();
+	out('Most common refusals:');
+	for (const [error, n] of [...counts].sort((a, b) => b[1] - a[1]).slice(0, 12)) out(`${String(n).padStart(4)}  ${error}`);
 }
 
 const failures = results.filter((r) => !r.passed && !r.crashed);
 if (failures.length) {
-  out();
-  out('Did not do what was asked:');
-  for (const r of failures) out(`  ${r.task} #${r.trial}: ${r.why}`);
+	out();
+	out('Did not do what was asked:');
+	for (const r of failures) out(`  ${r.task} #${r.trial}: ${r.why}`);
 }
 
 await writeFile(join(args.out, `${name}.json`), saved());

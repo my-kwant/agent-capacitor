@@ -19,17 +19,17 @@ export { valuesOf } from './invoke.ts';
 
 /** Runs `invokable` once per subscriber. Unsubscribing aborts the run. */
 export function observe(invokable: Invokable, input: unknown): Observable<unknown> {
-  return new Observable<unknown>((subscriber) => {
-    const controller = new AbortController();
-    const pump = async () => {
-      for await (const value of invoke(invokable, input, controller.signal)) {
-        subscriber.next(value);
-      }
-      subscriber.complete();
-    };
-    pump().catch((error: unknown) => subscriber.error(error));
-    return () => controller.abort();
-  });
+	return new Observable<unknown>((subscriber) => {
+		const controller = new AbortController();
+		const pump = async () => {
+			for await (const value of invoke(invokable, input, controller.signal)) {
+				subscriber.next(value);
+			}
+			subscriber.complete();
+		};
+		pump().catch((error: unknown) => subscriber.error(error));
+		return () => controller.abort();
+	});
 }
 
 /**
@@ -38,40 +38,40 @@ export function observe(invokable: Invokable, input: unknown): Observable<unknow
  * fails, or its last subscriber leaves; the next subscriber starts a new one.
  */
 export class SharedRuns {
-  private readonly runs = new Map<string, Observable<unknown>>();
+	private readonly runs = new Map<string, Observable<unknown>>();
 
-  /** How many shared runs are going: for tests and benchmarks. */
-  get size(): number {
-    return this.runs.size;
-  }
+	/** How many shared runs are going: for tests and benchmarks. */
+	get size(): number {
+		return this.runs.size;
+	}
 
-  open(cap: Capability, input: unknown): Observable<unknown> {
-    const { name, invokable } = cap;
-    const key = isShareable(invokable) ? keyOf(name, invokable, input) : undefined;
-    if (key === undefined) {
-      return observe(invokable, input);
-    }
-    const running = this.runs.get(key);
-    if (running) {
-      return running;
-    }
-    const shared = observe(invokable, input).pipe(
-      finalize(() => this.runs.delete(key)),
-      share({
-        connector: () => new ReplaySubject<unknown>(1),
-        resetOnError: true,
-        resetOnComplete: true,
-        resetOnRefCountZero: true,
-      }),
-    );
-    this.runs.set(key, shared);
-    return shared;
-  }
+	open(cap: Capability, input: unknown): Observable<unknown> {
+		const { name, invokable } = cap;
+		const key = isShareable(invokable) ? keyOf(name, invokable, input) : undefined;
+		if (key === undefined) {
+			return observe(invokable, input);
+		}
+		const running = this.runs.get(key);
+		if (running) {
+			return running;
+		}
+		const shared = observe(invokable, input).pipe(
+			finalize(() => this.runs.delete(key)),
+			share({
+				connector: () => new ReplaySubject<unknown>(1),
+				resetOnError: true,
+				resetOnComplete: true,
+				resetOnRefCountZero: true,
+			}),
+		);
+		this.runs.set(key, shared);
+		return shared;
+	}
 }
 
 /** Only runs that change nothing may be shared: a restart asked for twice must happen twice. */
 function isShareable(invokable: Invokable): boolean {
-  return invokable.effect === 'none';
+	return invokable.effect === 'none';
 }
 
 /**
@@ -80,26 +80,26 @@ function isShareable(invokable: Invokable): boolean {
  * fails on its own, where invoke reports it.
  */
 function keyOf(name: string, invokable: Invokable, input: unknown): string | undefined {
-  if (!invokable.input) {
-    return name;
-  }
-  const parsed = invokable.input.safeParse(input ?? {});
-  if (!parsed.success) {
-    return undefined;
-  }
-  return `${name} ${stableJson(parsed.data)}`;
+	if (!invokable.input) {
+		return name;
+	}
+	const parsed = invokable.input.safeParse(input ?? {});
+	if (!parsed.success) {
+		return undefined;
+	}
+	return `${name} ${stableJson(parsed.data)}`;
 }
 
 /** JSON with object keys sorted, so equal inputs give equal keys. */
 function stableJson(value: unknown): string {
-  return JSON.stringify(value, (_key, inner: unknown) => {
-    if (inner === null || typeof inner !== 'object' || Array.isArray(inner)) {
-      return inner;
-    }
-    const sorted: Record<string, unknown> = {};
-    for (const key of Object.keys(inner).sort()) {
-      sorted[key] = (inner as Record<string, unknown>)[key];
-    }
-    return sorted;
-  });
+	return JSON.stringify(value, (_key, inner: unknown) => {
+		if (inner === null || typeof inner !== 'object' || Array.isArray(inner)) {
+			return inner;
+		}
+		const sorted: Record<string, unknown> = {};
+		for (const key of Object.keys(inner).sort()) {
+			sorted[key] = (inner as Record<string, unknown>)[key];
+		}
+		return sorted;
+	});
 }

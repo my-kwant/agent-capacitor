@@ -12,16 +12,16 @@ import puppeteer, { type Browser } from 'puppeteer-core';
 // returns what is on screen. One browser serves the whole run.
 
 export type Rendered = {
-  /** The visible text of the view, whitespace collapsed. */
-  text: string;
-  /** The rendered markup inside #root. */
-  html: string;
-  /** A load error, or the view's own "View error: …". */
-  error?: string;
-  /** What is drawn, measured in the browser. Missing in runs before 2026-12-13. */
-  marks?: Mark[];
-  /** Colours of visible text, as "r,g,b". Missing in runs before 2026-12-13. */
-  textColors?: string[];
+	/** The visible text of the view, whitespace collapsed. */
+	text: string;
+	/** The rendered markup inside #root. */
+	html: string;
+	/** A load error, or the view's own "View error: …". */
+	error?: string;
+	/** What is drawn, measured in the browser. Missing in runs before 2026-12-13. */
+	marks?: Mark[];
+	/** Colours of visible text, as "r,g,b". Missing in runs before 2026-12-13. */
+	textColors?: string[];
 };
 
 /**
@@ -31,23 +31,23 @@ export type Rendered = {
  * are "r,g,b".
  */
 export type Mark =
-  | { kind: 'line'; heights: number; color: string }
-  | { kind: 'shape'; width: number; height: number; color: string };
+	| { kind: 'line'; heights: number; color: string }
+	| { kind: 'shape'; width: number; height: number; color: string };
 
 const CHROME = process.env.AJIT_CHROME || ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((p) => existsSync(p)) || 'google-chrome';
 
 let browser: Promise<Browser> | undefined;
 const launch = () =>
-  (browser ??= puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox', '--disable-gpu', '--no-first-run'] }).catch((err) => {
-    browser = undefined;
-    throw err;
-  }));
+(browser ??= puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox', '--disable-gpu', '--no-first-run'] }).catch((err) => {
+	browser = undefined;
+	throw err;
+}));
 
 /** Closes the shared browser, so the process can exit. */
 export async function closeRenderer() {
-  const open = browser;
-  browser = undefined;
-  await (await open?.catch(() => undefined))?.close().catch(() => {});
+	const open = browser;
+	browser = undefined;
+	await (await open?.catch(() => undefined))?.close().catch(() => { });
 }
 
 /**
@@ -116,38 +116,38 @@ const MEASURE = `(() => {
 })()`;
 
 export async function render(viewHtml: string, values: unknown[]): Promise<Rendered> {
-  const dir = await mkdtemp(join(tmpdir(), 'ajit-view-'));
-  const page = await (await launch()).newPage();
-  try {
-    const errors: string[] = [];
-    page.on('pageerror', (err) => errors.push(err instanceof Error ? err.message : String(err)));
-    const file = join(dir, 'view.html');
-    await writeFile(file, viewHtml);
-    await page.goto(pathToFileURL(file).href, { waitUntil: 'load', timeout: 15_000 });
-    await page.evaluate((values: unknown[]) => {
-      for (const value of values) postMessage({ type: 'value', value }, '*');
-      postMessage({ type: 'status', status: 'done' }, '*');
-    }, values);
-    // Drawn once #root has content; then a moment for effects and layout, and
-    // longer for a Recharts chart, whose shapes animate in (a pie's labels
-    // only appear when it has, after about 1.9 s).
-    await page.waitForFunction(() => (document.getElementById('root')?.childNodes.length ?? 0) > 0, { timeout: 3000 }).catch(() => {});
-    const animated = await page.evaluate(() => document.querySelector('.recharts-wrapper') !== null);
-    await new Promise((resolve) => setTimeout(resolve, animated ? 2500 : 300));
-    const { text, html, marks, textColors } = (await page.evaluate(MEASURE)) as Omit<Rendered, 'error'>;
-    const error = errors[0] ?? /View error: ([^<]*)/.exec(html)?.[1];
-    return { text, html, marks, textColors, ...(error ? { error } : {}) };
-  } finally {
-    await page.close().catch(() => {});
-    await rm(dir, { recursive: true, force: true }).catch(() => {});
-  }
+	const dir = await mkdtemp(join(tmpdir(), 'ajit-view-'));
+	const page = await (await launch()).newPage();
+	try {
+		const errors: string[] = [];
+		page.on('pageerror', (err) => errors.push(err instanceof Error ? err.message : String(err)));
+		const file = join(dir, 'view.html');
+		await writeFile(file, viewHtml);
+		await page.goto(pathToFileURL(file).href, { waitUntil: 'load', timeout: 15_000 });
+		await page.evaluate((values: unknown[]) => {
+			for (const value of values) postMessage({ type: 'value', value }, '*');
+			postMessage({ type: 'status', status: 'done' }, '*');
+		}, values);
+		// Drawn once #root has content; then a moment for effects and layout, and
+		// longer for a Recharts chart, whose shapes animate in (a pie's labels
+		// only appear when it has, after about 1.9 s).
+		await page.waitForFunction(() => (document.getElementById('root')?.childNodes.length ?? 0) > 0, { timeout: 3000 }).catch(() => { });
+		const animated = await page.evaluate(() => document.querySelector('.recharts-wrapper') !== null);
+		await new Promise((resolve) => setTimeout(resolve, animated ? 2500 : 300));
+		const { text, html, marks, textColors } = (await page.evaluate(MEASURE)) as Omit<Rendered, 'error'>;
+		const error = errors[0] ?? /View error: ([^<]*)/.exec(html)?.[1];
+		return { text, html, marks, textColors, ...(error ? { error } : {}) };
+	} finally {
+		await page.close().catch(() => { });
+		await rm(dir, { recursive: true, force: true }).catch(() => { });
+	}
 }
 
 const shapesOf = (marks: Mark[]) => marks.filter((m): m is Extract<Mark, { kind: 'shape' }> => m.kind === 'shape');
 
 /** Lines that rise and fall over at least `min(n, 3)` heights: they follow different values. */
 export const varyingLines = (marks: Mark[], n: number) =>
-  marks.filter((m): m is Extract<Mark, { kind: 'line' }> => m.kind === 'line' && m.heights >= Math.min(n, 3));
+	marks.filter((m): m is Extract<Mark, { kind: 'line' }> => m.kind === 'line' && m.heights >= Math.min(n, 3));
 
 /**
  * Bars: shapes of one thickness (one width, or one height), for at least half
@@ -155,46 +155,46 @@ export const varyingLines = (marks: Mark[], n: number) =>
  * `min(n, 3)` ways. Bars all the same length aren't showing different values.
  */
 export function barsFollow(marks: Mark[], n: number): boolean {
-  const shapes = shapesOf(marks);
-  for (const [thickness, length] of [['width', 'height'], ['height', 'width']] as const) {
-    const byThickness = new Map<number, number[]>();
-    for (const shape of shapes) byThickness.set(shape[thickness], [...(byThickness.get(shape[thickness]) ?? []), shape[length]]);
-    for (const lengths of byThickness.values()) {
-      if (lengths.length >= Math.max(2, Math.ceil(n / 2)) && new Set(lengths).size >= Math.min(n, 3)) return true;
-    }
-  }
-  return false;
+	const shapes = shapesOf(marks);
+	for (const [thickness, length] of [['width', 'height'], ['height', 'width']] as const) {
+		const byThickness = new Map<number, number[]>();
+		for (const shape of shapes) byThickness.set(shape[thickness], [...(byThickness.get(shape[thickness]) ?? []), shape[length]]);
+		for (const lengths of byThickness.values()) {
+			if (lengths.length >= Math.max(2, Math.ceil(n / 2)) && new Set(lengths).size >= Math.min(n, 3)) return true;
+		}
+	}
+	return false;
 }
 
 /** Slices (a pie, a donut): at least `n` shapes, of different sizes and colours. */
 function slicesFollow(marks: Mark[], n: number): boolean {
-  const shapes = shapesOf(marks);
-  const want = Math.min(n, 3);
-  return shapes.length >= n && new Set(shapes.map((s) => s.color)).size >= want && new Set(shapes.map((s) => s.width * s.height)).size >= want;
+	const shapes = shapesOf(marks);
+	const want = Math.min(n, 3);
+	return shapes.length >= n && new Set(shapes.map((s) => s.color)).size >= want && new Set(shapes.map((s) => s.width * s.height)).size >= want;
 }
 
 /** How many data series are drawn: varying lines of different colours, plus one for a set of bars. */
 export function seriesCount(marks: Mark[], n: number): number {
-  return new Set(varyingLines(marks, n).map((line) => line.color)).size + (barsFollow(marks, n) ? 1 : 0);
+	return new Set(varyingLines(marks, n).map((line) => line.color)).size + (barsFollow(marks, n) ? 1 : 0);
 }
 
 /** What's wrong with a chart of `n` different values, or nothing. Uses what was measured when the run has it. */
 export function chartProblem(view: Rendered, n: number): string | undefined {
-  if (!view.marks) return legacyChartProblem(view.html, n);
-  if (/<canvas\b/.test(view.html)) return undefined; // drawn, but not readable here
-  if (varyingLines(view.marks, n).length || barsFollow(view.marks, n) || slicesFollow(view.marks, n)) return undefined;
-  if (!view.marks.length) return 'the view is not a chart';
-  return `its marks don't follow the data (${n} different values)`;
+	if (!view.marks) return legacyChartProblem(view.html, n);
+	if (/<canvas\b/.test(view.html)) return undefined; // drawn, but not readable here
+	if (varyingLines(view.marks, n).length || barsFollow(view.marks, n) || slicesFollow(view.marks, n)) return undefined;
+	if (!view.marks.length) return 'the view is not a chart';
+	return `its marks don't follow the data (${n} different values)`;
 }
 
 /** "r,g,b" is clearly red, or clearly green. */
 export const isRed = (color: string) => {
-  const [r, g, b] = color.split(',').map(Number) as [number, number, number];
-  return r >= 150 && g < 120 && b < 120;
+	const [r, g, b] = color.split(',').map(Number) as [number, number, number];
+	return r >= 150 && g < 120 && b < 120;
 };
 export const isGreen = (color: string) => {
-  const [r, g, b] = color.split(',').map(Number) as [number, number, number];
-  return g >= 120 && r < 150 && g > b;
+	const [r, g, b] = color.split(',').map(Number) as [number, number, number];
+	return g >= 120 && r < 150 && g > b;
 };
 
 /**
@@ -205,20 +205,20 @@ export const isGreen = (color: string) => {
  * empty, sizes without units) isn't showing the data.
  */
 function legacyChartProblem(html: string, n: number): string | undefined {
-  if (/<canvas\b/.test(html)) return undefined;
-  // A line or a scatter: drawn, but not readable here.
-  if (/<svg\b/.test(html) && /<(polyline|path|circle)\b/.test(html) && !/<rect\b[^>]*\bheight="[\d.]+"/.test(html)) return undefined;
-  const sizes = (dim: 'width' | 'height') => {
-    const rects = [...html.matchAll(/<rect\b[^>]*>/g)].map((m) => Number(new RegExp(`\\b${dim}="([\\d.]+)`).exec(m[0])?.[1])).filter((x) => !Number.isNaN(x));
-    const bars = [...html.matchAll(/style="([^"]*)"/g)]
-      .map((m) => m[1]!)
-      .filter((s) => /background/.test(s))
-      .map((s) => Number(new RegExp(`(?:^|[;\\s])${dim}:\\s*([\\d.]+)(px|%)`).exec(s)?.[1]))
-      .filter((x) => !Number.isNaN(x));
-    return [...rects, ...bars];
-  };
-  const best = [sizes('width'), sizes('height')].sort((a, b) => new Set(b).size - new Set(a).size)[0]!;
-  if (best.length < n && !/<svg\b/.test(html)) return 'the view is not a chart';
-  const distinct = new Set(best).size;
-  return distinct < Math.min(n, 3) ? `its bars don't follow the data (${distinct} different sizes for ${n} different values)` : undefined;
+	if (/<canvas\b/.test(html)) return undefined;
+	// A line or a scatter: drawn, but not readable here.
+	if (/<svg\b/.test(html) && /<(polyline|path|circle)\b/.test(html) && !/<rect\b[^>]*\bheight="[\d.]+"/.test(html)) return undefined;
+	const sizes = (dim: 'width' | 'height') => {
+		const rects = [...html.matchAll(/<rect\b[^>]*>/g)].map((m) => Number(new RegExp(`\\b${dim}="([\\d.]+)`).exec(m[0])?.[1])).filter((x) => !Number.isNaN(x));
+		const bars = [...html.matchAll(/style="([^"]*)"/g)]
+			.map((m) => m[1]!)
+			.filter((s) => /background/.test(s))
+			.map((s) => Number(new RegExp(`(?:^|[;\\s])${dim}:\\s*([\\d.]+)(px|%)`).exec(s)?.[1]))
+			.filter((x) => !Number.isNaN(x));
+		return [...rects, ...bars];
+	};
+	const best = [sizes('width'), sizes('height')].sort((a, b) => new Set(b).size - new Set(a).size)[0]!;
+	if (best.length < n && !/<svg\b/.test(html)) return 'the view is not a chart';
+	const distinct = new Set(best).size;
+	return distinct < Math.min(n, 3) ? `its bars don't follow the data (${distinct} different sizes for ${n} different values)` : undefined;
 }
