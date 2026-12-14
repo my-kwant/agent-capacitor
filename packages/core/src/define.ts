@@ -33,6 +33,13 @@ export type RunMany<I extends Schema, O extends Schema> = (input: z.output<I>, o
  * `sensitive` defaults to the capability's own. Set it to `false` only when
  * the projection reveals nothing private (a count, whether a balance is
  * negative): an agent that may not read the capability may read it.
+ *
+ * Writing a projection is the opt-in: it opens the data to the agent's
+ * interpretation, not only to presentation for the user. Marking it `false`
+ * decides for every input the capability takes, because the agent picks the
+ * input: a count over a mail search it words tells whether any mail mentions
+ * "biopsy". Declassify only a view that is harmless for any input, or put the
+ * projection on a capability with no input.
  */
 export type Projection<O extends Schema, R extends Schema = Schema> = {
 	description: string;

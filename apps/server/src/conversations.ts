@@ -110,6 +110,27 @@ export class Conversations {
 		conversation.line = accepted(conversation.line, done);
 	}
 
+	/**
+	 * Resolves once every routed and queued message is done, including any
+	 * that arrive while waiting. For scripts and tests: the app itself never
+	 * waits for agents.
+	 */
+	async idle(): Promise<void> {
+		for (; ;) {
+			await this.routing;
+			const pending: Promise<void>[] = [];
+			for (const { line } of this.conversations.values()) {
+				if (line.kind === 'busy') {
+					pending.push(line.last);
+				}
+			}
+			if (pending.length === 0) {
+				return;
+			}
+			await Promise.all(pending);
+		}
+	}
+
 	/** Sends a message without "@" to whichever agent fits, after the messages routed before it. */
 	route(text: string): Promise<void> {
 		this.routing = this.routing.then(() => this.routeOne(text));

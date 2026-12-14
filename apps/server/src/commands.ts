@@ -11,7 +11,8 @@ const HELP = `commands
   <message>                           the right agent picks it up
   @<agent> <message>                  talk to one agent
   agents                              list agents and their policies
-  policy <agent> <rule> <value>       rules: read, read-sensitive (allow|ask|deny), mutating (allow|ask)
+  policy <agent> <rule> <value>       rules: read, read-sensitive (allow|ask|deny), mutating (allow|ask);
+                                      clears what "always" granted for that rule
   ls [path]                           /caps, /caps/<group>, /home/<agent>
   cat <path>                          a capability's schema, or a program's source
   run <agent>/<program> [json]        run a program yourself, as root
@@ -161,7 +162,7 @@ export class Shell {
 		const rows = agents.map((agent) => {
 			const { read, readSensitive, mutating } = agent.policy;
 			const groups = agent.groups.join(',');
-			return `${agent.name.padEnd(12)} ${groups.padEnd(20)} read ${read}, read-sensitive ${readSensitive}, mutating ${mutating}`;
+			return `${agent.name.padEnd(12)} ${groups.padEnd(20)} read ${read}, read-sensitive ${readSensitive}, mutating ${mutating}${this.grantsText(agent.name)}`;
 		});
 		return this.say(rows.join('\n'));
 	}
@@ -173,20 +174,39 @@ export class Shell {
 		}
 		if (!rule) {
 			const { read, readSensitive, mutating } = agent.policy;
-			return this.say(`${agentName}: read ${read}, read-sensitive ${readSensitive}, mutating ${mutating}`);
+			return this.say(`${agentName}: read ${read}, read-sensitive ${readSensitive}, mutating ${mutating}${this.grantsText(agentName)}`);
 		}
 
 		const isReadRule = rule === 'read' || rule === 'read-sensitive';
 		const isReadValue = value === 'allow' || value === 'ask' || value === 'deny';
+		// Setting a rule starts it over: what was granted with "always" goes too.
 		if (rule === 'mutating' && (value === 'allow' || value === 'ask')) {
 			agent.policy.mutating = value;
+			this.runtime.revoke(agentName, 'changes');
 		} else if (isReadRule && isReadValue) {
 			const policyKey = rule === 'read' ? 'read' : 'readSensitive';
 			agent.policy[policyKey] = value as Rule;
+			this.runtime.revoke(agentName, 'reads');
 		} else {
 			return this.say(POLICY_USAGE);
 		}
 		return this.say(`${agentName}: ${rule} ${value}`);
+	}
+
+	/** What an agent was granted with "always", after its policy; empty when nothing was. */
+	private grantsText(agentName: string): string {
+		const { reads, changes } = this.runtime.granted(agentName);
+		const parts: string[] = [];
+		if (reads.length > 0) {
+			parts.push(`reads ${reads.join(', ')}`);
+		}
+		if (changes.length > 0) {
+			parts.push(`changes ${changes.join(', ')}`);
+		}
+		if (parts.length === 0) {
+			return '';
+		}
+		return `; granted: ${parts.join('; ')}`;
 	}
 
 	private async list(rawPath: string) {

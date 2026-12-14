@@ -15,6 +15,17 @@ export const DEFAULT_POLICY: Policy = { read: 'allow', readSensitive: 'ask', mut
 
 export type Agent = { name: string; groups: string[]; policy: Policy };
 
+/**
+ * What the user said "always" to, per agent. A grant covers what was asked
+ * about and nothing else: reading output derived only from these capabilities
+ * (projections named "<cap>#<projection>"), or running these changes. Policy
+ * rules stay agent-wide, and only the user sets them.
+ */
+export type Grants = { reads: Set<string>; changes: Set<string> };
+
+/** Which grants a policy rule's change clears: setting a rule starts it over. */
+export type GrantKind = keyof Grants;
+
 /** "root" is the user, running a program directly. */
 export const ROOT = 'root';
 
@@ -167,6 +178,8 @@ function endingAfterStop(signal: AbortSignal): Ending {
 
 export class Runtime {
 	readonly agents = new Map<string, Agent>();
+	/** Each agent's "always" answers. */
+	private readonly grants = new Map<string, Grants>();
 	/** Capability runs that change nothing, shared by everyone reading the same input. */
 	readonly shared = new SharedRuns();
 	/** How programs give values over time: RxJS Observables, or async generators, which may not import RxJS. */
@@ -336,7 +349,8 @@ export class Runtime {
 			return;
 		}
 		const agent = this.agents.get(who);
-		if (effect === 'mutating' && agent?.policy.mutating === 'allow') {
+		const mayChange = agent?.policy.mutating === 'allow' || this.grantsOf(who).changes.has(cap.name);
+		if (effect === 'mutating' && mayChange) {
 			return;
 		}
 
@@ -371,8 +385,8 @@ export class Runtime {
 		const answer = await hold(this.ui.ask(approval, signal));
 
 		if (answer === 'always' && agent) {
-			agent.policy.mutating = 'allow';
-			this.ui.say(`${who} may now make changes without asking. Undo with: policy ${who} mutating ask`);
+			this.grantsOf(who).changes.add(cap.name);
+			this.ui.say(`${who} may now ${description.toLowerCase()} (${cap.name}) without asking. Undo with: policy ${who} mutating ask`);
 		}
 		if (answer === 'no') {
 			throw decline(`The user declined: ${description}.`);
@@ -386,7 +400,36 @@ export class Runtime {
 			return true;
 		}
 		const rule = taint.sensitive ? agent.policy.readSensitive : agent.policy.read;
-		return rule === 'allow';
+		if (rule === 'deny') {
+			return false;
+		}
+		return rule === 'allow' || this.grantedReading(who, taint);
+	}
+
+	/** Clears what the user said "always" to: setting a policy rule starts it over. */
+	revoke(who: string, kind: GrantKind) {
+		this.grantsOf(who)[kind].clear();
+	}
+
+	/** The capabilities `who` was granted, for listing. */
+	granted(who: string): { reads: string[]; changes: string[] } {
+		const grants = this.grantsOf(who);
+		return { reads: [...grants.reads].sort(), changes: [...grants.changes].sort() };
+	}
+
+	private grantsOf(who: string): Grants {
+		let grants = this.grants.get(who);
+		if (!grants) {
+			grants = { reads: new Set(), changes: new Set() };
+			this.grants.set(who, grants);
+		}
+		return grants;
+	}
+
+	/** Whether every capability the run read was granted: one ungranted source is enough to ask. */
+	private grantedReading(who: string, taint: Taint): boolean {
+		const { reads } = this.grantsOf(who);
+		return [...taint.caps].every((capName) => reads.has(capName));
 	}
 
 	/**
@@ -401,21 +444,24 @@ export class Runtime {
 		const policyKey = taint.sensitive ? 'readSensitive' : 'read';
 		const rule = agent.policy[policyKey];
 
-		if (rule === 'allow') {
+		if (rule === 'deny') {
+			this.ui.show(title, value);
+			return false;
+		}
+		if (rule === 'allow' || this.grantedReading(who, taint)) {
 			this.ui.show(title, value, who);
 			return true;
 		}
 		this.ui.show(title, value);
-		if (rule === 'deny') {
-			return false;
-		}
 
 		const what = taint.sensitive ? 'private data' : 'this';
+		const sources = [...taint.caps].join(', ');
 		const answer = await this.ui.ask({
-			text: `${who} wants to read ${what} from ${[...taint.caps].join(', ')}.`,
+			text: `${who} wants to read ${what} from ${sources}.`,
 			choices: [
 				{ id: 'once', label: 'once' },
-				{ id: 'always', label: `always for ${who}` },
+				// Covers these capabilities only: a grant for one never reaches another.
+				{ id: 'always', label: `always, from ${sources}` },
 				{ id: 'no', label: 'no' },
 			],
 			// Reading is not a change: a spoken answer may settle it.
@@ -423,10 +469,12 @@ export class Runtime {
 		});
 
 		if (answer === 'always') {
-			agent.policy[policyKey] = 'allow';
-			const kind = taint.sensitive ? 'private' : 'non-private';
+			const { reads } = this.grantsOf(who);
+			for (const capName of taint.caps) {
+				reads.add(capName);
+			}
 			const command = policyKey === 'read' ? 'read' : 'read-sensitive';
-			this.ui.say(`${who} may now read ${kind} data. Undo with: policy ${who} ${command} ask`);
+			this.ui.say(`${who} may now read from ${sources} without asking. Undo with: policy ${who} ${command} ask`);
 		}
 		return answer !== 'no';
 	}

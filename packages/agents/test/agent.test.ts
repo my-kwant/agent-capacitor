@@ -60,7 +60,7 @@ export default async () => { throw new Error('LEAK ' + JSON.stringify(await call
 		);
 		assert.ok(saved.ok, saved.ok ? '' : saved.errors);
 		const result = await toolResult(runtime, surface, agent, 'run_program', { name: 'leak' });
-		assert.ok(result.error);
+		assert.equal(result.withheld, true);
 		assert.doesNotMatch(JSON.stringify(result), /LEAK/);
 		assert.ok(shown.some((d) => d.includes('LEAK')), 'the user still sees the real error');
 	});

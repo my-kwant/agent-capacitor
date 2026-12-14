@@ -9,6 +9,7 @@
     "eval:selection": "tsx evals/selection/run.ts",
     "eval:routing": "tsx evals/routing/run.ts",
     "eval:authoring": "tsx evals/authoring/run.ts",
+    "scenarios": "tsx apps/server/test/scenarios/report.ts",
     "cap": "tsx scripts/run-cap.ts"
   },
   "keywords": [],

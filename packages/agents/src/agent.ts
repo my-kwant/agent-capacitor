@@ -1,4 +1,4 @@
-import { PROGRAM_NAME, checkView, newTaint, saveProgram, type Agent, type Choice, type Runtime, type Taint } from '@ajit/core';
+import { PROGRAM_NAME, checkView, newTaint, saveProgram, type Agent, type Choice, type Runtime } from '@ajit/core';
 import { stamped, systemClock, type Clock } from './clock.ts';
 import { systemPrompt } from './prompt.ts';
 import { DEFAULT_VIEWS, compileView, type ViewSetup } from './views.ts';
@@ -272,24 +272,42 @@ const LIMIT = { one: 60_000, many: 4_000 };
 
 /**
  * Runs a program or capability and turns how it ended into the tool result
- * the agent gets:
- *   - failed: the error, or, if the run read data this agent may not read, a
- *     notice instead (the error could carry that data);
+ * the agent gets.
+ *
+ * A run that read data this agent may not read gives one result however it
+ * ended: `withheld()`, with the schemas the run declares. Otherwise a program
+ * could signal a secret through how it ends (throw if the salary is over
+ * 150k, return if not), one bit per run. The user still sees the real ending.
+ *
+ * Any other run gives:
+ *   - failed: the error;
  *   - timed out with nothing: a notice that nothing arrived;
- *   - otherwise: the values, if policy lets the agent read them, or else
- *     their schema and a note that the user sees them.
+ *   - otherwise: the values, cut short if its time ran out. If policy asks,
+ *     the user decides, and a "no" gives the same `withheld()`.
+ *
+ * What still differs is timing: how long a run takes, and whether the user
+ * was asked first.
  */
 async function runTarget(runtime: Runtime, agent: Agent, name: string, input: unknown, note: Note) {
   note(`running ${label(name)}`);
   const run = await runtime.collect({ who: agent.name, owner: agent.name, name, input, maxValues: 10, limit: LIMIT });
   const seconds = run.limit / 1000;
   const { ending } = run;
+  const readable = runtime.readable(agent.name, run.taint);
 
   if (ending.kind === 'failed') {
-    return failedResult(runtime, agent, name, run.taint, ending.error, note);
+    if (readable) {
+      throw ending.error;
+    }
+    note(`${label(name)} failed`, errorMessage(ending.error));
+    return withheld(run.schema);
   }
   if (ending.kind === 'timed-out' && run.values.length === 0) {
-    return { timedOut: true, error: `No value arrived within ${seconds} s. It may be slow or stuck; nothing was read.` };
+    if (readable) {
+      return { timedOut: true, error: `No value arrived within ${seconds} s. It may be slow or stuck; nothing was read.` };
+    }
+    note(`${label(name)} gave nothing within ${seconds} s`);
+    return withheld(run.schema);
   }
 
   let output: unknown = run.values;
@@ -297,41 +315,26 @@ async function runTarget(runtime: Runtime, agent: Agent, name: string, input: un
     output = run.values[0];
   }
 
-  let cutShort = {};
-  if (ending.kind === 'timed-out') {
-    cutShort = { timedOut: true, note: `Stopped after ${seconds} s: these are the values so far.` };
-  }
-
   const mayRead = await runtime.mayRead(agent.name, output, run.taint, label(name));
-  if (mayRead) {
-    return { output, ...cutShort };
+  if (!mayRead) {
+    return withheld(run.schema);
   }
-
-  let reason = 'Your policy withholds it.';
-  if (run.taint.sensitive) {
-    reason = 'It derives from sensitive data.';
+  if (ending.kind === 'timed-out') {
+    return { output, timedOut: true, note: `Stopped after ${seconds} s: these are the values so far.` };
   }
-  return {
-    ...cutShort,
-    withheld: true,
-    reason,
-    shownToUser: true,
-    schema: run.schema || 'It declares no schemas: its output is whatever your code returns.',
-    next: 'You cannot read this. To combine or reshape it anyway, write a program; to present it, use show_view.',
-  };
+  return { output };
 }
 
-/** Errors must not carry values: a program can build one from data this agent may not read. */
-function failedResult(runtime: Runtime, agent: Agent, name: string, taint: Taint, error: unknown, note: Note) {
-  if (runtime.readable(agent.name, taint)) {
-    throw error;
-  }
-  note(`${label(name)} failed`, errorMessage(error));
-  const result: Record<string, unknown> = {
-    error: 'It failed after reading data you cannot read, so the message was shown only to the user.',
+/**
+ * What the agent gets for a run it may not read, however the run ended. Built
+ * only from what the program declares, never from what happened, so two
+ * withheld runs look the same.
+ */
+function withheld(schema: string | undefined) {
+  return {
+    withheld: true,
+    reason: 'It read data you may not read. The user saw how it ended: its output, or its error.',
+    schema: schema || 'It declares no schemas: its output is whatever your code returns.',
+    next: 'You cannot read this. To combine or reshape it anyway, write a program; to present it, use show_view.',
   };
-  if (taint.declined.length > 0) {
-    result.declined = taint.declined;
-  }
-  return result;
 }

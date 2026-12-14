@@ -3,12 +3,10 @@ import { rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { openaiModel } from '@ajit/agents';
-import { Runtime, configure, loadCaps } from '@ajit/core';
-import { Shell } from './commands.ts';
-import { Conversations } from './conversations.ts';
+import { configure, loadCaps } from '@ajit/core';
+import { createApp } from './app.ts';
 import { startHttp } from './http.ts';
 import { scriptedModel } from './demo/scripted.ts';
-import { Terminal } from './terminal.ts';
 
 // Wires a-jit together: the kernel, the terminal it reports to, the agents'
 // conversations, the shell, and the HTTP server that carries the page.
@@ -36,8 +34,6 @@ const caps = await loadCaps(dirs.caps);
 if (capsSource.kind === 'demo') {
 	console.log(`No caps/ folder: using the eval's demo capabilities, on fixed data (${capsSource.dir}).`);
 }
-const terminal = new Terminal();
-const runtime = new Runtime(caps, terminal.runtimeUi);
 const { AJIT_BASE_URL, AJIT_API_KEY, AJIT_MODEL } = process.env;
 let model = scriptedModel();
 let modelDescription = 'scripted model (set AJIT_MODEL for a real one)';
@@ -47,8 +43,7 @@ if (AJIT_MODEL) {
 	model = openaiModel(baseUrl, apiKey, AJIT_MODEL);
 	modelDescription = `model ${AJIT_MODEL}`;
 }
-const conversations = new Conversations(runtime, terminal, model);
-const shell = new Shell(runtime, terminal, conversations);
+const { terminal, shell } = createApp(caps, model);
 
 const groupCount = new Set([...caps.values()].map((cap) => cap.group)).size;
 terminal.say(

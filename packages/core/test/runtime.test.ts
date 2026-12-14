@@ -72,12 +72,38 @@ describe('approvals', () => {
 		assert.match(run.taint.declined[0]!, /declined/);
 	});
 
-	test('"always" changes the policy, so the next run does not ask', async () => {
+	test('"always" grants that change only, so running it again does not ask, and the policy stays', async () => {
 		reply.answer = () => 'always';
 		await runtime.collect({ who: agent.name, owner: agent.name, name: 'caps/act/restart' });
 		await runtime.collect({ who: agent.name, owner: agent.name, name: 'caps/act/restart' });
 		assert.equal(prompts.length, 1);
-		assert.equal(agent.policy.mutating, 'allow');
+		assert.equal(agent.policy.mutating, 'ask');
+		assert.deepEqual(runtime.granted(agent.name).changes, ['act/restart']);
+	});
+
+	test('"always" to read one capability covers it alone: a run that also reads another asks again', async () => {
+		// What the agent layer does after each run: collect it, then ask whether the agent may read it.
+		const read = async (name: string) => {
+			const run = await runtime.collect({ who: agent.name, owner: agent.name, name });
+			return runtime.mayRead(agent.name, run.values, run.taint, name);
+		};
+
+		reply.answer = () => 'always';
+		assert.equal(await read('caps/secret/shares'), true);
+		assert.equal(await read('caps/secret/shares'), true);
+		assert.equal(prompts.length, 1, 'the second read of the shares did not ask');
+		assert.equal(agent.policy.readSensitive, 'ask');
+		assert.deepEqual(runtime.granted(agent.name).reads, ['secret/shares']);
+
+		// The shares are granted, the ticks aren't: one ungranted source is enough to ask.
+		await program('shares-and-ticks', `import shares from 'caps/secret/shares';\nimport ticks from 'caps/live/ticks';\nexport default async () => { for await (const { n } of ticks()) { return (await shares()).shares.length + n; } };`);
+		reply.answer = () => 'no';
+		assert.equal(await read('shares-and-ticks'), false);
+		assert.equal(prompts.length, 2);
+
+		runtime.revoke(agent.name, 'reads');
+		assert.equal(await read('caps/secret/shares'), false);
+		assert.equal(prompts.length, 3, 'after revoking, the shares ask again');
 	});
 });
 
@@ -166,6 +192,10 @@ describe('projections', () => {
 		assert.equal(run.taint.sensitive, false);
 		assert.deepEqual([...run.taint.caps], ['secret/shares#total']);
 		assert.equal(runtime.readable(agent.name, run.taint), true);
+	});
+
+	test('one marked not sensitive stays so over input the agent picks: the developer decided for every input', () => {
+		assert.equal(caps.get('secret/search')!.projections.count!.sensitive, false);
 	});
 
 	test('one that does not say is as sensitive as its capability', async () => {

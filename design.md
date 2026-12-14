@@ -154,9 +154,12 @@ asks.
 
 - Only the user changes a policy. The agent never asks for access; the runtime
   asks when policy says `ask`.
-- Every runtime prompt offers a scope: this once, from now on for this agent,
-  or no. "From now on" changes the policy, so the same question isn't asked
-  twice.
+- Every runtime prompt offers a scope: this once, always, or no. "Always"
+  grants what was asked about and nothing else: reading output derived only
+  from the capabilities named in the prompt, or running that one change. It
+  never changes the agent's policy, so a grant for one capability can't reach
+  another. Setting a policy rule with `policy` clears that rule's grants.
+  (Decided 2026-12-14, after the review's finding 1; the scenarios guard it.)
 - When the user gives the same answer to the same kind of prompt a few times,
   the runtime suggests the policy change instead of asking again.
 - Prompts name the consequence ("sysadmin wants to restart the NAS"), not the
@@ -266,6 +269,14 @@ lives; nothing an agent writes can make it.
 
 **Errors must not carry values.** An error shown to an agent that can't read
 the data gives a path and an expected type.
+
+**A withheld run has one result.** A run that read data its agent may not
+read gives the agent the same result whether it returned, threw or ran out of
+time: withheld, with the schemas the program declares. Otherwise a program
+could signal a secret through how it ends, a bit per run. The user still sees
+the real ending. What remains is timing: how long the run took, and whether
+the user was asked first. (Decided 2026-12-14, after the review's finding 2;
+the scenarios guard it.)
 
 ## What the agent is given
 
@@ -836,6 +847,14 @@ A capability can name narrower views of its output. Each has its own
 - **Taint is the projection's.** The run records `<cap>#<projection>`, and is
   sensitive only if the projection is. One that doesn't say inherits the
   capability's flag, so the default stays safe.
+- **The projection is the opt-in, for every input.** Writing one opens the
+  data to the agent's interpretation, not only to presentation for the user.
+  On a capability that takes input, the agent chooses it, so a declassified
+  view can be asked one question after another (finding 3: a count over a
+  mail search). The runtime adds no second flag for this: the developer's
+  decision covers every input, and the docs say so. (Decided 2026-12-14,
+  after trying a `safeForAnyInput` reason, which only restated the opt-in;
+  the scenarios show it as an accepted risk.)
 - **Errors are hidden where it declassifies.** When the capability is
   sensitive and the projection is not, an error from the run or the transform
   could carry private values: the agent gets a generic error and the user's

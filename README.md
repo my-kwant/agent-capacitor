@@ -42,7 +42,8 @@ Programs live in the agent's home (`/home/<agent>`).
 may *run*, and whether its result may be *read* by the agent. An agent can be
 allowed to run something and still not see what it returns: it gets the
 output's schema and can pass the output on to a program or a view. Where
-policy says *ask*, the runtime asks you before the result reaches the agent.
+policy says *ask*, the runtime asks you before the result reaches the agent;
+answering *always* covers the capabilities that prompt named, never others.
 Changes ask before they run unless policy allows them; destructive ones always
 ask; sensitive data going to an `external` input always asks. Only the runtime raises these prompts, so an agent can't
 word a question that passes for one. A capability can offer *projections*,
@@ -186,6 +187,12 @@ export default request({
   input and gives one value or many, as the capability does.
 - `transform` runs on the host, so a program never sees the values it was
   made from. Its result is checked against the projection's `output`.
+- Writing a projection is the opt-in: it opens the data to the agent's
+  interpretation, not only to your eyes. Marking it `sensitive: false` decides
+  for every input the capability takes, since the agent picks the input: a
+  count over a mail search it words tells whether anything mentions "biopsy".
+  Declassify only a view harmless for any input, or put the projection on a
+  capability with no input.
 - `sensitive: false` is your claim that the projection reveals nothing
   private, and the runtime trusts it: the run is tainted by the projection,
   not by the capability. An error from such a projection reaches only you,
@@ -206,7 +213,17 @@ npm run eval:selection   # does it pick the right capabilities as the catalog gr
 npm run eval:routing     # does a message without @ reach the right agent?
 ```
 
-Each takes `--base`, `--key` and `--model` for any OpenAI-compatible endpoint
+Scenarios check the guarantees with no model: the whole app is driven by a
+script, as a user and an agent would drive it, and each known issue from the
+review is reproduced until a fix flips it to a guard. A risk that is by
+design, a decision left to you, is shown as "accepted". They run in `npm test`,
+and in words with:
+
+```bash
+npm run scenarios
+```
+
+The evals take `--base`, `--key` and `--model` for any OpenAI-compatible endpoint
 (default `http://localhost:8080/v1`) and writes its results to
 `evals/results/`. `--model scripted` runs the authoring harness with no model.
 
