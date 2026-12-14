@@ -44,7 +44,10 @@ allowed to run something and still not see what it returns: it gets the
 output's schema and can pass the output on to a program or a view. Where
 policy says *ask*, the runtime asks you before the result reaches the agent;
 answering *always* covers the capabilities that prompt named, never others.
-Changes ask before they run unless policy allows them; destructive ones always
+A rule can also be set for one capability, before the agent's own:
+`policy finance secret/salary read deny`. Output from several capabilities
+takes the strictest of their rules. Changes ask before they run unless policy
+allows them; destructive ones, and any marked `approval: "always"`, always
 ask; sensitive data going to an `external` input always asks. Only the runtime raises these prompts, so an agent can't
 word a question that passes for one. A capability can offer *projections*,
 narrower views of its output such as a total, and mark one as not sensitive,

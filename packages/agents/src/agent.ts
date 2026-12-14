@@ -1,4 +1,4 @@
-import { PROGRAM_NAME, checkView, newTaint, saveProgram, type Agent, type Choice, type Runtime } from '@ajit/core';
+import { PROGRAM_NAME, asAgent, checkView, newTaint, saveProgram, type Agent, type Choice, type Runtime } from '@ajit/core';
 import { stamped, systemClock, type Clock } from './clock.ts';
 import { systemPrompt } from './prompt.ts';
 import { DEFAULT_VIEWS, compileView, viewModules, type ViewSetup } from './views.ts';
@@ -242,7 +242,7 @@ async function showView(runtime: Runtime, surface: Surface, agent: Agent, args: 
   const input = args.input;
   const title = String(args.title ?? program);
   const valuesFor = (signal: AbortSignal) => {
-    return runtime.run({ who: agent.name, owner: agent.name, name: program, input, signal, taint: newTaint() });
+    return runtime.run({ who: asAgent(agent), owner: agent.name, name: program, input, signal, taint: newTaint() });
   };
   const id = surface.startView(agent.name, title, compiled.html, valuesFor);
   return { ok: true, id };
@@ -290,11 +290,11 @@ const LIMIT = { one: 60_000, many: 4_000 };
  */
 async function runTarget(runtime: Runtime, agent: Agent, name: string, input: unknown, note: Note) {
   note(`running ${label(name)}`);
-  const run = await runtime.collect({ who: agent.name, owner: agent.name, name, input, maxValues: 10, limit: LIMIT });
+  const run = await runtime.collect({ who: asAgent(agent), owner: agent.name, name, input, maxValues: 10, limit: LIMIT });
   const seconds = run.limit / 1000;
   const { ending } = run;
-  const readable = runtime.readable(agent.name, run.taint);
-  const withheld = async () => withheldResult(run.schema, await runtime.readableInstead(agent.name, agent.name, name));
+  const readable = runtime.readable(agent, run.taint);
+  const withheld = async () => withheldResult(run.schema, await runtime.readableInstead(agent, agent.name, name));
 
   if (ending.kind === 'failed') {
     if (readable) {
@@ -316,7 +316,7 @@ async function runTarget(runtime: Runtime, agent: Agent, name: string, input: un
     output = run.values[0];
   }
 
-  const mayRead = await runtime.mayRead(agent.name, output, run.taint, label(name));
+  const mayRead = await runtime.mayRead(agent, output, run.taint, label(name));
   if (!mayRead) {
     return withheld();
   }

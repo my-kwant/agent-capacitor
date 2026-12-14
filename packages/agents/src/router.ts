@@ -1,5 +1,5 @@
 import type { Message, Model, ToolSpec } from './agent.ts';
-import { DEFAULT_POLICY, type Agent, type Runtime } from '@ajit/core';
+import { DEFAULT_POLICY, asAgent, type Agent, type Runtime } from '@ajit/core';
 
 // Picks which agent a message without "@" goes to. The router sees only the
 // user's words and what each agent can do: never data, so it needs no policy.
@@ -15,7 +15,7 @@ export type Route = { agent: string } | { none: true; reason: string };
 /** The agents and what each can do. Changes only when an agent is created. */
 export function routerPrompt(runtime: Runtime): string {
   const agentLines = [...runtime.agents.values()].map((agent) => {
-    const descriptions = runtime.capsFor(agent.name).map((cap) => cap.invokable.description);
+    const descriptions = runtime.capsFor(asAgent(agent)).map((cap) => cap.invokable.description);
     return `- ${agent.name}: ${descriptions.join('; ')}`;
   });
   const agents = agentLines.join('\n');

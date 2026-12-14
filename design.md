@@ -152,13 +152,25 @@ defaults, and changed by the user.
 Plus one fixed rule: sensitive data flowing into an `external` input always
 asks.
 
+**One decision, per agent, capability and action.** `decide(agent,
+capability, read | change)` answers every policy question, in this order: a
+floor on the capability (a destructive change, or one its developer marked
+`approval: "always"`, asks at least); an override the user set for this agent
+and this capability; the agent's own rule. An override is what "always"
+records, or what `policy <agent> <group/name> <read|change> <rule>` sets, deny
+included. Output derived from several capabilities takes the strictest of
+their answers, each decided on its own. The user, running something
+directly, reads everything and is asked before a change. (Decided
+2026-12-14, closing finding 7.)
+
 - Only the user changes a policy. The agent never asks for access; the runtime
   asks when policy says `ask`.
 - Every runtime prompt offers a scope: this once, always, or no. "Always"
   grants what was asked about and nothing else: reading output derived only
   from the capabilities named in the prompt, or running that one change. It
   never changes the agent's policy, so a grant for one capability can't reach
-  another. Setting a policy rule with `policy` clears that rule's grants.
+  another. It is an override, and setting the agent's rule for that kind
+  clears its overrides. A capability with a floor never offers "always".
   (Decided 2026-12-14, after the review's finding 1; the scenarios guard it.)
 - When the user gives the same answer to the same kind of prompt a few times,
   the runtime suggests the policy change instead of asking again.

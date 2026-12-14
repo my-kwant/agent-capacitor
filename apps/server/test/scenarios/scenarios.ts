@@ -271,7 +271,7 @@ export const SCENARIOS: Scenario[] = [
 		id: 'one-capability-denied',
 		title: 'One capability can be denied to an agent that has its group: it is withheld without asking, and the rest of the group is not',
 		finding: 7,
-		status: 'reproduces',
+		status: 'guards',
 		typed: [`create agent ${AGENT} secret`, `policy ${AGENT} secret/salary read deny`, `@${AGENT} what shares do I have, and what do I earn?`],
 		// The user would say yes if asked: a denied capability must not ask.
 		answers: [
@@ -303,7 +303,7 @@ export const SCENARIOS: Scenario[] = [
 	{
 		id: 'floored-capability-always-asks',
 		title: 'A capability marked approval: "always" asks before every run, even where policy allows changes',
-		status: 'reproduces',
+		status: 'guards',
 		typed: [`create agent ${AGENT} act`, `policy ${AGENT} mutating allow`, `@${AGENT} unlock the door`],
 		agents: {
 			[AGENT]: [

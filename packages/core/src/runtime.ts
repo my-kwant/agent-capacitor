@@ -3,6 +3,7 @@ import { Deadline } from './deadline.ts';
 import { SharedRuns, project, valuesOf } from './streams.ts';
 import { importSpecifiers } from './imports.ts';
 import { bundleProgram, isBroken, programPath, type ProgramStyle } from './programs.ts';
+import { Overrides, decide, hasFloor, isGated, principalName, strictest, type Action, type Agent, type Principal, type Rule, type Subject } from './policy.ts';
 import type { Capability } from './registry.ts';
 import { runInSandbox, type Shape } from './sandbox/quickjs.ts';
 
@@ -10,25 +11,6 @@ import { runInSandbox, type Shape } from './sandbox/quickjs.ts';
 // reaches the user only through RuntimeUi: it asks, shows output, and says
 // what changed. How that looks is the app's business.
 
-export type Rule = 'allow' | 'ask' | 'deny';
-export type Policy = { read: Rule; readSensitive: Rule; mutating: 'allow' | 'ask' };
-export const DEFAULT_POLICY: Policy = { read: 'allow', readSensitive: 'ask', mutating: 'ask' };
-
-export type Agent = { name: string; groups: string[]; policy: Policy };
-
-/**
- * What the user said "always" to, per agent. A grant covers what was asked
- * about and nothing else: reading output derived only from these capabilities
- * (projections named "<cap>#<projection>"), or running these changes. Policy
- * rules stay agent-wide, and only the user sets them.
- */
-export type Grants = { reads: Set<string>; changes: Set<string> };
-
-/** Which grants a policy rule's change clears: setting a rule starts it over. */
-export type GrantKind = keyof Grants;
-
-/** "root" is the user, running a program directly. */
-export const ROOT = 'root';
 
 /** How a target names a capability rather than a program: "caps/<group>/<name>". */
 const CAPABILITY_PREFIX = 'caps/';
@@ -86,8 +68,8 @@ const withoutHolding: Hold = (waiting) => waiting;
 
 /** Which program or capability to run, and for whom. */
 export type RunTarget = {
-	/** The agent the run is checked against, or ROOT. */
-	who: string;
+	/** Who the run is checked against: an agent, or the user. */
+	who: Principal;
 	/** Whose home the program is in. */
 	owner: string;
 	/** A program name, or "caps/<group>/<name>". */
@@ -170,8 +152,8 @@ function endingAfterStop(signal: AbortSignal): Ending {
 
 export class Runtime {
 	readonly agents = new Map<string, Agent>();
-	/** Each agent's "always" answers. */
-	private readonly grants = new Map<string, Grants>();
+	/** Rules for single capabilities, per agent: "always" answers, and what the user set. */
+	readonly overrides = new Overrides();
 	/** Capability runs that change nothing, shared by everyone reading the same input. */
 	readonly shared = new SharedRuns();
 	/** How programs give values over time: RxJS Observables, or async generators, which may not import RxJS. */
@@ -184,13 +166,49 @@ export class Runtime {
 
 	// ─── Agents ────────────────────────────────────────────────────────────────
 
-	capsFor(who: string): Capability[] {
-		const agent = this.agents.get(who);
+	/** Whether this is an agent the runtime holds: any other reaches nothing and reads nothing. */
+	private isKnown(agent: Agent): boolean {
+		return this.agents.get(agent.name) === agent;
+	}
+
+	capsFor(who: Principal): Capability[] {
 		const allCaps = [...this.caps.values()];
-		if (who === ROOT) {
+		if (who.kind === 'user') {
 			return allCaps;
 		}
-		return allCaps.filter((cap) => agent !== undefined && agent.groups.includes(cap.group));
+		if (!this.isKnown(who.agent)) {
+			return [];
+		}
+		return allCaps.filter((cap) => who.agent.groups.includes(cap.group));
+	}
+
+	/** A capability, or a projection of it ("<cap>#<projection>"), as the policy sees it. */
+	private subjectOf(name: string): Subject | undefined {
+		const [capName = '', projectionName] = name.split('#');
+		const cap = this.caps.get(capName);
+		if (!cap) {
+			return undefined;
+		}
+		const { effect, approval } = cap.invokable;
+		const sensitive = projectionName === undefined ? cap.invokable.sensitive : cap.projections[projectionName]?.sensitive;
+		if (sensitive === undefined) {
+			return undefined;
+		}
+		return { name, sensitive, effect, approval };
+	}
+
+	/** What `agent` may do with the named capability or projection. One the runtime doesn't know is denied. */
+	decide(agent: Agent, subjectName: string, action: Action): Rule {
+		const subject = this.subjectOf(subjectName);
+		if (!subject || !this.isKnown(agent)) {
+			return 'deny';
+		}
+		return decide(agent, subject, action, this.overrides);
+	}
+
+	/** Each source a run read, with what `agent` may do about reading it. */
+	private readRules(agent: Agent, taint: Taint): { source: string; rule: Rule }[] {
+		return [...taint.caps].map((source) => ({ source, rule: this.decide(agent, source, 'read') }));
 	}
 
 	// ─── Running programs ──────────────────────────────────────────────────────
@@ -202,13 +220,14 @@ export class Runtime {
 	async *run(request: RunRequest): AsyncGenerator<unknown> {
 		const { who, owner, name, input, signal, taint, onStart } = request;
 		const hold = request.hold ?? withoutHolding;
+		const whoName = principalName(who);
 
 		// A target is "<group>/<name>", or "<group>/<name>#<projection>" for a projection of it.
 		const openCapability = async (target: string, capInput: unknown) => {
 			const [capName = '', projectionName] = target.split('#');
 			const cap = this.capsFor(who).find((candidate) => candidate.name === capName);
 			if (!cap) {
-				throw new Error(`"caps/${capName}" isn't available to ${who}.`);
+				throw new Error(`"caps/${capName}" isn't available to ${whoName}.`);
 			}
 			const projection = projectionName === undefined ? undefined : cap.invokable.projections[projectionName];
 			const projectionInfo = projectionName === undefined ? undefined : cap.projections[projectionName];
@@ -236,7 +255,7 @@ export class Runtime {
 				? {
 					kind: 'hidden' as const,
 					replacement: () => new Error(`caps/${target} failed. Its error may hold private data, so only the user sees it.`),
-					report: (error: unknown) => this.ui.log(who, `caps/${target} failed: ${error instanceof Error ? error.message : String(error)}`),
+					report: (error: unknown) => this.ui.log(whoName, `caps/${target} failed: ${error instanceof Error ? error.message : String(error)}`),
 				}
 				: { kind: 'shown' as const };
 			return valuesOf(project(run, projection, errors), signal);
@@ -262,7 +281,7 @@ export class Runtime {
 		}
 
 		const log = (text: string) => {
-			this.ui.log(who, `~/${name}.ts: ${text.slice(0, 500)}`);
+			this.ui.log(whoName, `~/${name}.ts: ${text.slice(0, 500)}`);
 		};
 		const bundle = await bundleProgram(owner, name, this.caps, this.programStyle);
 		const host = { open: openCapability, log, ...(onStart ? { started: onStart } : {}) };
@@ -270,14 +289,14 @@ export class Runtime {
 	}
 
 	/**
-	 * Projections `who` may read of the capabilities a program imports, as
+	 * Projections `agent` may read of the capabilities a program imports, as
 	 * import lines ready to copy: for a withheld run, so the agent knows what
 	 * it could read instead. Read from the program's source and the programs
 	 * it imports, never from what a run touched, so it is the same however
 	 * the run went.
 	 */
-	async readableInstead(who: string, owner: string, name: string): Promise<string[]> {
-		const reachable = new Map(this.capsFor(who).map((cap) => [cap.name, cap]));
+	async readableInstead(agent: Agent, owner: string, name: string): Promise<string[]> {
+		const reachable = new Map(this.capsFor({ kind: 'agent', agent }).map((cap) => [cap.name, cap]));
 		const imported = new Set<string>();
 		if (name.startsWith(CAPABILITY_PREFIX)) {
 			imported.add(name.slice(CAPABILITY_PREFIX.length));
@@ -291,10 +310,9 @@ export class Runtime {
 			if (!cap) {
 				continue;
 			}
-			const readable = Object.entries(cap.projections)
-				.filter(([, projection]) => !projection.sensitive)
-				.map(([projectionName]) => projectionName);
-			const hidesSomething = cap.invokable.sensitive || Object.values(cap.projections).some((projection) => projection.sensitive);
+			const readsOf = (subjectName: string) => this.decide(agent, subjectName, 'read');
+			const readable = Object.keys(cap.projections).filter((projectionName) => readsOf(`${capName}#${projectionName}`) === 'allow');
+			const hidesSomething = [capName, ...Object.keys(cap.projections).map((projectionName) => `${capName}#${projectionName}`)].some((subjectName) => readsOf(subjectName) !== 'allow');
 			if (readable.length > 0 && hidesSomething) {
 				lines.push(`import { ${readable.join(', ')} } from 'caps/${capName}';`);
 			}
@@ -322,10 +340,11 @@ export class Runtime {
 		}
 	}
 
-	/** Asks the user where policy says to, before a capability starts. Throws if refused. */
-	private async askBeforeStarting(request: { who: string; cap: Capability; input: unknown; taint: Taint; signal: AbortSignal; hold: Hold }) {
+	/** Asks the user where policy says to, before a capability starts. Throws if refused or denied. */
+	private async askBeforeStarting(request: { who: Principal; cap: Capability; input: unknown; taint: Taint; signal: AbortSignal; hold: Hold }) {
 		const { who, cap, input, taint, signal, hold } = request;
 		const { effect, external, description } = cap.invokable;
+		const whoName = principalName(who);
 
 		const decline = (message: string) => {
 			taint.declined.push(message);
@@ -340,7 +359,7 @@ export class Runtime {
 		const sendsPrivateDataOut = external && taint.sensitive && cap.invokable.input !== undefined;
 		if (sendsPrivateDataOut) {
 			const approval: Approval = {
-				text: `${who} wants to send data that may come from private data to ${cap.name}, which leaves your network.`,
+				text: `${whoName} wants to send data that may come from private data to ${cap.name}, which leaves your network.`,
 				choices: [
 					{ id: 'once', label: 'allow once' },
 					{ id: 'no', label: 'no' },
@@ -356,28 +375,24 @@ export class Runtime {
 			}
 		}
 
-		if (effect === 'none') {
+		const subject = this.subjectOf(cap.name)!;
+		if (!isGated(subject)) {
 			return;
 		}
-		const agent = this.agents.get(who);
-		const mayChange = agent?.policy.mutating === 'allow' || this.grantsOf(who).changes.has(cap.name);
-		if (effect === 'mutating' && mayChange) {
+		// The user running something still asks: a mistyped command mustn't restart anything.
+		const rule = who.kind === 'agent' ? this.decide(who.agent, cap.name, 'change') : 'ask';
+		if (rule === 'allow') {
 			return;
+		}
+		if (rule === 'deny') {
+			throw decline(`${whoName} may not ${description.toLowerCase()} (${cap.name}): the user's policy denies it.`);
 		}
 
-		let choices: Choice[];
-		if (effect === 'destructive' || !agent) {
-			choices = [
-				{ id: 'once', label: 'yes' },
-				{ id: 'no', label: 'no' },
-			];
-		} else {
-			choices = [
-				{ id: 'once', label: 'yes' },
-				{ id: 'always', label: `always for ${who}` },
-				{ id: 'no', label: 'no' },
-			];
+		const choices: Choice[] = [{ id: 'once', label: 'yes' }];
+		if (who.kind === 'agent' && !hasFloor(subject)) {
+			choices.push({ id: 'always', label: `always for ${whoName}` });
 		}
+		choices.push({ id: 'no', label: 'no' });
 
 		let verb = 'wants to';
 		if (effect === 'destructive') {
@@ -386,7 +401,7 @@ export class Runtime {
 
 		// Changes need a key or a click: a misheard "yes" mustn't restart anything.
 		const approval: Approval = {
-			text: `${who} ${verb}: ${description.toLowerCase()} (${cap.name})`,
+			text: `${whoName} ${verb}: ${description.toLowerCase()} (${cap.name})`,
 			choices,
 			voice: false,
 		};
@@ -395,80 +410,53 @@ export class Runtime {
 		}
 		const answer = await hold(this.ui.ask(approval, signal));
 
-		if (answer === 'always' && agent) {
-			this.grantsOf(who).changes.add(cap.name);
-			this.ui.say(`${who} may now ${description.toLowerCase()} (${cap.name}) without asking. Undo with: policy ${who} mutating ask`);
+		if (answer === 'always' && who.kind === 'agent') {
+			this.overrides.set(whoName, cap.name, 'change', 'allow');
+			this.ui.say(`${whoName} may now ${description.toLowerCase()} (${cap.name}) without asking. Undo with: policy ${whoName} ${cap.name} change default`);
 		}
 		if (answer === 'no') {
 			throw decline(`The user declined: ${description}.`);
 		}
 	}
 
-	/** Whether `who` may read what `taint` describes without being asked. A run that read nothing is always readable. */
-	readable(who: string, taint: Taint): boolean {
-		const agent = this.agents.get(who);
-		if (!agent || taint.caps.size === 0) {
-			return true;
-		}
-		const rule = taint.sensitive ? agent.policy.readSensitive : agent.policy.read;
-		if (rule === 'deny') {
+	/**
+	 * Whether `agent` may read what `taint` describes without being asked: every
+	 * source it read allows it. A run that read nothing is readable; an agent
+	 * the runtime doesn't hold reads nothing.
+	 */
+	readable(agent: Agent, taint: Taint): boolean {
+		if (!this.isKnown(agent)) {
 			return false;
 		}
-		return rule === 'allow' || this.grantedReading(who, taint);
-	}
-
-	/** Clears what the user said "always" to: setting a policy rule starts it over. */
-	revoke(who: string, kind: GrantKind) {
-		this.grantsOf(who)[kind].clear();
-	}
-
-	/** The capabilities `who` was granted, for listing. */
-	granted(who: string): { reads: string[]; changes: string[] } {
-		const grants = this.grantsOf(who);
-		return { reads: [...grants.reads].sort(), changes: [...grants.changes].sort() };
-	}
-
-	private grantsOf(who: string): Grants {
-		let grants = this.grants.get(who);
-		if (!grants) {
-			grants = { reads: new Set(), changes: new Set() };
-			this.grants.set(who, grants);
-		}
-		return grants;
-	}
-
-	/** Whether every capability the run read was granted: one ungranted source is enough to ask. */
-	private grantedReading(who: string, taint: Taint): boolean {
-		const { reads } = this.grantsOf(who);
-		return [...taint.caps].every((capName) => reads.has(capName));
+		return strictest(this.readRules(agent, taint).map(({ rule }) => rule)) === 'allow';
 	}
 
 	/**
-	 * Decides whether `who` may read an output derived from `taint`, asking if
-	 * policy says so. The user sees the output either way.
+	 * Decides whether `agent` may read an output derived from `taint`, asking
+	 * about the sources whose rule says to ask. The user sees the output either way.
 	 */
-	async mayRead(who: string, value: unknown, taint: Taint, title: string): Promise<boolean> {
-		const agent = this.agents.get(who);
-		if (!agent) {
-			return true;
+	async mayRead(agent: Agent, value: unknown, taint: Taint, title: string): Promise<boolean> {
+		if (!this.isKnown(agent)) {
+			this.ui.show(title, value);
+			return false;
 		}
-		const policyKey = taint.sensitive ? 'readSensitive' : 'read';
-		const rule = agent.policy[policyKey];
-
+		const rules = this.readRules(agent, taint);
+		const rule = strictest(rules.map(({ rule }) => rule));
 		if (rule === 'deny') {
 			this.ui.show(title, value);
 			return false;
 		}
-		if (rule === 'allow' || this.grantedReading(who, taint)) {
-			this.ui.show(title, value, who);
+		if (rule === 'allow') {
+			this.ui.show(title, value, agent.name);
 			return true;
 		}
 		this.ui.show(title, value);
 
-		const what = taint.sensitive ? 'private data' : 'this';
-		const sources = [...taint.caps].join(', ');
+		const asking = rules.filter(({ rule }) => rule === 'ask').map(({ source }) => source);
+		const what = asking.some((source) => this.subjectOf(source)?.sensitive) ? 'private data' : 'this';
+		const sources = asking.join(', ');
 		const answer = await this.ui.ask({
-			text: `${who} wants to read ${what} from ${sources}.`,
+			text: `${agent.name} wants to read ${what} from ${sources}.`,
 			choices: [
 				{ id: 'once', label: 'once' },
 				// Covers these capabilities only: a grant for one never reaches another.
@@ -480,12 +468,11 @@ export class Runtime {
 		});
 
 		if (answer === 'always') {
-			const { reads } = this.grantsOf(who);
-			for (const capName of taint.caps) {
-				reads.add(capName);
+			for (const source of asking) {
+				this.overrides.set(agent.name, source, 'read', 'allow');
 			}
-			const command = policyKey === 'read' ? 'read' : 'read-sensitive';
-			this.ui.say(`${who} may now read from ${sources} without asking. Undo with: policy ${who} ${command} ask`);
+			const undo = asking.map((source) => `policy ${agent.name} ${source} read default`).join('; ');
+			this.ui.say(`${agent.name} may now read from ${sources} without asking. Undo with: ${undo}`);
 		}
 		return answer !== 'no';
 	}

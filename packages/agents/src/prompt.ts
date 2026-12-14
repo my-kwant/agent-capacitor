@@ -1,4 +1,4 @@
-import type { Agent, Capability, ProgramStyle, Runtime } from '@ajit/core';
+import { asAgent, type Action, type Agent, type Capability, type ProgramStyle, type Rule, type Runtime } from '@ajit/core';
 import { DEFAULT_VIEWS, viewModules, type ViewSetup } from './views.ts';
 
 // What an agent is told: how to answer, how to write programs and views, and
@@ -11,9 +11,10 @@ import { DEFAULT_VIEWS, viewModules, type ViewSetup } from './views.ts';
 export type Listing = 'full' | 'slim';
 
 export async function systemPrompt(runtime: Runtime, agent: Agent, listingStyle: Listing = 'full', views: ViewSetup = DEFAULT_VIEWS): Promise<string> {
-  const caps = runtime.capsFor(agent.name);
+  const caps = runtime.capsFor(asAgent(agent));
   const style = runtime.programStyle;
-  const entries = caps.map((cap) => describeCapability(cap, listingStyle, style, agent));
+  const ruleOf: RuleOf = (subjectName, action) => runtime.decide(agent, subjectName, action);
+  const entries = caps.map((cap) => describeCapability(cap, listingStyle, style, ruleOf));
   let listing = entries.join('\n\n');
   if (!listing) {
     listing = '(none: ask root to add groups)';
@@ -26,7 +27,10 @@ ${listing}
 Keep replies short.`;
 }
 
-function describeCapability(cap: Capability, listingStyle: Listing, style: ProgramStyle, agent: Agent): string {
+/** What the agent may do with a capability or projection: the runtime's decision, so the prompt never disagrees with it. */
+type RuleOf = (subjectName: string, action: Action) => Rule;
+
+function describeCapability(cap: Capability, listingStyle: Listing, style: ProgramStyle, ruleOf: RuleOf): string {
   const { effect, sensitive, external, description } = cap.invokable;
   const flags: string[] = [cap.many ? 'stream' : 'request'];
   if (effect !== 'none') {
@@ -41,9 +45,15 @@ function describeCapability(cap: Capability, listingStyle: Listing, style: Progr
   const flagText = flags.join(', ');
   const capUsage = usage(cap, style);
 
-  const deniedRaw = sensitive && agent.policy.readSensitive === 'deny';
-  const rawNote = deniedRaw ? 'You may not read it: show it with show_view, or read a projection below.' : '';
-  const projections = describeProjections(cap, listingStyle, agent);
+  const notes: string[] = [];
+  if (ruleOf(cap.name, 'change') === 'deny') {
+    notes.push('You may not run it: the user denies it to you.');
+  }
+  if (ruleOf(cap.name, 'read') === 'deny') {
+    notes.push('You may not read it: show it with show_view, or read a projection below.');
+  }
+  const rawNote = notes.join(' ');
+  const projections = describeProjections(cap, listingStyle, ruleOf);
 
   if (listingStyle === 'slim') {
     const directRunLine = capUsage.split('\n')[1];
@@ -59,15 +69,16 @@ function describeCapability(cap: Capability, listingStyle: Listing, style: Progr
  * Each is marked by whether this agent may read it, which is the point of
  * one that isn't sensitive when its capability is.
  */
-function describeProjections(cap: Capability, listingStyle: Listing, agent: Agent): string {
+function describeProjections(cap: Capability, listingStyle: Listing, ruleOf: RuleOf): string {
   const entries = Object.entries(cap.projections);
   if (entries.length === 0) {
     return '';
   }
   const lines = entries.map(([projectionName, projection]) => {
-    let readability = 'readable';
-    if (projection.sensitive) {
-      readability = agent.policy.readSensitive === 'deny' ? 'sensitive, not readable by you' : 'sensitive';
+    const rule = ruleOf(`${cap.name}#${projectionName}`, 'read');
+    let readability = projection.sensitive ? 'sensitive' : 'readable';
+    if (rule === 'deny') {
+      readability = projection.sensitive ? 'sensitive, not readable by you' : 'not readable by you';
     }
     // Indented under its bullet, so a schema over several lines stays in the list.
     const output = listingStyle === 'full' ? `\n    output: ${projection.output.replace(/\n/g, '\n    ')}` : '';

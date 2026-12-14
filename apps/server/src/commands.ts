@@ -1,6 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DEFAULT_POLICY, PROGRAM_NAME, ROOT, dirs, programPath, type Rule, type Runtime } from '@ajit/core';
+import { DEFAULT_POLICY, PROGRAM_NAME, USER, asAgent, dirs, programPath, type Action, type Rule, type Runtime } from '@ajit/core';
 import type { Conversations } from './conversations.ts';
 import { RESERVED_NAMES, type Terminal } from './terminal.ts';
 
@@ -12,14 +12,17 @@ const HELP = `commands
   @<agent> <message>                  talk to one agent
   agents                              list agents and their policies
   policy <agent> <rule> <value>       rules: read, read-sensitive (allow|ask|deny), mutating (allow|ask);
-                                      clears what "always" granted for that rule
+                                      clears what was set for single capabilities of that kind
+  policy <agent> <group/name> <read|change> <allow|ask|deny|default>
+                                      for one capability or projection (group/name#projection);
+                                      default removes it, so the agent's rule decides
   ls [path]                           /caps, /caps/<group>, /home/<agent>
   cat <path>                          a capability's schema, or a program's source
   run <agent>/<program> [json]        run a program yourself, as root
   ps, kill <id>                       live views
   clear                               clear the screen`;
 
-const POLICY_USAGE = 'Usage: policy <agent> <read|read-sensitive|mutating> <allow|ask|deny>';
+const POLICY_USAGE = 'Usage: policy <agent> <read|read-sensitive|mutating> <allow|ask|deny>, or policy <agent> <group/name> <read|change> <allow|ask|deny|default>';
 
 function errorMessage(err: unknown): string {
 	if (err instanceof Error) {
@@ -87,7 +90,7 @@ export class Shell {
 			case 'agents':
 				return this.listAgents();
 			case 'policy':
-				return this.setPolicy(rest[0] ?? '', rest[1], rest[2]);
+				return this.setPolicy(rest[0] ?? '', rest[1], rest[2], rest[3]);
 			case 'ls':
 				return this.list(rest[0] ?? '/');
 			case 'cat':
@@ -137,7 +140,7 @@ export class Shell {
 
 		runtime.agents.set(name, { name, groups: wantedGroups, policy: { ...DEFAULT_POLICY } });
 
-		const caps = runtime.capsFor(name);
+		const caps = runtime.capsFor(asAgent(runtime.agents.get(name)!));
 		const capNames = caps.map((cap) => cap.name);
 		const changingCaps = caps.filter((cap) => cap.invokable.effect !== 'none').map((cap) => cap.name);
 		const externalCaps = caps.filter((cap) => cap.invokable.external).map((cap) => cap.name);
@@ -162,51 +165,70 @@ export class Shell {
 		const rows = agents.map((agent) => {
 			const { read, readSensitive, mutating } = agent.policy;
 			const groups = agent.groups.join(',');
-			return `${agent.name.padEnd(12)} ${groups.padEnd(20)} read ${read}, read-sensitive ${readSensitive}, mutating ${mutating}${this.grantsText(agent.name)}`;
+			return `${agent.name.padEnd(12)} ${groups.padEnd(20)} read ${read}, read-sensitive ${readSensitive}, mutating ${mutating}${this.overridesText(agent.name)}`;
 		});
 		return this.say(rows.join('\n'));
 	}
 
-	private setPolicy(agentName: string, rule: string | undefined, value: string | undefined) {
+	private setPolicy(agentName: string, rule: string | undefined, value: string | undefined, overrideValue: string | undefined) {
 		const agent = this.runtime.agents.get(agentName);
 		if (!agent) {
 			return this.say(POLICY_USAGE);
 		}
 		if (!rule) {
 			const { read, readSensitive, mutating } = agent.policy;
-			return this.say(`${agentName}: read ${read}, read-sensitive ${readSensitive}, mutating ${mutating}${this.grantsText(agentName)}`);
+			return this.say(`${agentName}: read ${read}, read-sensitive ${readSensitive}, mutating ${mutating}${this.overridesText(agentName)}`);
+		}
+		if (rule.includes('/')) {
+			return this.setOverride(agentName, rule, value, overrideValue);
 		}
 
 		const isReadRule = rule === 'read' || rule === 'read-sensitive';
 		const isReadValue = value === 'allow' || value === 'ask' || value === 'deny';
-		// Setting a rule starts it over: what was granted with "always" goes too.
+		// Setting a rule starts it over: what was set for single capabilities of that kind goes too.
 		if (rule === 'mutating' && (value === 'allow' || value === 'ask')) {
 			agent.policy.mutating = value;
-			this.runtime.revoke(agentName, 'changes');
+			this.runtime.overrides.clear(agentName, 'change');
 		} else if (isReadRule && isReadValue) {
 			const policyKey = rule === 'read' ? 'read' : 'readSensitive';
 			agent.policy[policyKey] = value as Rule;
-			this.runtime.revoke(agentName, 'reads');
+			this.runtime.overrides.clear(agentName, 'read');
 		} else {
 			return this.say(POLICY_USAGE);
 		}
 		return this.say(`${agentName}: ${rule} ${value}`);
 	}
 
-	/** What an agent was granted with "always", after its policy; empty when nothing was. */
-	private grantsText(agentName: string): string {
-		const { reads, changes } = this.runtime.granted(agentName);
-		const parts: string[] = [];
-		if (reads.length > 0) {
-			parts.push(`reads ${reads.join(', ')}`);
+	/** A rule for one capability or projection, before the agent's own. "default" removes it. */
+	private setOverride(agentName: string, target: string, action: string | undefined, value: string | undefined) {
+		const subjectName = target.replace(/^\/?caps\//, '');
+		const [capName = '', projectionName] = subjectName.split('#');
+		const cap = this.runtime.caps.get(capName);
+		if (!cap || (projectionName !== undefined && !(projectionName in cap.projections))) {
+			return this.say(`No capability or projection "${subjectName}". See: ls /caps`);
 		}
-		if (changes.length > 0) {
-			parts.push(`changes ${changes.join(', ')}`);
+		const isAction = action === 'read' || action === 'change';
+		const isValue = value === 'allow' || value === 'ask' || value === 'deny' || value === 'default';
+		if (!isAction || !isValue) {
+			return this.say(POLICY_USAGE);
 		}
-		if (parts.length === 0) {
+		if (action === 'change' && projectionName !== undefined) {
+			return this.say('A projection changes nothing: set "change" on its capability.');
+		}
+		this.runtime.overrides.set(agentName, subjectName, action as Action, value === 'default' ? undefined : (value as Rule));
+		const agent = this.runtime.agents.get(agentName)!;
+		const now = this.runtime.decide(agent, subjectName, action as Action);
+		const floor = value === 'allow' && now !== 'allow' ? ` It still asks: ${subjectName} asks before every run.` : '';
+		return this.say(`${agentName}: ${subjectName} ${action} ${value}, so it is now ${now}.${floor}`);
+	}
+
+	/** What was set for an agent's single capabilities, after its policy; empty when nothing was. */
+	private overridesText(agentName: string): string {
+		const rows = this.runtime.overrides.list(agentName);
+		if (rows.length === 0) {
 			return '';
 		}
-		return `; granted: ${parts.join('; ')}`;
+		return `; ${rows.map(({ subject, action, rule }) => `${subject} ${action} ${rule}`).join(', ')}`;
 	}
 
 	private async list(rawPath: string) {
@@ -280,7 +302,7 @@ export class Shell {
 			return this.say('The input is not valid JSON.');
 		}
 
-		const run = await this.runtime.collect({ who: ROOT, owner, name, input });
+		const run = await this.runtime.collect({ who: USER, owner, name, input });
 		// The user is root: they see the error whatever it carries.
 		if (run.ending.kind === 'failed') {
 			return this.say(`run: ${errorMessage(run.ending.error)}`);
