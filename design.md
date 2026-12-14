@@ -158,7 +158,7 @@ capability, read | change)` answers every policy question, in this order: a
 floor on the capability (a destructive change, or one its developer marked
 `approval: "always"`, asks at least); an override the user set for this agent
 and this capability; the agent's own rule. An override is what "always"
-records, or what `policy <agent> <group/name> <read|change> <rule>` sets, deny
+records, or what `policy @<agent> <group/name> <read|change> <rule>` sets, deny
 included. Output derived from several capabilities takes the strictest of
 their answers, each decided on its own. The user, running something
 directly, reads everything and is asked before a change. (Decided
@@ -177,7 +177,7 @@ holds its context's labels as well as its own, for two flow rules:
   allows, and the prompt offers no "always". (Closes finding 6.)
 
 `untrusted` marks a capability whose output is outside text; it defaults to
-`external`. `fresh <agent>` clears the conversation and its context. The model
+`external`. `fresh @<agent>` clears the conversation and its context. The model
 is a sink too: when it runs off the machine (`AJIT_MODEL_LOCATION`, external
 by default for a real model), the prompt to read private data says so. Stored
 state still launders labels: a value written to a local capability comes back
@@ -361,7 +361,7 @@ check takes about 130 ms.
 
 1. When a policy is tightened, are values the agent already read dropped from
    its context? **decided 2026-12-14:** no, but the runtime keeps what the
-   conversation holds, and `policy` says so and names `fresh <agent>`, which
+   conversation holds, and `policy` says so and names `fresh @<agent>`, which
    starts it over.
 2. How is a program that makes many mutating calls approved: one prompt per
    call, one per burst, or a recorded list approved before anything runs?

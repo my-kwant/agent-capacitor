@@ -11,20 +11,28 @@ const HELP = `commands
   <message>                           the right agent picks it up
   @<agent> <message>                  talk to one agent
   agents                              list agents and their policies
-  policy <agent> <rule> <value>       rules: read, read-sensitive (allow|ask|deny), mutating (allow|ask);
+  policy @<agent> <rule> <value>      rules: read, read-sensitive (allow|ask|deny), mutating (allow|ask);
                                       clears what was set for single capabilities of that kind
-  fresh <agent>                       start its conversation over: it forgets what it read, so
+  fresh @<agent>                      start its conversation over: it forgets what it read, so
                                       private data or outside text no longer makes its calls ask
-  policy <agent> <group/name> <read|change> <allow|ask|deny|default>
+  policy @<agent> <group/name> <read|change> <allow|ask|deny|default>
                                       for one capability or projection (group/name#projection);
                                       default removes it, so the agent's rule decides
   ls [path]                           /caps, /caps/<group>, /home/<agent>
   cat <path>                          a capability's schema, or a program's source
-  run <agent>/<program> [json]        run a program yourself, as root
+  run @<agent>/<program> [json]       run a program yourself, as root
   ps, kill <id>                       live views
   clear                               clear the screen`;
 
-const POLICY_USAGE = 'Usage: policy <agent> <read|read-sensitive|mutating> <allow|ask|deny>, or policy <agent> <group/name> <read|change> <allow|ask|deny|default>';
+const POLICY_USAGE = 'Usage: policy @<agent> <read|read-sensitive|mutating> <allow|ask|deny>, or policy @<agent> <group/name> <read|change> <allow|ask|deny|default>';
+
+/** The agent an "@<agent>" word names, or undefined: an agent is always referred to with "@". */
+function agentNamed(word: string | undefined): string | undefined {
+	if (!word?.startsWith('@')) {
+		return undefined;
+	}
+	return word.slice(1);
+}
 
 function errorMessage(err: unknown): string {
 	if (err instanceof Error) {
@@ -92,9 +100,9 @@ export class Shell {
 			case 'agents':
 				return this.listAgents();
 			case 'fresh':
-				return this.startFresh(rest[0] ?? '');
+				return this.startFresh(agentNamed(rest[0]) ?? '');
 			case 'policy':
-				return this.setPolicy(rest[0] ?? '', rest[1], rest[2], rest[3]);
+				return this.setPolicy(agentNamed(rest[0]) ?? '', rest[1], rest[2], rest[3]);
 			case 'ls':
 				return this.list(rest[0] ?? '/');
 			case 'cat':
@@ -176,7 +184,7 @@ export class Shell {
 
 	private startFresh(agentName: string) {
 		if (!this.runtime.agents.has(agentName)) {
-			return this.say('Usage: fresh <agent>');
+			return this.say('Usage: fresh @<agent>');
 		}
 		if (this.conversations.startFresh(agentName) === 'busy') {
 			return this.say(`${agentName} is working: try again when it is done.`);
@@ -219,7 +227,7 @@ export class Shell {
 		if (context.sources.size === 0) {
 			return '';
 		}
-		return `. Its conversation still holds what it read from ${[...context.sources].sort().join(', ')}: fresh ${agent.name} starts it over.`;
+		return `. Its conversation still holds what it read from ${[...context.sources].sort().join(', ')}: fresh @${agent.name} starts it over.`;
 	}
 
 	/** A rule for one capability or projection, before the agent's own. "default" removes it. */
@@ -312,9 +320,10 @@ export class Shell {
 	}
 
 	private async runAsRoot(target: string, jsonWords: string[]) {
-		const [owner = '', name = ''] = target.replace(/^\/home\//, '').replace(/\.ts$/, '').split('/');
+		const [ownerWord, name = ''] = target.replace(/\.ts$/, '').split('/');
+		const owner = agentNamed(ownerWord) ?? '';
 		if (!this.runtime.agents.has(owner) || !PROGRAM_NAME.test(name)) {
-			return this.say('Usage: run <agent>/<program> [json input]');
+			return this.say('Usage: run @<agent>/<program> [json input]');
 		}
 		let input: unknown;
 		try {
@@ -374,18 +383,22 @@ function isCommand(word: string, rest: string[]): boolean {
 	if (word === 'create') {
 		return firstArgument === 'agent';
 	}
-	// "fresh <agent>" alone: "fresh ideas for dinner" is a message.
+	// A command that names an agent names it with "@": "fresh ideas for dinner"
+	// and "policy for my car" are messages. Alone, it is a command, to show its usage.
 	if (word === 'fresh') {
-		return rest.length === 1;
+		return rest.length === 0 || (rest.length === 1 && firstArgument!.startsWith('@'));
 	}
-	if (['agents', 'policy', 'ps', 'kill', 'clear', ''].includes(word)) {
+	if (word === 'policy') {
+		return firstArgument === undefined || firstArgument.startsWith('@');
+	}
+	if (['agents', 'ps', 'kill', 'clear', ''].includes(word)) {
 		return true;
 	}
 	if (word === 'ls' || word === 'cat') {
 		return firstArgument === undefined || firstArgument.startsWith('/');
 	}
 	if (word === 'run') {
-		return /^[\w-]+\/[\w-]+/.test(firstArgument ?? '');
+		return /^@[\w-]+\/[\w-]+/.test(firstArgument ?? '');
 	}
 	return false;
 }
