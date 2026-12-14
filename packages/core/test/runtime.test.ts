@@ -3,7 +3,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { invoke } from '../src/invoke.ts';
 import { after, before, beforeEach, describe, test } from 'node:test';
-import { DEFAULT_POLICY, ROOT, Runtime, bundleProgram, checkView, configure, loadCaps, saveProgram, type Agent, type Approval, type Capability, type CollectResult } from '../src/index.ts';
+import { DEFAULT_POLICY, HEADLESS, ROOT, Runtime, newTaint, bundleProgram, checkView, configure, loadCaps, saveProgram, type Agent, type Approval, type Capability, type CollectResult } from '../src/index.ts';
 
 /** The error a run failed with, or undefined if it didn't fail. */
 function failureOf(run: CollectResult): unknown {
@@ -154,6 +154,88 @@ describe('imports', () => {
 		await mkdir(home, { recursive: true });
 		await writeFile(join(home, 'escape.ts'), `import pkg from '../../../package.json';\nexport default async () => pkg;`);
 		await assert.rejects(bundleProgram(agent.name, 'escape', caps), /can import only/);
+	});
+});
+
+describe('projections', () => {
+	test('one marked not sensitive is readable where its capability is not', async () => {
+		agent.policy.readSensitive = 'deny';
+		await program('used', `import { total } from 'caps/secret/shares';\nexport default async () => (await total()).usedGB;`);
+		const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'used' });
+		assert.deepEqual(run.values, [2742]);
+		assert.equal(run.taint.sensitive, false);
+		assert.deepEqual([...run.taint.caps], ['secret/shares#total']);
+		assert.equal(runtime.readable(agent.name, run.taint), true);
+	});
+
+	test('one that does not say is as sensitive as its capability', async () => {
+		await program('names', `import { names } from 'caps/secret/shares';\nexport default async () => names();`);
+		const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'names' });
+		assert.deepEqual(run.values, [['photos', 'backups']]);
+		assert.equal(run.taint.sensitive, true);
+	});
+
+	test('a projection of a stream gives one projected value per value', async () => {
+		await program(
+			'fives',
+			`import { timesFive } from 'caps/live/counts';\nexport default async function* () { let seen = 0; for await (const { n } of timesFive()) { yield n; if (++seen === 3) return; } }`,
+		);
+		const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'fives', maxValues: 3, limit: 2000 });
+		assert.deepEqual(run.values, [0, 5, 10]);
+	});
+
+	test('its output is typed: a wrong field, or a projection that does not exist, fails the typecheck', async () => {
+		const wrongField = await saveProgram(agent.name, agent.groups, 'wrong-field', `import { total } from 'caps/secret/shares';\nexport default async () => (await total()).shares;`);
+		assert.equal(wrongField.ok, false);
+		const missing = await saveProgram(agent.name, agent.groups, 'missing-projection', `import { nope } from 'caps/secret/shares';\nexport default async () => nope();`);
+		assert.equal(missing.ok, false);
+	});
+
+	test('an error from one that declassifies reaches only the user', async () => {
+		const logged: string[] = [];
+		runtime = new Runtime(caps, { ...HEADLESS, log: (_who, text) => void logged.push(text) });
+		runtime.agents.set(agent.name, agent);
+		await program('broken', `import { broken } from 'caps/secret/shares';\nexport default async () => broken();`);
+		const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'broken' });
+		assert.match(String(failureOf(run)), /only the user sees it/);
+		assert.doesNotMatch(String(failureOf(run)), /photos/);
+		assert.ok(logged.some((line) => line.includes('LEAK photos')), 'the user still sees the real error');
+	});
+
+	test('with read-sensitive denied, a program the agent reads may not import the capability, and is told what it may import', async () => {
+		agent.policy.readSensitive = 'deny';
+		await program('raw', `import shares from 'caps/secret/shares';\nexport default async () => shares();`);
+		const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'raw' });
+		const error = String(failureOf(run));
+		assert.match(error, /may not read caps\/secret\/shares/);
+		assert.match(error, /import \{ total, broken \} from 'caps\/secret\/shares'/);
+		assert.equal(run.taint.caps.size, 0, 'nothing ran');
+	});
+
+	test('with read-sensitive denied, a sensitive projection is refused too', async () => {
+		agent.policy.readSensitive = 'deny';
+		await program('raw-names', `import { names } from 'caps/secret/shares';\nexport default async () => names();`);
+		const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'raw-names' });
+		assert.match(String(failureOf(run)), /may not read the projection names/);
+	});
+
+	test('with read-sensitive denied, the same program still runs for the user, as a view does', async () => {
+		agent.policy.readSensitive = 'deny';
+		await program('for-view', `import shares from 'caps/secret/shares';\nexport default async () => (await shares()).shares.length;`);
+		const taint = newTaint();
+		const values: unknown[] = [];
+		for await (const value of runtime.run({ who: agent.name, owner: agent.name, name: 'for-view', signal: new AbortController().signal, taint })) {
+			values.push(value);
+		}
+		assert.deepEqual(values, [2]);
+		assert.equal(taint.sensitive, true);
+	});
+
+	test('when read-sensitive asks, the capability may be imported: the user is asked about reading it', async () => {
+		await program('asked', `import shares from 'caps/secret/shares';\nexport default async () => (await shares()).shares.length;`);
+		const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'asked' });
+		assert.deepEqual(run.values, [2]);
+		assert.equal(run.taint.sensitive, true);
 	});
 });
 

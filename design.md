@@ -79,6 +79,12 @@ capability({
   effect?: 'none' | 'mutating' | 'destructive'; // default 'none'
   sensitive?: boolean; // default false
   external?: boolean;  // default true
+  projections?: Record<string, {
+    description: string;
+    output: R;
+    transform(value: z.output<O>): z.input<R>;
+    sensitive?: boolean; // default: the capability's
+  }>;
 })
 ```
 
@@ -102,6 +108,7 @@ capability({
 - `sensitive`: its output is private to the user.
 - `external`: its input leaves the local network. Defaults to `true`, so a
   forgotten flag fails safe.
+- `projections`: other views of its output, by name. See "Projections" below.
 
 ### Capability
 
@@ -251,6 +258,11 @@ invokable whose input derives from sensitive output always asks.
 **Untrusted reading plus mutating capabilities is a warning.** Once an agent
 reads outside content, that content can try to steer it. `create agent` should
 say so when a set of groups mixes the two.
+
+**A projection may declassify, and only a projection.** One marked
+`sensitive: false` taints a run as not sensitive even when its capability is.
+That is the developer's claim, written in the capability, where trust already
+lives; nothing an agent writes can make it.
 
 **Errors must not carry values.** An error shown to an agent that can't read
 the data gives a path and an expected type.
@@ -811,6 +823,48 @@ fixes below:
   about 5 ms longer.
 - Why it matters beyond the tie: host and sandbox now share one model of a
   run, and a projection becomes `pipe(map(...))` on a shared run.
+
+## Projections (decided, 2026-12-14)
+
+A capability can name narrower views of its output. Each has its own
+`output` schema and a `transform`, and may set `sensitive`.
+
+- **On the host, over the shared run.** Opening `<cap>#<projection>` is
+  `pipe(map(transform))` on the capability's shared run, each value parsed
+  against the projection's `output`. Readers of the capability and of its
+  projections share one run.
+- **Taint is the projection's.** The run records `<cap>#<projection>`, and is
+  sensitive only if the projection is. One that doesn't say inherits the
+  capability's flag, so the default stays safe.
+- **Errors are hidden where it declassifies.** When the capability is
+  sensitive and the projection is not, an error from the run or the transform
+  could carry private values: the agent gets a generic error and the user's
+  log the real one.
+- **Programs import them by name.** `import { total } from 'caps/nas/shares'`.
+  The typecheck's stubs declare each as `ProjectionFn<typeof cap, 'total'>`:
+  the capability's input and kind, the projection's output. Names must be
+  identifiers, not `default`; the loader refuses a capability otherwise.
+- **The catalog lists them** under their capability, marked readable,
+  sensitive, or not readable by this agent; a `deny` agent is told it can't
+  read the raw capability and pointed to `show_view` or a projection.
+
+**Imports follow `readSensitive: deny`.** A run whose output comes back to
+the agent (`collect`, `audience: 'agent'`) may not import a sensitive
+capability or projection when the agent's rule is `deny`: the bundle leaves
+that export out, and the build fails with a message naming the projections
+it may import instead. Decided limits:
+
+- Only `deny`. With `ask` the user may still say yes, so the import works and
+  the read is asked about as before.
+- Only runs the agent reads. Views, and programs run for them
+  (`audience: 'user'`), keep raw access: showing the user data the agent
+  can't read is what they are for.
+- At build, not at save. A saved program may later feed either, and the
+  policy may change in between.
+- A usability check, not the guard: taint still withholds anything sensitive
+  whatever a program imported.
+
+Not done: running a projection directly with `run_program`.
 
 ## Later
 

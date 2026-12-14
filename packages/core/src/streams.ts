@@ -1,5 +1,6 @@
-import { Observable, ReplaySubject, finalize, share } from 'rxjs';
-import type { Invokable } from './define.ts';
+import { Observable, ReplaySubject, catchError, finalize, map, share, throwError } from 'rxjs';
+import type { z } from 'zod';
+import type { Invokable, Projection } from './define.ts';
 import type { Capability } from './registry.ts';
 import { invoke } from './invoke.ts';
 
@@ -102,4 +103,27 @@ function stableJson(value: unknown): string {
 		}
 		return sorted;
 	});
+}
+
+/**
+ * A run seen through a projection: each value transformed, then checked
+ * against the projection's own output. `hideErrors` replaces any error with
+ * `hidden`, for a projection that may be read where its capability may not:
+ * an error from the run or the transform could carry the private values.
+ */
+export function project(
+	values: Observable<unknown>,
+	projection: Projection<z.ZodType>,
+	errors: { kind: 'shown' } | { kind: 'hidden'; replacement: () => Error; report: (error: unknown) => void },
+): Observable<unknown> {
+	const projected = values.pipe(map((value) => projection.output.parse(projection.transform(value))));
+	if (errors.kind === 'shown') {
+		return projected;
+	}
+	return projected.pipe(
+		catchError((error: unknown) => {
+			errors.report(error);
+			return throwError(errors.replacement);
+		}),
+	);
 }

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { Deadline } from './deadline.ts';
-import { SharedRuns, valuesOf } from './streams.ts';
-import { bundleProgram, isBroken, programPath, type ProgramStyle } from './programs.ts';
+import { SharedRuns, project, valuesOf } from './streams.ts';
+import { bundleProgram, isBroken, programPath, type ProgramStyle, type RefuseImport } from './programs.ts';
 import type { Capability } from './registry.ts';
 import { runInSandbox, type Shape } from './sandbox/quickjs.ts';
 
@@ -83,8 +83,17 @@ export type RunTarget = {
 	input?: unknown;
 };
 
+/**
+ * Who reads a run's output. "agent": it comes back to the agent, so a program
+ * may not import what the agent's policy denies it. "user": only the user
+ * sees it, as in a view, so any capability the agent can reach may be used.
+ */
+export type Audience = 'agent' | 'user';
+
 export type RunRequest = RunTarget & {
 	signal: AbortSignal;
+	/** Defaults to "user". */
+	audience?: Audience;
 	/** Collects what the output is derived from. */
 	taint: Taint;
 	/** Wraps every wait on the user. */
@@ -189,17 +198,43 @@ export class Runtime {
 		const { who, owner, name, input, signal, taint, onStart } = request;
 		const hold = request.hold ?? withoutHolding;
 
-		const openCapability = async (capName: string, capInput: unknown) => {
+		// A target is "<group>/<name>", or "<group>/<name>#<projection>" for a projection of it.
+		const openCapability = async (target: string, capInput: unknown) => {
+			const [capName = '', projectionName] = target.split('#');
 			const cap = this.capsFor(who).find((candidate) => candidate.name === capName);
 			if (!cap) {
 				throw new Error(`"caps/${capName}" isn't available to ${who}.`);
 			}
+			const projection = projectionName === undefined ? undefined : cap.invokable.projections[projectionName];
+			const projectionInfo = projectionName === undefined ? undefined : cap.projections[projectionName];
+			if (projectionName !== undefined && (!projection || !projectionInfo)) {
+				throw new Error(`"caps/${capName}" has no projection "${projectionName}".`);
+			}
 			await this.askBeforeStarting({ who, cap, input: capInput, taint, signal, hold });
-			taint.caps.add(cap.name);
-			if (cap.invokable.sensitive) {
+
+			const run = this.shared.open(cap, capInput);
+			if (!projection || !projectionInfo) {
+				taint.caps.add(cap.name);
+				if (cap.invokable.sensitive) {
+					taint.sensitive = true;
+				}
+				return valuesOf(run, signal);
+			}
+
+			// A projection taints as itself: one marked not sensitive is readable even where its capability isn't.
+			taint.caps.add(target);
+			if (projectionInfo.sensitive) {
 				taint.sensitive = true;
 			}
-			return valuesOf(this.shared.open(cap, capInput), signal);
+			const declassifies = cap.invokable.sensitive && !projectionInfo.sensitive;
+			const errors = declassifies
+				? {
+					kind: 'hidden' as const,
+					replacement: () => new Error(`caps/${target} failed. Its error may hold private data, so only the user sees it.`),
+					report: (error: unknown) => this.ui.log(who, `caps/${target} failed: ${error instanceof Error ? error.message : String(error)}`),
+				}
+				: { kind: 'shown' as const };
+			return valuesOf(project(run, projection, errors), signal);
 		};
 
 		// A capability is an invokable too, so it runs without a program around it.
@@ -224,9 +259,43 @@ export class Runtime {
 		const log = (text: string) => {
 			this.ui.log(who, `~/${name}.ts: ${text.slice(0, 500)}`);
 		};
-		const bundle = await bundleProgram(owner, name, this.caps, this.programStyle);
+		const refuse = this.refusedImports(who, request.audience ?? 'user');
+		const bundle = await bundleProgram(owner, name, this.caps, this.programStyle, refuse);
 		const host = { open: openCapability, log, ...(onStart ? { started: onStart } : {}) };
 		yield* runInSandbox(bundle, input, host, signal);
+	}
+
+	/**
+	 * What a program may not import, for a run whose output `audience` reads:
+	 * a sensitive capability, or projection, when the agent's policy denies
+	 * reading sensitive data. The program then fails to build, saying which
+	 * projections it may import instead. Only a usability check: taint still
+	 * withholds anything sensitive whatever was imported.
+	 */
+	private refusedImports(who: string, audience: Audience): RefuseImport | undefined {
+		const agent = this.agents.get(who);
+		if (audience !== 'agent' || !agent || agent.policy.readSensitive !== 'deny') {
+			return undefined;
+		}
+		return (capName, exportName) => {
+			const cap = this.caps.get(capName);
+			if (!cap) {
+				return undefined;
+			}
+			const sensitive = exportName === 'default' ? cap.invokable.sensitive : cap.projections[exportName]?.sensitive;
+			if (!sensitive) {
+				return undefined;
+			}
+			const readable = Object.entries(cap.projections)
+				.filter(([, projection]) => !projection.sensitive)
+				.map(([projectionName]) => projectionName);
+			const what = exportName === 'default' ? `caps/${capName}` : `the projection ${exportName} of caps/${capName}`;
+			let instead = 'It has no projection you may read. To show it to the user, use show_view.';
+			if (readable.length > 0) {
+				instead = `Import a projection you may read instead: import { ${readable.join(', ')} } from 'caps/${capName}'. To show the raw data to the user, use show_view.`;
+			}
+			return `${who} may not read ${what}: it is sensitive. ${instead}`;
+		};
 	}
 
 	/** Asks the user where policy says to, before a capability starts. Throws if refused. */
@@ -403,6 +472,7 @@ export class Runtime {
 		});
 
 		const iterator = this.run({
+			audience: 'agent',
 			who: request.who,
 			owner: request.owner,
 			name: request.name,

@@ -13,7 +13,7 @@ export type Listing = 'full' | 'slim';
 export async function systemPrompt(runtime: Runtime, agent: Agent, listingStyle: Listing = 'full', views: ViewSetup = DEFAULT_VIEWS): Promise<string> {
   const caps = runtime.capsFor(agent.name);
   const style = runtime.programStyle;
-  const entries = caps.map((cap) => describeCapability(cap, listingStyle, style));
+  const entries = caps.map((cap) => describeCapability(cap, listingStyle, style, agent));
   let listing = entries.join('\n\n');
   if (!listing) {
     listing = '(none: ask root to add groups)';
@@ -26,7 +26,7 @@ ${listing}
 Keep replies short.`;
 }
 
-function describeCapability(cap: Capability, listingStyle: Listing, style: ProgramStyle): string {
+function describeCapability(cap: Capability, listingStyle: Listing, style: ProgramStyle, agent: Agent): string {
   const { effect, sensitive, external, description } = cap.invokable;
   const flags: string[] = [cap.many ? 'stream' : 'request'];
   if (effect !== 'none') {
@@ -41,11 +41,40 @@ function describeCapability(cap: Capability, listingStyle: Listing, style: Progr
   const flagText = flags.join(', ');
   const capUsage = usage(cap, style);
 
+  const deniedRaw = sensitive && agent.policy.readSensitive === 'deny';
+  const rawNote = deniedRaw ? 'You may not read it: show it with show_view, or read a projection below.' : '';
+  const projections = describeProjections(cap, listingStyle, agent);
+
   if (listingStyle === 'slim') {
     const directRunLine = capUsage.split('\n')[1];
-    return `- caps/${cap.name} (${flagText}): ${description}. ${directRunLine}`;
+    const slimNote = rawNote ? ` ${rawNote}` : '';
+    return `- caps/${cap.name} (${flagText}): ${description}.${slimNote} ${directRunLine}${projections}`;
   }
-  return `### caps/${cap.name} (${flagText})\n${description}\n\`\`\`ts\n${capUsage}\n\n${cap.schemaSource}\n\`\`\``;
+  const fullNote = rawNote ? `\n${rawNote}` : '';
+  return `### caps/${cap.name} (${flagText})\n${description}${fullNote}\n\`\`\`ts\n${capUsage}\n\n${cap.schemaSource}\n\`\`\`${projections}`;
+}
+
+/**
+ * A capability's projections: other views of its output, run on the host.
+ * Each is marked by whether this agent may read it, which is the point of
+ * one that isn't sensitive when its capability is.
+ */
+function describeProjections(cap: Capability, listingStyle: Listing, agent: Agent): string {
+  const entries = Object.entries(cap.projections);
+  if (entries.length === 0) {
+    return '';
+  }
+  const lines = entries.map(([projectionName, projection]) => {
+    let readability = 'readable';
+    if (projection.sensitive) {
+      readability = agent.policy.readSensitive === 'deny' ? 'sensitive, not readable by you' : 'sensitive';
+    }
+    // Indented under its bullet, so a schema over several lines stays in the list.
+    const output = listingStyle === 'full' ? `\n    output: ${projection.output.replace(/\n/g, '\n    ')}` : '';
+    return `  - ${projectionName} (${readability}): ${projection.description}.${output}`;
+  });
+  const names = entries.map(([projectionName]) => projectionName).join(', ');
+  return `\nProjections, same input, imported by name (import { ${names} } from 'caps/${cap.name}'):\n${lines.join('\n')}`;
 }
 
 /** "nas/telemetry" → "nasTelemetry", so two groups' capabilities never share a name. */

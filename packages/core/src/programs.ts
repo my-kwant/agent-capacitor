@@ -2,10 +2,10 @@ import { execFile } from 'node:child_process';
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import * as esbuild from 'esbuild';
-import { capModule, type Capability } from './registry.ts';
+import { capModule, type Capability, type ProjectionInfo } from './registry.ts';
 
 // Programs are .ts files in an agent's home, written with the same
 // capability() as capabilities, or as plain functions. They import "a-jit", "zod", and
@@ -89,12 +89,32 @@ async function writeCapStubs(home: string, group: string) {
 			importPath = `./${importPath}`;
 		}
 		const stubPath = join(stubDir, capFile.replace(/\.ts$/, '.d.ts'));
-		const stubSource = `import type cap from ${JSON.stringify(importPath)};
-import type { CapFn } from 'a-jit';
-declare const fn: CapFn<typeof cap>;
-export default fn;
-`;
+		const projectionLines = (await projectionNames(join(groupDir, capFile))).map(
+			(projectionName) => `export declare const ${projectionName}: ProjectionFn<typeof cap, ${JSON.stringify(projectionName)}>;`,
+		);
+		const stubSource = [
+			`import type cap from ${JSON.stringify(importPath)};`,
+			`import type { CapFn, ProjectionFn } from 'a-jit';`,
+			`declare const fn: CapFn<typeof cap>;`,
+			`export default fn;`,
+			...projectionLines,
+			'',
+		].join('\n');
 		await writeFile(stubPath, stubSource);
+	}
+}
+
+/**
+ * A capability's projection names, read from the module itself: the loader
+ * has already imported it, so this is the same module. One that fails to load
+ * has none here; the loader skipped it too.
+ */
+async function projectionNames(capPath: string): Promise<string[]> {
+	try {
+		const module = (await import(pathToFileURL(capPath).href)) as { default?: { projections?: Record<string, unknown> } };
+		return Object.keys(module.default?.projections ?? {});
+	} catch {
+		return [];
 	}
 }
 
@@ -253,11 +273,18 @@ function withHints(errors: string): string {
  */
 export type ProgramStyle = 'rxjs' | 'generators';
 
+/**
+ * Says why a program may not import one export of a capability ("default",
+ * or a projection's name), or undefined if it may.
+ */
+export type RefuseImport = (capName: string, exportName: string) => string | undefined;
+
 export async function bundleProgram(
 	agent: string,
 	name: string,
 	caps: ReadonlyMap<string, Capability>,
 	style: ProgramStyle = 'rxjs',
+	refuse?: RefuseImport,
 ): Promise<string> {
 	const entry = programPath(agent, name);
 	const home = join(dirs().homes, agent) + sep;
@@ -279,7 +306,16 @@ export async function bundleProgram(
 				const cap = caps.get(capName);
 				// An unknown or ungranted capability still loads; the host refuses it when the program calls it.
 				const schemas = cap?.schemas ?? {};
-				return { contents: capModule(capName, schemas, cap?.many ?? false), resolveDir: HERE, loader: 'js' };
+				// A refused export is left out, so importing it fails the build; the error is reworded below.
+				const projections: Record<string, ProjectionInfo> = {};
+				for (const [projectionName, projection] of Object.entries(cap?.projections ?? {})) {
+					if (!refuse?.(capName, projectionName)) {
+						projections[projectionName] = projection;
+					}
+				}
+				const withDefault = refuse?.(capName, 'default') === undefined;
+				const contents = capModule(capName, schemas, cap?.many ?? false, projections, withDefault);
+				return { contents, resolveDir: HERE, loader: 'js' };
 			});
 
 			// Anything else a program imports must be zod or a file in its own home. Without this, a
@@ -309,7 +345,7 @@ export async function bundleProgram(
 			});
 		},
 	};
-	const result = await esbuild.build({
+	const options: esbuild.BuildOptions = {
 		stdin: {
 			// The exports are what the host gets back from evaluating the bundle.
 			// The whole module, so the runtime sees `default` and an optional `input` schema.
@@ -318,7 +354,6 @@ export async function bundleProgram(
 			loader: 'ts',
 		},
 		bundle: true,
-		write: false,
 		// CommonJS, so the host can wrap the bundle in a function that returns its exports.
 		format: 'cjs',
 		platform: 'neutral',
@@ -327,6 +362,29 @@ export async function bundleProgram(
 		nodePaths: [MODULES],
 		plugins: [plugin],
 		logLevel: 'silent',
-	});
-	return result.outputFiles[0]!.text;
+	};
+	try {
+		// Kept in memory: the host evaluates the text.
+		const result = await esbuild.build({ ...options, write: false });
+		return result.outputFiles[0]!.text;
+	} catch (error) {
+		throw refusedImportError(error, refuse) ?? error;
+	}
 }
+
+/**
+ * esbuild says a refused import has "No matching export"; this says why, in
+ * the words the agent needs. Undefined for any other failure.
+ */
+function refusedImportError(error: unknown, refuse: RefuseImport | undefined): Error | undefined {
+	const messages = (error as { errors?: { text: string }[] }).errors ?? [];
+	for (const { text } of messages) {
+		const match = /No matching export in "cap:([^"]+)" for import "([^"]+)"/.exec(text);
+		const reason = match && refuse?.(match[1]!, match[2]!);
+		if (reason) {
+			return new Error(reason);
+		}
+	}
+	return undefined;
+}
+

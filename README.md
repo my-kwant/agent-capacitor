@@ -45,7 +45,9 @@ output's schema and can pass the output on to a program or a view. Where
 policy says *ask*, the runtime asks you before the result reaches the agent.
 Changes ask before they run unless policy allows them; destructive ones always
 ask; sensitive data going to an `external` input always asks. Only the runtime raises these prompts, so an agent can't
-word a question that passes for one.
+word a question that passes for one. A capability can offer *projections*,
+narrower views of its output such as a total, and mark one as not sensitive,
+so an agent that may not read the capability can still read the total.
 
 **View.** A Preact component an agent writes, typechecked against the real
 type of the program or capability that feeds it, and fed live. It runs in an
@@ -150,11 +152,48 @@ export default request({
   mutating one can be allowed by policy; a destructive one always asks).
 - `external: true` marks input that leaves the machine. Sensitive data flowing
   into it always asks.
+- `projections` are other views of the output, by name, run on the host over
+  the same run. One marked `sensitive: false` is readable by an agent that
+  may not read the capability itself; one that doesn't say is as sensitive as
+  its capability. See [Projections](#projections).
 - Agents see the zod as written, `.describe()` included, so the schema is the
   documentation.
 - `npm run cap -- nas/shares` runs one capability on its own.
 
 Then `create agent sysadmin nas` and ask it something.
+
+### Projections
+
+```ts
+export default request({
+  description: 'Shared folders on the NAS and how full each is',
+  sensitive: true,
+  output: z.object({ shares: z.array(z.object({ name: z.string(), usedGB: z.number() })) }),
+  run: async () => ({ shares: await readShares() }),
+  projections: {
+    total: {
+      description: 'Space used across all shares',
+      output: z.object({ usedGB: z.number() }),
+      sensitive: false, // reveals no share's name or size
+      transform: ({ shares }) => ({ usedGB: shares.reduce((sum, s) => sum + s.usedGB, 0) }),
+    },
+  },
+});
+```
+
+- A program imports a projection by name, `import { total } from
+  'caps/nas/shares'`, typed from its own `output`. It takes the capability's
+  input and gives one value or many, as the capability does.
+- `transform` runs on the host, so a program never sees the values it was
+  made from. Its result is checked against the projection's `output`.
+- `sensitive: false` is your claim that the projection reveals nothing
+  private, and the runtime trusts it: the run is tainted by the projection,
+  not by the capability. An error from such a projection reaches only you,
+  since it could carry the private values.
+- With `readSensitive: deny`, a program whose output comes back to the agent
+  can't import a sensitive capability or projection: it fails to build and
+  names the projections it may import instead. Views, and programs run for
+  them, still can, because only you see their output.
 
 ## Evals
 

@@ -65,6 +65,7 @@ export const fakeCaps = (): Capability[] =>
 		schemas: { ...(fake.input ? { input: fake.input } : {}), output: fake.output },
 		schemaSource: [fake.input ? `input: ${fake.input}` : '', `output: ${fake.output}`].filter(Boolean).join('\n'),
 		many: fake.type === 'stream',
+		projections: {},
 		invokable: {
 			description: fake.description,
 			...(fake.input ? { input: evaluate(fake.input) } : {}),
@@ -76,5 +77,6 @@ export const fakeCaps = (): Capability[] =>
 			run: async () => {
 				throw new Error('A distractor never runs.');
 			},
+			projections: {},
 		} as Capability['invokable'],
 	}));
