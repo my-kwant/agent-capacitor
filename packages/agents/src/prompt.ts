@@ -31,7 +31,7 @@ Keep replies short.`;
 type RuleOf = (subjectName: string, action: Action) => Rule;
 
 function describeCapability(cap: Capability, listingStyle: Listing, style: ProgramStyle, ruleOf: RuleOf): string {
-  const { effect, sensitive, external, description } = cap.invokable;
+  const { effect, sensitive, external, untrusted, description } = cap.invokable;
   const flags: string[] = [cap.many ? 'stream' : 'request'];
   if (effect !== 'none') {
     flags.push(effect);
@@ -41,6 +41,9 @@ function describeCapability(cap: Capability, listingStyle: Listing, style: Progr
   }
   if (external) {
     flags.push('external');
+  }
+  if (untrusted) {
+    flags.push('untrusted');
   }
   const flagText = flags.join(', ');
   const capUsage = usage(cap, style);

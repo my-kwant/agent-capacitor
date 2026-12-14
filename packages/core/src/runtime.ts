@@ -47,12 +47,33 @@ export const HEADLESS: RuntimeUi = {
 	log: () => { },
 };
 
-/** What a run touched, for deciding where its output may go. `declined`: refusals the runtime wrote, safe to show any agent. */
-export type Taint = { sensitive: boolean; caps: Set<string>; declined: string[] };
+/**
+ * What output carries. `sensitive`: private data. `untrusted`: outside text,
+ * such as mail, news or a web page, which could carry instructions.
+ */
+export type Label = 'sensitive' | 'untrusted';
+
+/**
+ * What a run touched, for deciding where its output may go: its labels, and
+ * the capabilities and projections it read. `declined`: refusals the runtime
+ * wrote, safe to show any agent.
+ */
+export type Taint = { labels: Set<Label>; caps: Set<string>; declined: string[] };
 
 export function newTaint(): Taint {
-	return { sensitive: false, caps: new Set(), declined: [] };
+	return { labels: new Set(), caps: new Set(), declined: [] };
 }
+
+/**
+ * What an agent's conversation holds: the labels and sources of every output
+ * it has read. Each run of the agent starts from these labels, so what it read
+ * earlier still counts; a withheld run adds nothing. Only starting the
+ * conversation fresh clears them.
+ */
+export type Context = { labels: Set<Label>; sources: Set<string> };
+
+/** Where the agent's model runs: what it reads is sent there. */
+export type ModelLocation = 'local' | 'external';
 
 /** Wraps a wait on the user, so a run's time limit stops counting meanwhile. */
 export type Hold = <T>(waiting: Promise<T>) => Promise<T>;
@@ -158,6 +179,10 @@ export class Runtime {
 	readonly shared = new SharedRuns();
 	/** How programs give values over time: RxJS Observables, or async generators, which may not import RxJS. */
 	programStyle: ProgramStyle = 'rxjs';
+	/** Where agents' model runs. External unless set, as a capability is. */
+	model: ModelLocation = 'external';
+	/** Each agent's conversation, as labels and sources. */
+	private readonly contexts = new Map<string, Context>();
 
 	constructor(
 		readonly caps: Map<string, Capability>,
@@ -180,6 +205,48 @@ export class Runtime {
 			return [];
 		}
 		return allCaps.filter((cap) => who.agent.groups.includes(cap.group));
+	}
+
+	// ─── Contexts ──────────────────────────────────────────────────────────────
+
+	/** What an agent's conversation holds. */
+	contextOf(agent: Agent): Context {
+		let context = this.contexts.get(agent.name);
+		if (!context) {
+			context = { labels: new Set(), sources: new Set() };
+			this.contexts.set(agent.name, context);
+		}
+		return context;
+	}
+
+	/** The agent read output derived from `taint`: its conversation now holds that too. */
+	absorb(agent: Agent, taint: Taint) {
+		if (!this.isKnown(agent)) {
+			return;
+		}
+		const context = this.contextOf(agent);
+		for (const label of taint.labels) {
+			context.labels.add(label);
+		}
+		for (const source of taint.caps) {
+			context.sources.add(source);
+		}
+	}
+
+	/** Forgets what an agent's conversation held, for a conversation started fresh. */
+	startFresh(agentName: string) {
+		this.contexts.delete(agentName);
+	}
+
+	/** Labels a run holds: its own, and for an agent, its conversation's. */
+	private labelsOf(who: Principal, taint: Taint): Set<Label> {
+		const labels = new Set(taint.labels);
+		if (who.kind === 'agent' && this.isKnown(who.agent)) {
+			for (const label of this.contextOf(who.agent).labels) {
+				labels.add(label);
+			}
+		}
+		return labels;
 	}
 
 	/** A capability, or a projection of it ("<cap>#<projection>"), as the policy sees it. */
@@ -237,10 +304,14 @@ export class Runtime {
 			await this.askBeforeStarting({ who, cap, input: capInput, taint, signal, hold });
 
 			const run = this.shared.open(cap, capInput);
+			// Outside text stays outside text through a projection.
+			if (cap.invokable.untrusted) {
+				taint.labels.add('untrusted');
+			}
 			if (!projection || !projectionInfo) {
 				taint.caps.add(cap.name);
 				if (cap.invokable.sensitive) {
-					taint.sensitive = true;
+					taint.labels.add('sensitive');
 				}
 				return valuesOf(run, signal);
 			}
@@ -248,7 +319,7 @@ export class Runtime {
 			// A projection taints as itself: one marked not sensitive is readable even where its capability isn't.
 			taint.caps.add(target);
 			if (projectionInfo.sensitive) {
-				taint.sensitive = true;
+				taint.labels.add('sensitive');
 			}
 			const declassifies = cap.invokable.sensitive && !projectionInfo.sensitive;
 			const errors = declassifies
@@ -356,10 +427,15 @@ export class Runtime {
 			shownInput = JSON.stringify(input, null, 2);
 		}
 
-		const sendsPrivateDataOut = external && taint.sensitive && cap.invokable.input !== undefined;
-		if (sendsPrivateDataOut) {
+		// Flow rule 1: once private data is held, any call that leaves the network
+		// asks. With no input, whether it calls at all can still tell the outside something.
+		const labels = this.labelsOf(who, taint);
+		if (external && labels.has('sensitive')) {
+			const what = cap.invokable.input === undefined
+				? `call ${cap.name}, which leaves your network, after reading private data. Whether it calls can depend on that data.`
+				: `send data that may come from private data to ${cap.name}, which leaves your network.`;
 			const approval: Approval = {
-				text: `${whoName} wants to send data that may come from private data to ${cap.name}, which leaves your network.`,
+				text: `${whoName} wants to ${what}`,
 				choices: [
 					{ id: 'once', label: 'allow once' },
 					{ id: 'no', label: 'no' },
@@ -380,7 +456,13 @@ export class Runtime {
 			return;
 		}
 		// The user running something still asks: a mistyped command mustn't restart anything.
-		const rule = who.kind === 'agent' ? this.decide(who.agent, cap.name, 'change') : 'ask';
+		let rule = who.kind === 'agent' ? this.decide(who.agent, cap.name, 'change') : 'ask';
+		// Flow rule 2: after reading outside text, a change asks whatever policy allows,
+		// since the text could have asked for it.
+		const steerable = effect !== 'none' && labels.has('untrusted');
+		if (steerable) {
+			rule = strictest([rule, 'ask']);
+		}
 		if (rule === 'allow') {
 			return;
 		}
@@ -389,7 +471,7 @@ export class Runtime {
 		}
 
 		const choices: Choice[] = [{ id: 'once', label: 'yes' }];
-		if (who.kind === 'agent' && !hasFloor(subject)) {
+		if (who.kind === 'agent' && !hasFloor(subject) && !steerable) {
 			choices.push({ id: 'always', label: `always for ${whoName}` });
 		}
 		choices.push({ id: 'no', label: 'no' });
@@ -398,10 +480,11 @@ export class Runtime {
 		if (effect === 'destructive') {
 			verb = 'wants to do something that may lose data';
 		}
+		const why = steerable ? ', after reading outside text that could have asked for it' : '';
 
 		// Changes need a key or a click: a misheard "yes" mustn't restart anything.
 		const approval: Approval = {
-			text: `${whoName} ${verb}: ${description.toLowerCase()} (${cap.name})`,
+			text: `${whoName} ${verb}: ${description.toLowerCase()} (${cap.name})${why}`,
 			choices,
 			voice: false,
 		};
@@ -448,15 +531,19 @@ export class Runtime {
 		}
 		if (rule === 'allow') {
 			this.ui.show(title, value, agent.name);
+			this.absorb(agent, taint);
 			return true;
 		}
 		this.ui.show(title, value);
 
 		const asking = rules.filter(({ rule }) => rule === 'ask').map(({ source }) => source);
-		const what = asking.some((source) => this.subjectOf(source)?.sensitive) ? 'private data' : 'this';
+		const asksAboutPrivateData = asking.some((source) => this.subjectOf(source)?.sensitive);
+		const what = asksAboutPrivateData ? 'private data' : 'this';
 		const sources = asking.join(', ');
+		// The model is a sink too: what the agent reads goes to it.
+		const offMachine = asksAboutPrivateData && this.model === 'external' ? ' Its model runs off this machine, so reading it sends it there.' : '';
 		const answer = await this.ui.ask({
-			text: `${agent.name} wants to read ${what} from ${sources}.`,
+			text: `${agent.name} wants to read ${what} from ${sources}.${offMachine}`,
 			choices: [
 				{ id: 'once', label: 'once' },
 				// Covers these capabilities only: a grant for one never reaches another.
@@ -474,7 +561,11 @@ export class Runtime {
 			const undo = asking.map((source) => `policy ${agent.name} ${source} read default`).join('; ');
 			this.ui.say(`${agent.name} may now read from ${sources} without asking. Undo with: ${undo}`);
 		}
-		return answer !== 'no';
+		if (answer === 'no') {
+			return false;
+		}
+		this.absorb(agent, taint);
+		return true;
 	}
 
 	/**

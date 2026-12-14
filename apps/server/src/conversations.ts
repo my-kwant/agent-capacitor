@@ -111,6 +111,24 @@ export class Conversations {
 	}
 
 	/**
+	 * Starts an agent's conversation over: its history goes, and with it what
+	 * the runtime knew it held, so private data or outside text it read no
+	 * longer makes its calls ask. Refused while it is working.
+	 */
+	startFresh(name: string): 'started' | 'busy' {
+		const conversation = this.conversations.get(name);
+		if (conversation?.line.kind === 'busy') {
+			return 'busy';
+		}
+		this.conversations.delete(name);
+		if (this.lastAgent === name) {
+			this.lastAgent = undefined;
+		}
+		this.runtime.startFresh(name);
+		return 'started';
+	}
+
+	/**
 	 * Resolves once every routed and queued message is done, including any
 	 * that arrive while waiting. For scripts and tests: the app itself never
 	 * waits for agents.

@@ -149,8 +149,9 @@ defaults, and changed by the user.
 | Mutating calls | ask | allow, ask |
 | Destructive calls | ask | always ask |
 
-Plus one fixed rule: sensitive data flowing into an `external` input always
-asks.
+Plus two fixed rules, checked against what the agent's conversation holds:
+once it holds private data, any `external` call asks; once it holds outside
+text, any change asks. See "A conversation keeps what it read" below.
 
 **One decision, per agent, capability and action.** `decide(agent,
 capability, read | change)` answers every policy question, in this order: a
@@ -162,6 +163,25 @@ included. Output derived from several capabilities takes the strictest of
 their answers, each decided on its own. The user, running something
 directly, reads everything and is asked before a change. (Decided
 2026-12-14, closing finding 7.)
+
+**A conversation keeps what it read.** Taint used to belong to a run, so the
+runtime forgot what an agent's conversation already held. Now each agent has
+a context: the labels (`sensitive`, `untrusted`) and sources of every output
+it has read. A run withheld from it adds nothing. Every run the agent starts
+holds its context's labels as well as its own, for two flow rules:
+
+- Holding private data, any call to an `external` capability asks, with or
+  without input: whether it calls at all can depend on the data. (Closes
+  findings 5 and 9.)
+- Holding outside text, any change asks, whatever policy or an override
+  allows, and the prompt offers no "always". (Closes finding 6.)
+
+`untrusted` marks a capability whose output is outside text; it defaults to
+`external`. `fresh <agent>` clears the conversation and its context. The model
+is a sink too: when it runs off the machine (`AJIT_MODEL_LOCATION`, external
+by default for a real model), the prompt to read private data says so. Stored
+state still launders labels: a value written to a local capability comes back
+clean. (Decided 2026-12-14.)
 
 - Only the user changes a policy. The agent never asks for access; the runtime
   asks when policy says `ask`.
@@ -340,7 +360,9 @@ check takes about 130 ms.
 ## Open questions
 
 1. When a policy is tightened, are values the agent already read dropped from
-   its context?
+   its context? **decided 2026-12-14:** no, but the runtime keeps what the
+   conversation holds, and `policy` says so and names `fresh <agent>`, which
+   starts it over.
 2. How is a program that makes many mutating calls approved: one prompt per
    call, one per burst, or a recorded list approved before anything runs?
 3. Does the MCP host stay?

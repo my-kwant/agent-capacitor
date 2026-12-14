@@ -74,6 +74,7 @@ export const fakeCaps = (): Capability[] =>
 			sensitive: fake.sensitive ?? false,
 			external: false,
 			approval: 'policy',
+			untrusted: false,
 			gives: fake.type === 'stream' ? 'many' : 'one',
 			run: async () => {
 				throw new Error('A distractor never runs.');

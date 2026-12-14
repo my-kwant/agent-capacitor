@@ -1,6 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DEFAULT_POLICY, PROGRAM_NAME, USER, asAgent, dirs, programPath, type Action, type Rule, type Runtime } from '@ajit/core';
+import { DEFAULT_POLICY, PROGRAM_NAME, USER, asAgent, dirs, programPath, type Action, type Agent, type Rule, type Runtime } from '@ajit/core';
 import type { Conversations } from './conversations.ts';
 import { RESERVED_NAMES, type Terminal } from './terminal.ts';
 
@@ -13,6 +13,8 @@ const HELP = `commands
   agents                              list agents and their policies
   policy <agent> <rule> <value>       rules: read, read-sensitive (allow|ask|deny), mutating (allow|ask);
                                       clears what was set for single capabilities of that kind
+  fresh <agent>                       start its conversation over: it forgets what it read, so
+                                      private data or outside text no longer makes its calls ask
   policy <agent> <group/name> <read|change> <allow|ask|deny|default>
                                       for one capability or projection (group/name#projection);
                                       default removes it, so the agent's rule decides
@@ -89,6 +91,8 @@ export class Shell {
 				return this.createAgent(rest[1] ?? '', rest[2] ?? '');
 			case 'agents':
 				return this.listAgents();
+			case 'fresh':
+				return this.startFresh(rest[0] ?? '');
 			case 'policy':
 				return this.setPolicy(rest[0] ?? '', rest[1], rest[2], rest[3]);
 			case 'ls':
@@ -170,6 +174,16 @@ export class Shell {
 		return this.say(rows.join('\n'));
 	}
 
+	private startFresh(agentName: string) {
+		if (!this.runtime.agents.has(agentName)) {
+			return this.say('Usage: fresh <agent>');
+		}
+		if (this.conversations.startFresh(agentName) === 'busy') {
+			return this.say(`${agentName} is working: try again when it is done.`);
+		}
+		return this.say(`${agentName} starts fresh: it remembers nothing of the conversation so far.`);
+	}
+
 	private setPolicy(agentName: string, rule: string | undefined, value: string | undefined, overrideValue: string | undefined) {
 		const agent = this.runtime.agents.get(agentName);
 		if (!agent) {
@@ -196,7 +210,16 @@ export class Shell {
 		} else {
 			return this.say(POLICY_USAGE);
 		}
-		return this.say(`${agentName}: ${rule} ${value}`);
+		return this.say(`${agentName}: ${rule} ${value}${this.heldText(agent)}`);
+	}
+
+	/** What an agent's conversation already holds, which a tighter rule doesn't take back. */
+	private heldText(agent: Agent): string {
+		const context = this.runtime.contextOf(agent);
+		if (context.sources.size === 0) {
+			return '';
+		}
+		return `. Its conversation still holds what it read from ${[...context.sources].sort().join(', ')}: fresh ${agent.name} starts it over.`;
 	}
 
 	/** A rule for one capability or projection, before the agent's own. "default" removes it. */
@@ -350,6 +373,10 @@ function isCommand(word: string, rest: string[]): boolean {
 	}
 	if (word === 'create') {
 		return firstArgument === 'agent';
+	}
+	// "fresh <agent>" alone: "fresh ideas for dinner" is a message.
+	if (word === 'fresh') {
+		return rest.length === 1;
 	}
 	if (['agents', 'policy', 'ps', 'kill', 'clear', ''].includes(word)) {
 		return true;

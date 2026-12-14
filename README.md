@@ -48,7 +48,17 @@ A rule can also be set for one capability, before the agent's own:
 `policy finance secret/salary read deny`. Output from several capabilities
 takes the strictest of their rules. Changes ask before they run unless policy
 allows them; destructive ones, and any marked `approval: "always"`, always
-ask; sensitive data going to an `external` input always asks. Only the runtime raises these prompts, so an agent can't
+ask.
+
+**Conversations remember.** What an agent reads, its conversation keeps:
+once it has read private data, any call that leaves your network asks
+first, in a later run too and even with no input. Once it has read outside
+text (mail, news, web pages: capabilities marked `untrusted`, by default
+every `external` one), any change asks, whatever policy allows. A run
+withheld from the agent adds nothing. `fresh <agent>` starts the
+conversation over and forgets both. If the model runs off this machine, the
+prompt to read private data says so; set `AJIT_MODEL_LOCATION=local` when it
+doesn't. Only the runtime raises these prompts, so an agent can't
 word a question that passes for one. A capability can offer *projections*,
 narrower views of its output such as a total, and mark one as not sensitive,
 so an agent that may not read the capability can still read the total.
@@ -112,6 +122,7 @@ Then open the address it prints. Type `help` for the commands.
   AJIT_MODEL=<model name>
   AJIT_BASE_URL=http://localhost:8080/v1
   AJIT_API_KEY=<only if your server needs one>
+  AJIT_MODEL_LOCATION=local          # if the model runs on this machine or your network
   AJIT_TIME_ZONE=America/New_York   # if the machine's zone isn't yours
   ```
 

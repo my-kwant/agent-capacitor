@@ -101,7 +101,8 @@ describe('approvals', () => {
 		reply.answer = () => 'no';
 		assert.equal(await read('shares-and-salary'), false);
 		assert.equal(prompts.length, 2);
-		assert.match(prompts[1]!.text, /from secret\/salary\.$/);
+		assert.match(prompts[1]!.text, /from secret\/salary\./);
+		assert.doesNotMatch(prompts[1]!.text, /shares/);
 
 		runtime.overrides.clear(agent.name, 'read');
 		assert.equal(await read('caps/secret/shares'), false);
@@ -162,6 +163,70 @@ describe('decide', () => {
 	});
 });
 
+describe('contexts', () => {
+	const collectAs = (name: string, input?: unknown) => runtime.collect({ who: asAgent(agent), owner: agent.name, name, input });
+	const readAs = async (name: string) => {
+		const run = await collectAs(name);
+		return runtime.mayRead(agent, run.values, run.taint, name);
+	};
+	const leaving = () => prompts.filter((prompt) => /leaves your network/.test(prompt.text));
+
+	test('a conversation takes on what the agent reads, and an outside call then asks, even with no input', async () => {
+		assert.equal(await readAs('caps/secret/salary'), true);
+		assert.deepEqual([...runtime.contextOf(agent).labels], ['sensitive']);
+		assert.deepEqual([...runtime.contextOf(agent).sources], ['secret/salary']);
+		reply.answer = (approval) => (/leaves your network/.test(approval.text) ? 'no' : 'once');
+		const ping = await collectAs('caps/out/ping');
+		assert.equal(ping.ending.kind, 'failed');
+		assert.equal(leaving().length, 1);
+	});
+
+	test('a withheld run adds nothing', async () => {
+		reply.answer = () => 'no';
+		assert.equal(await readAs('caps/secret/salary'), false);
+		assert.equal(runtime.contextOf(agent).labels.size, 0);
+		reply.answer = () => 'once';
+		await collectAs('caps/out/ping');
+		assert.equal(leaving().length, 0);
+	});
+
+	test('starting fresh clears what the conversation held', async () => {
+		await readAs('caps/secret/salary');
+		runtime.startFresh(agent.name);
+		assert.equal(runtime.contextOf(agent).labels.size, 0);
+		await collectAs('caps/out/ping');
+		assert.equal(leaving().length, 0);
+	});
+
+	test('after outside text, a change asks whatever policy or an override allows, and offers no "always"', async () => {
+		agent.policy.mutating = 'allow';
+		runtime.overrides.set(agent.name, 'act/restart', 'change', 'allow');
+		assert.equal(await readAs('caps/live/headlines'), true);
+		assert.ok(runtime.contextOf(agent).labels.has('untrusted'));
+		await collectAs('caps/act/restart');
+		assert.equal(prompts.length, 1);
+		assert.match(prompts[0]!.text, /outside text/);
+		assert.ok(!prompts[0]!.choices.some((choice) => choice.id === 'always'));
+	});
+
+	test('outside text read within the same run counts too', async () => {
+		agent.policy.mutating = 'allow';
+		await program('obey', `import headlines from 'caps/live/headlines';\nimport restart from 'caps/act/restart';\nexport default async () => { await headlines(); return restart(); };`);
+		await collectAs('obey');
+		assert.equal(prompts.length, 1);
+		assert.equal(runtime.contextOf(agent).labels.size, 0, 'the run was never read, so the conversation holds nothing');
+	});
+
+	test('a read prompt says when the model runs off the machine', async () => {
+		await readAs('caps/secret/salary');
+		assert.match(prompts[0]!.text, /off this machine/);
+		runtime.model = 'local';
+		runtime.startFresh(agent.name);
+		await readAs('caps/secret/shares');
+		assert.doesNotMatch(prompts[1]!.text, /off this machine/);
+	});
+});
+
 describe('taint', () => {
 	test('derived data keeps its origin', async () => {
 		await program(
@@ -172,7 +237,7 @@ export default async () => (await call(shares)).shares.reduce((sum, s) => sum + 
 		);
 		const run = await runtime.collect({ who: asAgent(agent), owner: agent.name, name: 'total' });
 		assert.deepEqual(run.values, [2742]);
-		assert.equal(run.taint.sensitive, true);
+		assert.equal(run.taint.labels.has('sensitive'), true);
 		assert.equal(runtime.readable(agent, run.taint), false);
 	});
 
@@ -281,7 +346,7 @@ describe('projections', () => {
 		await program('used', `import { total } from 'caps/secret/shares';\nexport default async () => (await total()).usedGB;`);
 		const run = await runtime.collect({ who: asAgent(agent), owner: agent.name, name: 'used' });
 		assert.deepEqual(run.values, [2742]);
-		assert.equal(run.taint.sensitive, false);
+		assert.equal(run.taint.labels.has('sensitive'), false);
 		assert.deepEqual([...run.taint.caps], ['secret/shares#total']);
 		assert.equal(runtime.readable(agent, run.taint), true);
 	});
@@ -294,7 +359,7 @@ describe('projections', () => {
 		await program('names', `import { names } from 'caps/secret/shares';\nexport default async () => names();`);
 		const run = await runtime.collect({ who: asAgent(agent), owner: agent.name, name: 'names' });
 		assert.deepEqual(run.values, [['photos', 'backups']]);
-		assert.equal(run.taint.sensitive, true);
+		assert.equal(run.taint.labels.has('sensitive'), true);
 	});
 
 	test('a projection of a stream gives one projected value per value', async () => {
@@ -345,7 +410,7 @@ describe('projections', () => {
 		await program('asked', `import shares from 'caps/secret/shares';\nexport default async () => (await shares()).shares.length;`);
 		const run = await runtime.collect({ who: asAgent(agent), owner: agent.name, name: 'asked' });
 		assert.deepEqual(run.values, [2]);
-		assert.equal(run.taint.sensitive, true);
+		assert.equal(run.taint.labels.has('sensitive'), true);
 	});
 });
 
@@ -377,7 +442,7 @@ describe('plain functions', () => {
 		const run = await runtime.collect({ who: asAgent(agent), owner: agent.name, name: 'count' });
 		assert.equal(run.ending.kind, 'complete');
 		assert.deepEqual(run.values, [2]);
-		assert.equal(run.taint.sensitive, true);
+		assert.equal(run.taint.labels.has('sensitive'), true);
 	});
 
 	test('a stream capability gives values to for await, and a generator program yields them', async () => {
@@ -532,7 +597,7 @@ describe('inferred kinds', () => {
 	async function shapeOf(name: string): Promise<boolean | undefined> {
 		let many: boolean | undefined;
 		const controller = new AbortController();
-		const run = runtime.run({ who: USER, owner: agent.name, name, signal: controller.signal, taint: { caps: new Set(), sensitive: false, declined: [] }, onStart: (shape) => (many = shape.many) });
+		const run = runtime.run({ who: USER, owner: agent.name, name, signal: controller.signal, taint: newTaint(), onStart: (shape) => (many = shape.many) });
 		await run.next();
 		controller.abort();
 		await run.return(undefined);
@@ -664,7 +729,7 @@ export default () => combineLatest({ tick: ticks(), quote: quotes() }).pipe(map(
 		await program('share-count', `import { from, map } from 'rxjs';\nimport shares from 'caps/secret/shares';\nexport default () => from(shares()).pipe(map((s) => s.shares.length));`);
 		const run = await runtime.collect({ who: asAgent(agent), owner: agent.name, name: 'share-count', maxValues: 5 });
 		assert.deepEqual(run.values, [2]);
-		assert.equal(run.taint.sensitive, true);
+		assert.equal(run.taint.labels.has('sensitive'), true);
 	});
 
 	test('an Observable exported as it is runs, and a view of it is typed by what it emits', async () => {

@@ -298,6 +298,8 @@ async function runTarget(runtime: Runtime, agent: Agent, name: string, input: un
 
   if (ending.kind === 'failed') {
     if (readable) {
+      // The error reaches the agent, and with it whatever the run held.
+      runtime.absorb(agent, run.taint);
       throw ending.error;
     }
     note(`${label(name)} failed`, errorMessage(ending.error));

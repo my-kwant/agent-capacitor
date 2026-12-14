@@ -34,7 +34,7 @@ const caps = await loadCaps(dirs.caps);
 if (capsSource.kind === 'demo') {
 	console.log(`No caps/ folder: using the eval's demo capabilities, on fixed data (${capsSource.dir}).`);
 }
-const { AJIT_BASE_URL, AJIT_API_KEY, AJIT_MODEL } = process.env;
+const { AJIT_BASE_URL, AJIT_API_KEY, AJIT_MODEL, AJIT_MODEL_LOCATION } = process.env;
 let model = scriptedModel();
 let modelDescription = 'scripted model (set AJIT_MODEL for a real one)';
 if (AJIT_MODEL) {
@@ -43,7 +43,10 @@ if (AJIT_MODEL) {
 	model = openaiModel(baseUrl, apiKey, AJIT_MODEL);
 	modelDescription = `model ${AJIT_MODEL}`;
 }
-const { terminal, shell } = createApp(caps, model);
+const { terminal, shell, runtime } = createApp(caps, model);
+// What an agent reads goes to its model. The scripted one runs here; a real
+// one counts as off the machine unless the user says it is local.
+runtime.model = AJIT_MODEL && AJIT_MODEL_LOCATION !== 'local' ? 'external' : 'local';
 
 const groupCount = new Set([...caps.values()].map((cap) => cap.group)).size;
 terminal.say(

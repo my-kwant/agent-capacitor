@@ -78,6 +78,14 @@ export type Definition<I extends Schema, O extends Schema, G extends Gives, P ex
 	/** Its input leaves the local network. Defaults to true, so a forgotten flag fails safe. */
 	external?: boolean;
 	/**
+	 * Its output is outside text (mail, news, web pages) that could carry
+	 * instructions: after an agent reads it, a change asks whatever policy
+	 * allows. Defaults to `external`, since what comes back from outside is
+	 * usually outside text; set it on a local capability that stores outside
+	 * text, or turn it off for one that returns only numbers.
+	 */
+	untrusted?: boolean;
+	/**
 	 * "always": every run asks the user first, whatever an agent's policy or
 	 * earlier answers say, as a destructive change does. For a capability
 	 * whose every use should be seen: unlocking a door, spending money.
@@ -108,7 +116,8 @@ export type Subscribable<T> = {
 export function capability<O extends Schema, G extends Gives, I extends Schema = z.ZodUndefined, P extends Record<string, Schema> = {}>(
 	definition: Definition<I, O, G, P>,
 ): Invokable<I, O, G, P> {
-	return { effect: 'none', sensitive: false, external: true, approval: 'policy', ...definition, projections: definition.projections ?? ({} as Projections<O, P>) };
+	const external = definition.external ?? true;
+	return { effect: 'none', sensitive: false, approval: 'policy', ...definition, external, untrusted: definition.untrusted ?? external, projections: definition.projections ?? ({} as Projections<O, P>) };
 }
 
 /** What `request` and `stream` take: a definition without `gives`, which they fill in. */
