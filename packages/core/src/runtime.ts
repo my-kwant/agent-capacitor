@@ -1,5 +1,6 @@
 import { Deadline } from './deadline.ts';
-import { SharedRuns, project, valuesOf } from './streams.ts';
+import { take, type Observable, type Subscription } from 'rxjs';
+import { SharedRuns, fromLater, fromRun, project } from './streams.ts';
 import { importSpecifiers } from './imports.ts';
 import type { Gives } from './define.ts';
 import { Programs } from './programs.ts';
@@ -112,13 +113,11 @@ export type RunTarget = {
 export type Invokable = {
 	/** What it gives and its schemas, when known before it opens: a capability's are, a program's aren't. */
 	shape?: Shape;
-	/** Starts a run. Every capability it calls is checked against the principal it was resolved for. */
+	/** A run, started when its values are subscribed to. Every capability it calls is checked against the principal it was resolved for. */
 	open(input: unknown, run: OpenOptions): Opened;
 };
 
 export type OpenOptions = {
-	/** Aborting it ends the run. */
-	signal: AbortSignal;
 	/** Collects what the output is derived from. */
 	taint: Taint;
 	/** Wraps every wait on the user. */
@@ -126,8 +125,8 @@ export type OpenOptions = {
 };
 
 export type Opened = {
-	/** The run's values. A run that fails throws from here. */
-	values: AsyncGenerator<unknown>;
+	/** The run's values. Subscribing starts the run, unsubscribing ends it, and a run that fails errors here. */
+	values: Observable<unknown>;
 	/** What it gives and its schemas, once it has started. A run that fails before then never says. */
 	started: Promise<Shape>;
 };
@@ -162,9 +161,6 @@ export type CollectResult = {
 	limit: number;
 };
 
-/** The reason a run's signal is aborted with when its time limit passes. */
-const TIME_LIMIT_PASSED = Symbol('time limit passed');
-
 /** Until a run says what it gives, it gets the limit for one value. */
 function startingLimitMs(limit: Limit): number {
 	if (typeof limit === 'number') {
@@ -185,20 +181,6 @@ function samplingMs(limit: Limit): number {
 	return limit.many;
 }
 
-/** A run stopped by its time limit isn't a failure: it gave what it had. */
-function endingAfterError(error: unknown, signal: AbortSignal): Ending {
-	if (signal.reason === TIME_LIMIT_PASSED) {
-		return { kind: 'timed-out' };
-	}
-	return { kind: 'failed', error };
-}
-
-function endingAfterStop(signal: AbortSignal): Ending {
-	if (signal.reason === TIME_LIMIT_PASSED) {
-		return { kind: 'timed-out' };
-	}
-	return { kind: 'complete' };
-}
 
 export class Runtime {
 	/** Agents by name. After changing one in place, set it again, so the store sees the change. */
@@ -346,7 +328,7 @@ export class Runtime {
 		const cap = this.capsFor(who).find((candidate) => candidate.name === capName);
 		const invokable: Invokable = {
 			open: (input, run) => {
-				const values = this.callCapability(who, target, input, run);
+				const values = this.openCapability(who, target, input, run);
 				return { values, started: invokable.shape ? Promise.resolve(invokable.shape) : NEVER_STARTED };
 			},
 		};
@@ -364,12 +346,22 @@ export class Runtime {
 			open: (input, run) => {
 				let started!: (shape: Shape) => void;
 				const shape = new Promise<Shape>((resolve) => (started = resolve));
-				return { values: this.runProgram(who, owner, name, input, run, started), started: shape };
+				const values = fromRun((signal) => this.runProgram(who, owner, name, input, run, signal, started));
+				return { values, started: shape };
 			},
 		};
 	}
 
-	private async *runProgram(who: Principal, owner: string, name: string, input: unknown, run: OpenOptions, started: (shape: Shape) => void): AsyncGenerator<unknown> {
+	/** The sandbox's edge: a program is pulled, one value at a time, since only JSON crosses into QuickJS. */
+	private async *runProgram(
+		who: Principal,
+		owner: string,
+		name: string,
+		input: unknown,
+		run: OpenOptions,
+		signal: AbortSignal,
+		started: (shape: Shape) => void,
+	): AsyncGenerator<unknown> {
 		const source = await this.programs.read(owner, name);
 		if (source === undefined) {
 			throw new Error(`There is no program "${name}". Write it with write_program first.`);
@@ -382,8 +374,8 @@ export class Runtime {
 			this.ui.log(principalName(who), `~/${name}.ts: ${text.slice(0, 500)}`);
 		};
 		const bundle = await this.programs.bundle(owner, name, this.caps);
-		const host = { open: async (target: string, capInput: unknown) => this.callCapability(who, target, capInput, run), log, started };
-		yield* runInSandbox(bundle, input, host, run.signal);
+		const host = { open: (target: string, capInput: unknown) => this.openCapability(who, target, capInput, run), log, started };
+		yield* runInSandbox(bundle, input, host, signal);
 	}
 
 	/**
@@ -393,8 +385,13 @@ export class Runtime {
 	 * Checks who may reach it, asks where policy or a flow rule says to, then
 	 * records what the run now holds.
 	 */
-	private async *callCapability(who: Principal, target: string, capInput: unknown, run: OpenOptions): AsyncGenerator<unknown> {
-		const { signal, taint } = run;
+	private openCapability(who: Principal, target: string, capInput: unknown, run: OpenOptions): Observable<unknown> {
+		return fromLater((signal) => this.admit(who, target, capInput, run, signal));
+	}
+
+	/** The gate's checks, in order. Resolves with the values once the call may start; rejects to refuse it. */
+	private async admit(who: Principal, target: string, capInput: unknown, run: OpenOptions, signal: AbortSignal): Promise<Observable<unknown>> {
+		const { taint } = run;
 		const hold = run.hold ?? withoutHolding;
 		const whoName = principalName(who);
 		const [capName = '', projectionName] = target.split('#');
@@ -419,8 +416,7 @@ export class Runtime {
 			if (cap.capability.sensitive) {
 				taint.labels.add('sensitive');
 			}
-			yield* valuesOf(shared, signal);
-			return;
+			return shared;
 		}
 
 		// A projection taints as itself: one marked not sensitive is readable even where its capability isn't.
@@ -436,7 +432,7 @@ export class Runtime {
 				report: (error: unknown) => this.ui.log(whoName, `caps/${target} failed: ${error instanceof Error ? error.message : String(error)}`),
 			}
 			: { kind: 'shown' as const };
-		yield* valuesOf(project(shared, projection, errors), signal);
+		return project(shared, projection, errors);
 	}
 
 	/**
@@ -662,66 +658,63 @@ export class Runtime {
 	}
 
 	/**
-	 * Runs a program until it has given `maxValues` values or its time limit
-	 * has passed, and says how it ended. Never throws.
+	 * Runs a program or capability until it has given `maxValues` values or
+	 * its time limit has passed, and says how it ended. Never throws.
 	 *
 	 * The flow:
-	 *   1. A Deadline starts with the limit for one value. Once the run has
-	 *      started and said it gives many, its first value switches it to the limit for many.
-	 *      Every wait on the user pauses it (`hold`).
-	 *   2. The loop pulls values, each pull raced against the abort, so a
-	 *      capability that ignores its signal can't hold the turn past the limit.
-	 *   3. Whatever happens, `finally` stops the deadline, aborts the run, and
-	 *      closes the iterator without waiting for it.
-	 *   4. The ending is read from where the loop left off and from the signal's
-	 *      abort reason, which says whether the time limit stopped it.
+	 *   1. It subscribes to the run's values, at most `maxValues` of them.
+	 *   2. A Deadline starts with the limit for one value. Once the run has
+	 *      started and said it gives many, its first value switches it to the
+	 *      limit for many. Every wait on the user pauses it (`hold`).
+	 *   3. Whichever comes first ends it: the values complete, the run fails,
+	 *      or the deadline passes. Ending unsubscribes, which aborts the run
+	 *      without waiting for it, so a capability that ignores its signal
+	 *      can't hold the turn past the limit.
 	 */
-	async collect(request: CollectRequest): Promise<CollectResult> {
+	collect(request: CollectRequest): Promise<CollectResult> {
 		const { maxValues = 10, limit = 4000 } = request;
-		const controller = new AbortController();
-		const signal = controller.signal;
 		const taint = newTaint();
 		const values: unknown[] = [];
-
-		const deadline = new Deadline(startingLimitMs(limit), () => {
-			controller.abort(TIME_LIMIT_PASSED);
-		});
-
 		let shape: Shape | undefined;
-		const onFirstValue = () => {
-			if (shape?.gives === 'many') {
-				deadline.leave(samplingMs(limit));
+
+		return new Promise((resolve) => {
+			let reading: Subscription | undefined;
+			let ended = false;
+			const end = (ending: Ending) => {
+				if (ended) {
+					return;
+				}
+				ended = true;
+				deadline.stop();
+				reading?.unsubscribe();
+				resolve({ values, gives: givesOf(shape, values, ending), taint, ending, schema: shape?.schema, limit: deadline.limitMs });
+			};
+			const deadline = new Deadline(startingLimitMs(limit), () => end({ kind: 'timed-out' }));
+
+			const opened = this.resolve(request.who, request.owner, request.name).open(request.input, {
+				taint,
+				hold: (waiting) => deadline.pauseWhile(waiting),
+			});
+			void opened.started.then((startedShape) => {
+				shape = startedShape;
+			});
+
+			deadline.start();
+			reading = opened.values.pipe(take(maxValues)).subscribe({
+				next: (value) => {
+					values.push(value);
+					if (values.length === 1 && shape?.gives === 'many') {
+						deadline.leave(samplingMs(limit));
+					}
+				},
+				error: (error: unknown) => end({ kind: 'failed', error }),
+				complete: () => end({ kind: 'complete' }),
+			});
+			// It may have ended while subscribing, before there was anything to unsubscribe.
+			if (ended) {
+				reading.unsubscribe();
 			}
-		};
-
-		const aborted = new Promise<'aborted'>((resolve) => {
-			signal.addEventListener('abort', () => resolve('aborted'), { once: true });
 		});
-
-		const opened = this.resolve(request.who, request.owner, request.name).open(request.input, {
-			signal,
-			taint,
-			hold: (waiting) => deadline.pauseWhile(waiting),
-		});
-		const iterator = opened.values;
-		void opened.started.then((startedShape) => {
-			shape = startedShape;
-		});
-
-		let ending: Ending;
-		deadline.start();
-		try {
-			ending = await pullValues(iterator, values, maxValues, aborted, signal, onFirstValue);
-		} catch (error) {
-			ending = endingAfterError(error, signal);
-		} finally {
-			deadline.stop();
-			controller.abort();
-			// Not awaited: it may be stuck in a capability. The abort tells that capability to stop.
-			iterator.return(undefined).catch(() => { });
-		}
-
-		return { values, gives: givesOf(shape, values, ending), taint, ending, schema: shape?.schema, limit: deadline.limitMs };
 	}
 }
 
@@ -743,30 +736,3 @@ function givesOf(shape: Shape | undefined, values: unknown[], ending: Ending): G
 	return 'one';
 }
 
-/** Pulls values into `values` until there are `maxValues`, the run ends, or it is aborted. */
-async function pullValues(
-	iterator: AsyncGenerator<unknown>,
-	values: unknown[],
-	maxValues: number,
-	aborted: Promise<'aborted'>,
-	signal: AbortSignal,
-	onFirstValue: () => void,
-): Promise<Ending> {
-	while (values.length < maxValues) {
-		const pending = iterator.next();
-		// If it loses the race, its later failure is nobody's to handle.
-		pending.catch(() => { });
-		const next = await Promise.race([pending, aborted]);
-		if (next === 'aborted') {
-			return endingAfterStop(signal);
-		}
-		if (next.done) {
-			return { kind: 'complete' };
-		}
-		values.push(next.value);
-		if (values.length === 1) {
-			onFirstValue();
-		}
-	}
-	return { kind: 'complete' };
-}

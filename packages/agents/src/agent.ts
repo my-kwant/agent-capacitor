@@ -1,4 +1,4 @@
-import { PROGRAM_NAME, asAgent, newTaint, type Agent, type Choice, type Runtime } from '@ajit/core';
+import { PROGRAM_NAME, asAgent, newTaint, type Observable, type Agent, type Choice, type Runtime } from '@ajit/core';
 import { stamped, systemClock, type Clock } from './clock.ts';
 import { systemPrompt } from './prompt.ts';
 import { DEFAULT_VIEWS, compileView, viewModules, type ViewSetup } from './views.ts';
@@ -16,7 +16,8 @@ export type Surface = {
   /** The agent's own question. Resolves with a choice's id, or the typed answer. */
   ask(who: string, question: string, choices: Choice[]): Promise<string>;
   /** Shows a compiled view fed by `values` until it ends or the user stops it. Returns the view's id. */
-  startView(who: string, title: string, html: string, values: (signal: AbortSignal) => AsyncIterable<unknown>): string;
+  /** Shows a view fed by `values`. The surface subscribes, which starts the run, and unsubscribes when the view is stopped. */
+  startView(who: string, title: string, html: string, values: Observable<unknown>): string;
 };
 
 /**
@@ -246,10 +247,8 @@ async function showView(runtime: Runtime, surface: Surface, agent: Agent, args: 
   // The view runs the program itself, with its own taint: nothing it shows comes back here.
   const input = args.input;
   const title = String(args.title ?? program);
-  const valuesFor = (signal: AbortSignal) => {
-    return source.open(input, { signal, taint: newTaint() }).values;
-  };
-  const id = surface.startView(agent.name, title, compiled.html, valuesFor);
+  const { values } = source.open(input, { taint: newTaint() });
+  const id = surface.startView(agent.name, title, compiled.html, values);
   return { ok: true, id };
 }
 

@@ -2,6 +2,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { parseArgs } from 'node:util';
+import { firstValueFrom, take, takeUntil, timer, toArray } from 'rxjs';
 import { DEFAULT_POLICY, Runtime, loadCaps, type Agent, type RuntimeUi } from '@ajit/core';
 import { converse, fixedClock, openaiModel, type Message, type Model, type Surface, type ViewSetup } from '@ajit/agents';
 import { scriptedModel } from '@ajit/server/demo';
@@ -129,19 +130,11 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 				(async () => {
 					// A few values, as a user would see in the first seconds: live
 					// sources keep their real pace, so three readings take about 4 s.
-					const controller = new AbortController();
-					const timer = setTimeout(() => controller.abort(), 6000);
-					const got: unknown[] = [];
+					let got: unknown[];
 					try {
-						for await (const value of values(controller.signal)) {
-							got.push(value);
-							if (got.length >= 3) break;
-						}
+						got = await firstValueFrom(values.pipe(take(3), takeUntil(timer(6000)), toArray()));
 					} catch (err) {
 						return { text: '', html: '', error: `its program failed: ${err instanceof Error ? err.message : String(err)}` };
-					} finally {
-						clearTimeout(timer);
-						controller.abort();
 					}
 					// A browser that fails is the view's failure, not the run's.
 					return render(html, got).catch((err): Rendered => ({ text: '', html: '', error: `could not render: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}` }));

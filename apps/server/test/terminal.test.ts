@@ -1,3 +1,4 @@
+import { EMPTY, Observable, concat, from, of } from 'rxjs';
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type { PageEvent } from '@ajit/protocol';
@@ -33,15 +34,31 @@ describe('terminal', () => {
 		const terminal = new Terminal();
 		let release!: () => void;
 		const held = new Promise<void>((resolve) => (release = resolve));
-		terminal.startView('a', 'ended', '<p>', async function* () { });
-		terminal.startView('a', 'live', '<p>', async function* () {
-			yield 1;
-			await held;
-		});
+		terminal.startView('a', 'ended', '<p>', EMPTY);
+		terminal.startView('a', 'live', '<p>', concat(of(1), from(held)));
 		await new Promise((resolve) => setTimeout(resolve, 10));
 		const titles = events(terminal).flatMap((e) => (e.kind === 'view' ? [e.title] : []));
 		assert.deepEqual(titles, ['live']);
 		release();
+	});
+
+	test('stopping a view unsubscribes from its values, which ends the run', () => {
+		const terminal = new Terminal();
+		const seen = events(terminal);
+		let running = false;
+		const values = new Observable<unknown>((subscriber) => {
+			running = true;
+			subscriber.next(1);
+			return () => {
+				running = false;
+			};
+		});
+		const id = terminal.startView('a', 'live', '<p>', values);
+		assert.equal(running, true);
+		terminal.live.get(id)!.stop();
+		assert.equal(running, false);
+		assert.equal(terminal.live.has(id), false);
+		assert.deepEqual(seen.filter((e) => e.kind === 'view-status'), [{ kind: 'view-status', id, status: 'done' }]);
 	});
 
 	test('output an agent read is marked and collapsed', () => {

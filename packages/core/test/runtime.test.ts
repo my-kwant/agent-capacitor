@@ -619,12 +619,10 @@ describe('inferred kinds', () => {
 		runtime.collect({ who: asAgent(agent), owner: agent.name, name: `caps/${name}`, maxValues, limit: 5000 });
 	/** What a run said it gives once it started, as the time limit hears it. */
 	async function startedAs(name: string): Promise<string> {
-		const controller = new AbortController();
-		const opened = runtime.resolve(USER, agent.name, name).open(undefined, { signal: controller.signal, taint: newTaint() });
-		await opened.values.next();
+		const opened = runtime.resolve(USER, agent.name, name).open(undefined, { taint: newTaint() });
+		const reading = opened.values.subscribe({ error: () => { } });
 		const shape = await opened.started;
-		controller.abort();
-		await opened.values.return(undefined);
+		reading.unsubscribe();
 		return shape.gives;
 	}
 

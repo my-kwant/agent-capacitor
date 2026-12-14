@@ -1,5 +1,7 @@
 import variant from '@jitl/quickjs-wasmfile-release-sync';
+import type { Observable } from 'rxjs';
 import type { Gives } from '../define.ts';
+import { Inbox } from './inbox.ts';
 import {
 	DefaultIntrinsics,
 	newQuickJSWASMModuleFromVariant,
@@ -31,8 +33,8 @@ const SLICE_MS = 2_000;
 const MEMORY_BYTES = 128 * 1024 * 1024;
 
 export type Host = {
-	/** Starts a capability for the program. Throws to refuse it. */
-	open(name: string, input: unknown): Promise<AsyncIterator<unknown>>;
+	/** A capability's values for the program. Subscribing starts it; one that is refused fails when subscribed. */
+	open(name: string, input: unknown): Observable<unknown>;
 	/** Where the program's console output goes: the user's screen, never the agent. */
 	log(text: string): void;
 	/** Told once the program starts: what it gives, and the schemas it declares. */
@@ -89,7 +91,8 @@ export async function* runInSandbox(bundle: string, input: unknown, host: Host, 
 	runtime.setInterruptHandler(() => Date.now() > sliceEndsAt);
 	const ctx = runtime.newContext({ intrinsics: DefaultIntrinsics });
 
-	const iterators = new Map<number, AsyncIterator<unknown>>();
+	/** What each open capability has given and the program hasn't yet read. */
+	const inboxes = new Map<number, Inbox>();
 	const deferreds = new Set<QuickJSDeferredPromise>();
 	let nextId = 1;
 	let health: SandboxHealth = { kind: 'running' };
@@ -163,19 +166,19 @@ export async function* runInSandbox(bundle: string, input: unknown, host: Host, 
 		const name = ctx.getString(nameHandle);
 		const input = JSON.parse(ctx.getString(inputHandle));
 		return promise(async () => {
-			const iterator = await host.open(name, input);
 			const id = nextId++;
-			iterators.set(id, iterator);
+			// Subscribes now: the capability starts when the program opens it.
+			inboxes.set(id, new Inbox(host.open(name, input), name));
 			return ctx.newNumber(id);
 		});
 	});
 	define('next', (idHandle) => {
-		const iterator = iterators.get(ctx.getNumber(idHandle));
+		const inbox = inboxes.get(ctx.getNumber(idHandle));
 		return promise(async () => {
-			if (!iterator) {
+			if (!inbox) {
 				throw new Error('That capability is closed.');
 			}
-			const result = await iterator.next();
+			const result = await inbox.take();
 			if (result.done) {
 				return ctx.null;
 			}
@@ -184,8 +187,8 @@ export async function* runInSandbox(bundle: string, input: unknown, host: Host, 
 	});
 	define('close', (idHandle) => {
 		const id = ctx.getNumber(idHandle);
-		void iterators.get(id)?.return?.();
-		iterators.delete(id);
+		inboxes.get(id)?.close();
+		inboxes.delete(id);
 		return undefined;
 	});
 	define('sleep', (msHandle) => {
@@ -293,10 +296,10 @@ export async function* runInSandbox(bundle: string, input: unknown, host: Host, 
 				handle.dispose();
 			}
 		}
-		for (const iterator of iterators.values()) {
-			void iterator.return?.();
+		for (const inbox of inboxes.values()) {
+			inbox.close();
 		}
-		iterators.clear();
+		inboxes.clear();
 		for (const deferred of deferreds) {
 			deferred.dispose();
 		}

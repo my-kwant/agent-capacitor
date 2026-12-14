@@ -1,34 +1,63 @@
-import { Observable, ReplaySubject, catchError, finalize, map, share, throwError } from 'rxjs';
+import { Observable, ReplaySubject, catchError, finalize, map, share, throwError, type Subscription } from 'rxjs';
 import type { Capability } from './define.ts';
 import type { CatalogueEntry } from './registry.ts';
 import { invoke } from './invoke.ts';
 
-export { valuesOf } from './invoke.ts';
-
-// Capabilities as Observables, on the host only: the sandbox bundles invoke.ts
-// and never sees RxJS.
+// Streams on the host are Observables, from a capability's run to the sink
+// that reads it. The sandbox bundles invoke.ts and never sees this file.
 //
 // The flow:
-//   1. `observe` wraps `invoke` in a cold Observable: each subscriber starts
-//      its own run, and unsubscribing aborts it.
+//   1. `fromRun` wraps something that runs with a signal (a capability's
+//      `run`, a program in the sandbox) in a cold Observable: each subscriber
+//      starts its own run, and unsubscribing aborts it. This is the one place
+//      an async iterable becomes an Observable.
 //   2. `SharedRuns` hands out one shared run per capability and input, for
 //      capabilities that change nothing. Three agents watching the same
 //      telemetry cause one poll; the last to leave stops it.
-//   3. `valuesOf` (in invoke.ts) turns it back into the async iterable the
-//      runtime and the sandbox consume, unsubscribing when its signal aborts.
+//   3. Sinks subscribe: `collect`, a view, and the Inbox that feeds a program
+//      in the sandbox (sandbox/inbox.ts), the one place an Observable is pulled.
 
-/** Runs `capability` once per subscriber. Unsubscribing aborts the run. */
-export function observe(capability: Capability, input: unknown): Observable<unknown> {
+/** A cold Observable over `run`: each subscriber starts one, and unsubscribing aborts its signal. */
+export function fromRun(run: (signal: AbortSignal) => AsyncIterable<unknown>): Observable<unknown> {
 	return new Observable<unknown>((subscriber) => {
 		const controller = new AbortController();
 		const pump = async () => {
-			for await (const value of invoke(capability, input, controller.signal)) {
+			for await (const value of run(controller.signal)) {
 				subscriber.next(value);
 			}
 			subscriber.complete();
 		};
 		pump().catch((error: unknown) => subscriber.error(error));
 		return () => controller.abort();
+	});
+}
+
+/** Runs `capability` once per subscriber. Unsubscribing aborts the run. */
+export function observe(capability: Capability, input: unknown): Observable<unknown> {
+	return fromRun((signal) => invoke(capability, input, signal));
+}
+
+/**
+ * An Observable that isn't known until something has been waited for, such
+ * as the user's answer. `signal` aborts when the subscriber leaves, whether
+ * it is still waiting or already reading.
+ */
+export function fromLater(later: (signal: AbortSignal) => Promise<Observable<unknown>>): Observable<unknown> {
+	return new Observable<unknown>((subscriber) => {
+		const controller = new AbortController();
+		let reading: Subscription | undefined;
+		later(controller.signal).then(
+			(values) => {
+				if (!controller.signal.aborted) {
+					reading = values.subscribe(subscriber);
+				}
+			},
+			(error: unknown) => subscriber.error(error),
+		);
+		return () => {
+			controller.abort();
+			reading?.unsubscribe();
+		};
 	});
 }
 

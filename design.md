@@ -149,7 +149,7 @@ What a sink consumes. The runtime resolves a name for a principal,
 ```ts
 type Invokable = {
   shape?: { gives: 'one' | 'many' | 'none'; schema?: string };
-  open(input, { signal, taint, hold? }): { values; started };
+  open(input, { taint, hold? }): { values: Observable<unknown>; started };
 };
 ```
 
@@ -157,6 +157,10 @@ type Invokable = {
   program. The sinks today are an agent's `run_program` (through `collect`),
   a view, and the user's `/run`; a trigger would be one more, and so would
   a notification.
+- `values` is an Observable, the host's one stream type. Subscribing starts
+  the run and unsubscribing ends it, so a sink needs no signal of its own.
+  Only a program in the sandbox pulls, through a queue bounded at 1024
+  values: a stream that outruns its reader is stopped and the read fails.
 - Authority is fixed when it is resolved: every capability the run calls is
   checked against that principal, through one gate.
 - Labels are not on the handle. They reach the sink through the `taint` each
