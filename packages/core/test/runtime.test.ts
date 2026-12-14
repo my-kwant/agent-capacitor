@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { invoke } from '../src/invoke.ts';
+import { outsideFiles } from '../src/imports.ts';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { DEFAULT_POLICY, HEADLESS, ROOT, Runtime, newTaint, bundleProgram, checkView, configure, loadCaps, saveProgram, type Agent, type Approval, type Capability, type CollectResult } from '../src/index.ts';
 
@@ -181,6 +182,43 @@ describe('imports', () => {
 		await writeFile(join(home, 'escape.ts'), `import pkg from '../../../package.json';\nexport default async () => pkg;`);
 		await assert.rejects(bundleProgram(agent.name, 'escape', caps), /can import only/);
 	});
+
+	// Each of these would have the typecheck read a file the agent may not, and its errors describe it.
+	const outside = join(CAPS, 'secret', 'shares.ts');
+	const reaches: [string, string][] = [
+		['a type-only import', `import type shares from ${JSON.stringify(outside)};\nexport default async () => 1;`],
+		['an import type', `type Shares = typeof import(${JSON.stringify(outside)});\nexport default async () => 1;`],
+		['an import behind a comment', `import shares from /* c */ ${JSON.stringify(outside)};\nexport default async () => 1;`],
+		['a reference line', `/// <reference path=${JSON.stringify(outside)} />\nexport default async () => 1;`],
+		['a stub of a group through its folder', `import type shares from './.caps/secret/shares';\nexport default async () => 1;`],
+		['a relative path out of the home', `import type x from '../other-agent/thing';\nexport default async () => 1;`],
+	];
+	for (const [what, source] of reaches) {
+		test(`saving refuses ${what}, and writes nothing`, async () => {
+			const result = await saveProgram(agent.name, agent.groups, 'reach', source);
+			assert.equal(result.ok, false);
+			assert.doesNotMatch(result.ok ? '' : result.errors, /usedGB|photos/, 'nothing of the file reaches the agent');
+			await assert.rejects(readFile(join(HOMES, agent.name, 'reach.ts')), 'the source was not written');
+		});
+	}
+
+	test('a view may import only React and its libraries', async () => {
+		const result = await checkView(agent.name, agent.groups, 'caps/secret/shares', `import type s from ${JSON.stringify(outside)};\nexport default function V() { return <div />; }`);
+		assert.equal(result.ok, false);
+		assert.match(result.ok ? '' : result.errors, /Views may only import "react"/);
+	});
+
+	test('if the typecheck reads a file outside anyway, its errors are withheld', () => {
+		const home = '/homes/tester';
+		const readable = { home, groups: ['secret'], caps: '/caps', files: ['/core/define.ts'] };
+		const listed = ['/homes/tester/p.ts', '/homes/tester/.caps/secret/shares.d.ts', '/caps/secret/shares.ts', '/core/define.ts', '/x/node_modules/zod/index.d.ts'];
+		assert.deepEqual(outsideFiles(listed, readable), []);
+		assert.deepEqual(outsideFiles([...listed, '/homes/tester/.caps/act/restart.d.ts', '/homes/other/p.ts', '/etc/x.ts'], readable), [
+			'/homes/tester/.caps/act/restart.d.ts',
+			'/homes/other/p.ts',
+			'/etc/x.ts',
+		]);
+	});
 });
 
 describe('projections', () => {
@@ -232,33 +270,21 @@ describe('projections', () => {
 		assert.ok(logged.some((line) => line.includes('LEAK photos')), 'the user still sees the real error');
 	});
 
-	test('with read-sensitive denied, a program the agent reads may not import the capability, and is told what it may import', async () => {
+	test('with read-sensitive denied, a program over the capability runs, is not readable, and the projections it may read are named', async () => {
 		agent.policy.readSensitive = 'deny';
-		await program('raw', `import shares from 'caps/secret/shares';\nexport default async () => shares();`);
+		await program('raw', `import shares from 'caps/secret/shares';\nexport default async () => (await shares()).shares.length;`);
 		const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'raw' });
-		const error = String(failureOf(run));
-		assert.match(error, /may not read caps\/secret\/shares/);
-		assert.match(error, /import \{ total, broken \} from 'caps\/secret\/shares'/);
-		assert.equal(run.taint.caps.size, 0, 'nothing ran');
+		assert.deepEqual(run.values, [2]);
+		assert.equal(runtime.readable(agent.name, run.taint), false);
+		assert.deepEqual(await runtime.readableInstead(agent.name, agent.name, 'raw'), [`import { total, broken } from 'caps/secret/shares';`]);
 	});
 
-	test('with read-sensitive denied, a sensitive projection is refused too', async () => {
-		agent.policy.readSensitive = 'deny';
-		await program('raw-names', `import { names } from 'caps/secret/shares';\nexport default async () => names();`);
-		const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'raw-names' });
-		assert.match(String(failureOf(run)), /may not read the projection names/);
-	});
-
-	test('with read-sensitive denied, the same program still runs for the user, as a view does', async () => {
-		agent.policy.readSensitive = 'deny';
-		await program('for-view', `import shares from 'caps/secret/shares';\nexport default async () => (await shares()).shares.length;`);
-		const taint = newTaint();
-		const values: unknown[] = [];
-		for await (const value of runtime.run({ who: agent.name, owner: agent.name, name: 'for-view', signal: new AbortController().signal, taint })) {
-			values.push(value);
-		}
-		assert.deepEqual(values, [2]);
-		assert.equal(taint.sensitive, true);
+	test('the projections it may read are found through the programs it imports, and for a capability run directly', async () => {
+		await program('inner', `import { names } from 'caps/secret/shares';\nexport default async () => names();`);
+		await program('outer', `import inner from './inner';\nexport default async () => inner();`);
+		assert.deepEqual(await runtime.readableInstead(agent.name, agent.name, 'outer'), [`import { total, broken } from 'caps/secret/shares';`]);
+		assert.deepEqual(await runtime.readableInstead(agent.name, agent.name, 'caps/secret/shares'), [`import { total, broken } from 'caps/secret/shares';`]);
+		assert.deepEqual(await runtime.readableInstead(agent.name, agent.name, 'caps/act/restart'), []);
 	});
 
 	test('when read-sensitive asks, the capability may be imported: the user is asked about reading it', async () => {

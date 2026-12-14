@@ -197,10 +197,9 @@ export default request({
   private, and the runtime trusts it: the run is tainted by the projection,
   not by the capability. An error from such a projection reaches only you,
   since it could carry the private values.
-- With `readSensitive: deny`, a program whose output comes back to the agent
-  can't import a sensitive capability or projection: it fails to build and
-  names the projections it may import instead. Views, and programs run for
-  them, still can, because only you see their output.
+- A program over a sensitive capability still runs under `readSensitive:
+  deny`, and its output is withheld from the agent as any other. The withheld
+  result names the projections of what it imports that the agent may read.
 
 ## Evals
 

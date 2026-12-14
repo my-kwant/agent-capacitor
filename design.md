@@ -867,21 +867,13 @@ A capability can name narrower views of its output. Each has its own
   sensitive, or not readable by this agent; a `deny` agent is told it can't
   read the raw capability and pointed to `show_view` or a projection.
 
-**Imports follow `readSensitive: deny`.** A run whose output comes back to
-the agent (`collect`, `audience: 'agent'`) may not import a sensitive
-capability or projection when the agent's rule is `deny`: the bundle leaves
-that export out, and the build fails with a message naming the projections
-it may import instead. Decided limits:
-
-- Only `deny`. With `ask` the user may still say yes, so the import works and
-  the read is asked about as before.
-- Only runs the agent reads. Views, and programs run for them
-  (`audience: 'user'`), keep raw access: showing the user data the agent
-  can't read is what they are for.
-- At build, not at save. A saved program may later feed either, and the
-  policy may change in between.
-- A usability check, not the guard: taint still withholds anything sensitive
-  whatever a program imported.
+**A withheld run names what may be read instead.** When a run is withheld,
+the agent is told which projections of the capabilities it imports it may
+read, as import lines. They come from the program's source and the programs
+it imports, never from what the run touched, so the result is the same
+however the run went (finding 2). (Decided 2026-12-14, replacing a refusal
+at build time under `readSensitive: deny`, which threaded policy through
+bundling and depended on who would read the run: finding 8.)
 
 Not done: running a projection directly with `run_program`.
 

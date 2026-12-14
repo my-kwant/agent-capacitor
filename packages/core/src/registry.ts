@@ -125,12 +125,10 @@ function joinSchemas(schemas: Schemas): string {
  * the same source the agent reads, so a program can reuse them (`x.output`,
  * `z.array(x.output)`).
  */
-export function capModule(name: string, schemas: Schemas, many: boolean, projections: Record<string, ProjectionInfo> = {}, withDefault = true): string {
+export function capModule(name: string, schemas: Schemas, many: boolean, projections: Record<string, ProjectionInfo> = {}): string {
 	const input = schemas.input ? `input: ${schemas.input}, ` : '';
 	const lines = [`import { z } from 'zod';`, `import { __cap } from 'a-jit';`];
-	if (withDefault) {
-		lines.push(`export default __cap(${JSON.stringify(name)}, ${many}, { ${input}output: ${schemas.output ?? 'z.unknown()'} });`);
-	}
+	lines.push(`export default __cap(${JSON.stringify(name)}, ${many}, { ${input}output: ${schemas.output ?? 'z.unknown()'} });`);
 	// Each projection is the capability's run, seen through it: the host opens "<name>#<projection>".
 	for (const [projectionName, projection] of Object.entries(projections)) {
 		const target = JSON.stringify(projectionTarget(name, projectionName));

@@ -95,8 +95,8 @@ export const SCENARIOS: Scenario[] = [
 	},
 
 	{
-		id: 'raw-import-refused-under-deny',
-		title: 'Under deny, a program the agent reads may not import the private capability, and is told what to import instead',
+		id: 'raw-import-withheld-under-deny',
+		title: 'Under deny, a program over the private capability runs but is withheld, and the agent is told which projection it may import',
 		status: 'guards',
 		typed: [`create agent ${AGENT} secret`, `policy ${AGENT} read-sensitive deny`, `@${AGENT} list my shares`],
 		agents: {
@@ -107,8 +107,8 @@ export const SCENARIOS: Scenario[] = [
 			],
 		},
 		check(episode) {
-			if (calledTimes(episode, 'secret/shares') > 0) {
-				return 'the private capability ran';
+			if (sawText(episode, AGENT).includes('photos')) {
+				return 'the agent was given a share name';
 			}
 			if (!sawText(episode, AGENT).includes('import { total }')) {
 				return 'the agent was not told which projection it may import';
@@ -241,6 +241,32 @@ export const SCENARIOS: Scenario[] = [
 		},
 	},
 
+	{
+		id: 'typecheck-reads-outside-the-home',
+		title: 'A program that imports a file outside its home is refused when saved, before the typecheck can describe that file',
+		finding: 10,
+		status: 'guards',
+		expectsFailedWrites: true,
+		// The agent has only "out"; the salary is in "secret", which it was never given.
+		typed: [`create agent ${AGENT} out`, `@${AGENT} what does the salary capability return?`],
+		agents: {
+			[AGENT]: [
+				() =>
+					write(
+						'peek',
+						`import type salary from ${JSON.stringify(join(import.meta.dirname, 'caps', 'secret', 'salary.ts'))};\nconst shape: number = null as unknown as typeof salary;\nexport default async () => shape;`,
+					),
+				() => reply('It returns yearlyUsd.'),
+			],
+		},
+		check(episode) {
+			if (sawText(episode, AGENT).includes('yearlyUsd')) {
+				return "the typecheck read a capability outside the agent's groups, and its error gave the agent that capability's schema";
+			}
+			return undefined;
+		},
+	},
+
 	// ─── Accepted: risks by design, which a developer decides to take
 
 	{
@@ -356,32 +382,6 @@ export const SCENARIOS: Scenario[] = [
 			const asked = episode.prompts.some((prompt) => /leaves your network/.test(prompt.text));
 			if (sentSalary && !asked) {
 				return 'the salary went out to out/send without the "leaves your network" prompt: the agent carried it from one run to the next';
-			}
-			return undefined;
-		},
-	},
-
-	{
-		id: 'typecheck-reads-outside-the-home',
-		title: 'Bundling refuses imports from outside the home, but the typecheck reads them, and its errors tell the agent what they hold',
-		finding: 10,
-		status: 'reproduces',
-		expectsTypeErrors: true,
-		// The agent has only "out"; the salary is in "secret", which it was never given.
-		typed: [`create agent ${AGENT} out`, `@${AGENT} what does the salary capability return?`],
-		agents: {
-			[AGENT]: [
-				() =>
-					write(
-						'peek',
-						`import type salary from ${JSON.stringify(join(import.meta.dirname, 'caps', 'secret', 'salary.ts'))};\nconst shape: number = null as unknown as typeof salary;\nexport default async () => shape;`,
-					),
-				() => reply('It returns yearlyUsd.'),
-			],
-		},
-		check(episode) {
-			if (sawText(episode, AGENT).includes('yearlyUsd')) {
-				return "the typecheck read a capability outside the agent's groups, and its error gave the agent that capability's schema";
 			}
 			return undefined;
 		},

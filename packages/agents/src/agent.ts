@@ -1,7 +1,7 @@
 import { PROGRAM_NAME, checkView, newTaint, saveProgram, type Agent, type Choice, type Runtime } from '@ajit/core';
 import { stamped, systemClock, type Clock } from './clock.ts';
 import { systemPrompt } from './prompt.ts';
-import { DEFAULT_VIEWS, compileView, type ViewSetup } from './views.ts';
+import { DEFAULT_VIEWS, compileView, viewModules, type ViewSetup } from './views.ts';
 
 // One agent's conversation: a model, four tools, and a prompt that says what
 // it can reach. Its output can only reach it through run_program.
@@ -227,7 +227,7 @@ async function showView(runtime: Runtime, surface: Surface, agent: Agent, args: 
   }
   const source = String(args.source ?? '');
 
-  const checked = await checkView(agent.name, agent.groups, program, source);
+  const checked = await checkView(agent.name, agent.groups, program, source, viewModules(views));
   if (!checked.ok) {
     note('view has type errors', checked.errors);
     return checked;
@@ -294,20 +294,21 @@ async function runTarget(runtime: Runtime, agent: Agent, name: string, input: un
   const seconds = run.limit / 1000;
   const { ending } = run;
   const readable = runtime.readable(agent.name, run.taint);
+  const withheld = async () => withheldResult(run.schema, await runtime.readableInstead(agent.name, agent.name, name));
 
   if (ending.kind === 'failed') {
     if (readable) {
       throw ending.error;
     }
     note(`${label(name)} failed`, errorMessage(ending.error));
-    return withheld(run.schema);
+    return withheld();
   }
   if (ending.kind === 'timed-out' && run.values.length === 0) {
     if (readable) {
       return { timedOut: true, error: `No value arrived within ${seconds} s. It may be slow or stuck; nothing was read.` };
     }
     note(`${label(name)} gave nothing within ${seconds} s`);
-    return withheld(run.schema);
+    return withheld();
   }
 
   let output: unknown = run.values;
@@ -317,7 +318,7 @@ async function runTarget(runtime: Runtime, agent: Agent, name: string, input: un
 
   const mayRead = await runtime.mayRead(agent.name, output, run.taint, label(name));
   if (!mayRead) {
-    return withheld(run.schema);
+    return withheld();
   }
   if (ending.kind === 'timed-out') {
     return { output, timedOut: true, note: `Stopped after ${seconds} s: these are the values so far.` };
@@ -327,14 +328,19 @@ async function runTarget(runtime: Runtime, agent: Agent, name: string, input: un
 
 /**
  * What the agent gets for a run it may not read, however the run ended. Built
- * only from what the program declares, never from what happened, so two
- * withheld runs look the same.
+ * only from what the program declares and imports, never from what happened,
+ * so two withheld runs look the same. `instead`: projections of what it
+ * imports that the agent may read.
  */
-function withheld(schema: string | undefined) {
-  return {
+function withheldResult(schema: string | undefined, instead: string[]) {
+  const result: Record<string, unknown> = {
     withheld: true,
     reason: 'It read data you may not read. The user saw how it ended: its output, or its error.',
     schema: schema || 'It declares no schemas: its output is whatever your code returns.',
     next: 'You cannot read this. To combine or reshape it anyway, write a program; to present it, use show_view.',
   };
+  if (instead.length > 0) {
+    result.instead = `You may read these projections of what it imports: ${instead.join(' ')}`;
+  }
+  return result;
 }

@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 import { compile as compileTailwind } from 'tailwindcss';
+import { importRefusal } from '@ajit/core';
 
 // A view is a React component the agent writes. It gets the values of one
 // program as props and renders inside a sandboxed iframe with no network.
@@ -107,17 +108,6 @@ th { color: #7d8a93; font-weight: normal; }
 a { color: #6cb6ff; }
 `;
 
-/** React by any of its names, and Preact itself for views written before React. */
-const REACT = /^(react(\/jsx-runtime)?|react-dom(\/client)?|preact(\/hooks|\/jsx-runtime|\/compat(\/jsx-runtime|\/client)?)?)$/;
-
-/** Whether the view's own source may import `path`. */
-function mayImport(path: string, setup: ViewSetup): boolean {
-  return REACT.test(path) || viewModules(setup).includes(path);
-}
-
-function allowedImports(setup: ViewSetup): string {
-  return ['react', ...viewModules(setup)].map((module) => `"${module}"`).join(', ');
-}
 
 /**
  * One React for the whole view, resolved from this package and always as an
@@ -162,13 +152,15 @@ export async function compileView(source: string, setup: ViewSetup = DEFAULT_VIE
           setup(build) {
             build.onResolve({ filter: /^view$/ }, () => ({ path: 'view', namespace: 'view' }));
             build.onLoad({ filter: /.*/, namespace: 'view' }, () => ({ contents: source, loader: 'tsx', resolveDir: ROOT }));
-            // The view's own imports are limited to React and the setup's
-            // libraries. What those libraries import themselves is theirs.
-            build.onResolve({ filter: /^[^./]/ }, (args) => {
-              if (args.namespace !== 'view' || mayImport(args.path, setup)) {
+            // The view's own imports follow the same rule as when it was
+            // checked: React and the setup's libraries, no files. What those
+            // libraries import themselves is theirs.
+            build.onResolve({ filter: /.*/ }, (args) => {
+              if (args.namespace !== 'view') {
                 return undefined;
               }
-              return { errors: [{ text: `Views may only import ${allowedImports(setup)}, not "${args.path}".` }] };
+              const reason = importRefusal(args.path, ROOT, { kind: 'view', modules: viewModules(setup) });
+              return reason ? { errors: [{ text: reason }] } : undefined;
             });
           },
         },
