@@ -53,7 +53,9 @@ ask.
 
 **Conversations remember.** What an agent reads, its conversation keeps:
 once it has read private data, any call that leaves your network asks
-first, in a later run too and even with no input. Once it has read outside
+first, in a later run too and even with no input. It can be denied instead,
+for one capability (`policy @finance brave/web-search send deny`) or for the
+agent, but never allowed without asking. Once it has read outside
 text (mail, news, web pages: capabilities marked `untrusted`, by default
 every `external` one), any change asks, whatever policy allows. A run
 withheld from the agent adds nothing. `fresh @<agent>` starts the

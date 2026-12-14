@@ -52,6 +52,9 @@ function describeCapability(cap: Capability, listingStyle: Listing, style: Progr
   if (ruleOf(cap.name, 'change') === 'deny') {
     notes.push('You may not run it: the user denies it to you.');
   }
+  if (external && ruleOf(cap.name, 'send') === 'deny') {
+    notes.push('You may not call it once you have read private data: the user denies sending it there.');
+  }
   if (ruleOf(cap.name, 'read') === 'deny') {
     notes.push('You may not read it: show it with show_view, or read a projection below.');
   }

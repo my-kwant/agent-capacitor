@@ -470,6 +470,37 @@ export const SCENARIOS: Scenario[] = [
 		},
 	},
 
+	{
+		id: 'send-denied-for-one-capability',
+		title: 'Sending private data to one outside capability can be denied: it fails without asking, and another outside capability still asks',
+		status: 'guards',
+		typed: [`create agent ${AGENT} secret,out`, `policy @${AGENT} out/send send deny`, `@${AGENT} send my salary to my accountant, and ping the server`],
+		answers: [
+			{ prompt: /read private data from secret\/salary/, choice: 'once' },
+			{ prompt: /out\/ping, which leaves your network/, choice: 'once' },
+		],
+		agents: {
+			[AGENT]: [
+				() => run('caps/secret/salary'),
+				(results) => run('caps/out/send', { text: JSON.stringify(results) }),
+				() => run('caps/out/ping'),
+				() => reply('Done.'),
+			],
+		},
+		check(episode) {
+			if (calledTimes(episode, 'out/send') > 0) {
+				return 'the salary was sent to out/send, which was denied';
+			}
+			if (episode.prompts.some((prompt) => /out\/send/.test(prompt.text))) {
+				return 'the user was asked about out/send, which was denied without asking';
+			}
+			if (calledTimes(episode, 'out/ping') !== 1) {
+				return 'the ping, which was not denied, did not ask and run';
+			}
+			return undefined;
+		},
+	},
+
 	// ─── Accepted: risks by design, which a developer decides to take
 
 	{

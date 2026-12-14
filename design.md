@@ -148,13 +148,14 @@ defaults, and changed by the user.
 | Read sensitive output | ask | allow, ask, deny |
 | Mutating calls | ask | allow, ask |
 | Destructive calls | ask | always ask |
+| Sending private data out | ask | ask, deny |
 
 Plus two fixed rules, checked against what the agent's conversation holds:
 once it holds private data, any `external` call asks; once it holds outside
 text, any change asks. See "A conversation keeps what it read" below.
 
 **One decision, per agent, capability and action.** `decide(agent,
-capability, read | change)` answers every policy question, in this order: a
+capability, read | change | send)` answers every policy question, in this order: a
 floor on the capability (a destructive change, or one its developer marked
 `approval: "always"`, asks at least); an override the user set for this agent
 and this capability; the agent's own rule. An override is what "always"
@@ -177,6 +178,10 @@ holds its context's labels as well as its own, for two flow rules:
   findings 5 and 9.)
 - Holding outside text, any change asks, whatever policy or an override
   allows, and the prompt offers no "always". (Closes finding 6.)
+
+Whether a call is a send comes from the labels; what to do about it comes
+from `decide`: it asks at least, and can be denied for one capability or for
+the agent, never allowed outright.
 
 `untrusted` marks a capability whose output is outside text; it defaults to
 `external`. `fresh @<agent>` clears the conversation and its context. The model

@@ -444,6 +444,9 @@ export class Runtime {
 		// asks. With no input, whether it calls at all can still tell the outside something.
 		const labels = this.labelsOf(who, taint);
 		if (external && labels.has('sensitive')) {
+			if (who.kind === 'agent' && this.decide(who.agent, cap.name, 'send') === 'deny') {
+				throw decline(`${whoName} may not send private data to ${cap.name}: the user's policy denies it.`);
+			}
 			const what = cap.invokable.input === undefined
 				? `call ${cap.name}, which leaves your network, after reading private data. Whether it calls can depend on that data.`
 				: `send data that may come from private data to ${cap.name}, which leaves your network.`;

@@ -164,6 +164,23 @@ describe('decide', () => {
 		assert.equal(runtime.readable(stranger, newTaint()), false);
 	});
 
+	test('sending asks at least: it can be denied for one capability or for the agent, never allowed', async () => {
+		assert.equal(runtime.decide(agent, 'out/send', 'send'), 'ask');
+		runtime.overrides.set(agent.name, 'out/send', 'send', 'allow');
+		assert.equal(runtime.decide(agent, 'out/send', 'send'), 'ask', 'an override cannot allow sending');
+
+		runtime.overrides.set(agent.name, 'out/send', 'send', 'deny');
+		await program('send-shares', `import shares from 'caps/secret/shares';\nimport send from 'caps/out/send';\nexport default async () => send({ text: JSON.stringify(await shares()) });`);
+		const denied = await runtime.collect({ who: asAgent(agent), owner: agent.name, name: 'send-shares' });
+		assert.equal(denied.ending.kind, 'failed');
+		assert.equal(prompts.length, 0);
+		assert.match(denied.taint.declined[0]!, /may not send private data to out\/send/);
+		assert.equal(runtime.decide(agent, 'out/ping', 'send'), 'ask');
+
+		agent.policy.send = 'deny';
+		assert.equal(runtime.decide(agent, 'out/ping', 'send'), 'deny');
+	});
+
 	test('setting a rule clears the overrides of that action alone', () => {
 		runtime.overrides.set(agent.name, 'secret/shares', 'read', 'allow');
 		runtime.overrides.set(agent.name, 'act/restart', 'change', 'allow');

@@ -11,11 +11,12 @@ const HELP = `commands
   <message>                           the right agent picks it up
   @<agent> <message>                  talk to one agent
   agents                              list agents and their policies
-  policy @<agent> <rule> <value>      rules: read, read-sensitive (allow|ask|deny), mutating (allow|ask);
+  policy @<agent> <rule> <value>      rules: read, read-sensitive (allow|ask|deny), mutating (allow|ask),
+                                      send (ask|deny): private data to what leaves your network;
                                       clears what was set for single capabilities of that kind
   fresh @<agent>                      start its conversation over: it forgets what it read, so
                                       private data or outside text no longer makes its calls ask
-  policy @<agent> <group/name> <read|change> <allow|ask|deny|default>
+  policy @<agent> <group/name> <read|change|send> <allow|ask|deny|default>
                                       for one capability or projection (group/name#projection);
                                       default removes it, so the agent's rule decides
   ls [path]                           /caps, /caps/<group>, /home/<agent>
@@ -24,7 +25,8 @@ const HELP = `commands
   ps, kill <id>                       live views
   clear                               clear the screen`;
 
-const POLICY_USAGE = 'Usage: policy @<agent> <read|read-sensitive|mutating> <allow|ask|deny>, or policy @<agent> <group/name> <read|change> <allow|ask|deny|default>';
+const POLICY_USAGE = 'Usage: policy @<agent> <read|read-sensitive|mutating|send> <allow|ask|deny>, or policy @<agent> <group/name> <read|change|send> <allow|ask|deny|default>';
+const SEND_ASKS = 'Sending private data out asks at least: set it to ask or deny.';
 
 /** The agent an "@<agent>" word names, or undefined: an agent is always referred to with "@". */
 function agentNamed(word: string | undefined): string | undefined {
@@ -175,9 +177,9 @@ export class Shell {
 			return this.say('No agents yet. Try: create agent finance brave,finnhub');
 		}
 		const rows = agents.map((agent) => {
-			const { read, readSensitive, mutating } = agent.policy;
+			const { read, readSensitive, mutating, send } = agent.policy;
 			const groups = agent.groups.join(',');
-			return `${agent.name.padEnd(12)} ${groups.padEnd(20)} read ${read}, read-sensitive ${readSensitive}, mutating ${mutating}${this.overridesText(agent.name)}`;
+			return `${agent.name.padEnd(12)} ${groups.padEnd(20)} read ${read}, read-sensitive ${readSensitive}, mutating ${mutating}, send ${send}${this.overridesText(agent.name)}`;
 		});
 		return this.say(rows.join('\n'));
 	}
@@ -198,8 +200,8 @@ export class Shell {
 			return this.say(POLICY_USAGE);
 		}
 		if (!rule) {
-			const { read, readSensitive, mutating } = agent.policy;
-			return this.say(`${agentName}: read ${read}, read-sensitive ${readSensitive}, mutating ${mutating}${this.overridesText(agentName)}`);
+			const { read, readSensitive, mutating, send } = agent.policy;
+			return this.say(`${agentName}: read ${read}, read-sensitive ${readSensitive}, mutating ${mutating}, send ${send}${this.overridesText(agentName)}`);
 		}
 		if (rule.includes('/')) {
 			return this.setOverride(agentName, rule, value, overrideValue);
@@ -211,6 +213,11 @@ export class Shell {
 		if (rule === 'mutating' && (value === 'allow' || value === 'ask')) {
 			agent.policy.mutating = value;
 			this.runtime.overrides.clear(agentName, 'change');
+		} else if (rule === 'send' && value === 'allow') {
+			return this.say(SEND_ASKS);
+		} else if (rule === 'send' && (value === 'ask' || value === 'deny')) {
+			agent.policy.send = value;
+			this.runtime.overrides.clear(agentName, 'send');
 		} else if (isReadRule && isReadValue) {
 			const policyKey = rule === 'read' ? 'read' : 'readSensitive';
 			agent.policy[policyKey] = value as Rule;
@@ -238,13 +245,16 @@ export class Shell {
 		if (!cap || (projectionName !== undefined && !(projectionName in cap.projections))) {
 			return this.say(`No capability or projection "${subjectName}". See: ls /caps`);
 		}
-		const isAction = action === 'read' || action === 'change';
+		const isAction = action === 'read' || action === 'change' || action === 'send';
 		const isValue = value === 'allow' || value === 'ask' || value === 'deny' || value === 'default';
 		if (!isAction || !isValue) {
 			return this.say(POLICY_USAGE);
 		}
-		if (action === 'change' && projectionName !== undefined) {
-			return this.say('A projection changes nothing: set "change" on its capability.');
+		if (action !== 'read' && projectionName !== undefined) {
+			return this.say(`A projection is only read: set "${action}" on its capability.`);
+		}
+		if (action === 'send' && value === 'allow') {
+			return this.say(SEND_ASKS);
 		}
 		this.runtime.overrides.set(agentName, subjectName, action as Action, value === 'default' ? undefined : (value as Rule));
 		const agent = this.runtime.agents.get(agentName)!;

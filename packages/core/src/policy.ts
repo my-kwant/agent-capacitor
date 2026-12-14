@@ -10,10 +10,15 @@ import type { Effect } from './define.ts';
 //      answered "always" to, or set with `policy @<agent> <capability> …`.
 //   3. The agent's own rule for that kind of capability.
 // Derived data takes the strictest answer across everything it came from.
+//
+// Sending is the third action: private data going to a capability that
+// leaves the network. Whether a call is a send depends on what the run and
+// the conversation hold, which the runtime knows; what to do about it is
+// decided here. It asks at least: it can be denied, never allowed outright.
 
 export type Rule = 'allow' | 'ask' | 'deny';
-export type Policy = { read: Rule; readSensitive: Rule; mutating: 'allow' | 'ask' };
-export const DEFAULT_POLICY: Policy = { read: 'allow', readSensitive: 'ask', mutating: 'ask' };
+export type Policy = { read: Rule; readSensitive: Rule; mutating: 'allow' | 'ask'; send: 'ask' | 'deny' };
+export const DEFAULT_POLICY: Policy = { read: 'allow', readSensitive: 'ask', mutating: 'ask', send: 'ask' };
 
 export type Agent = { name: string; groups: string[]; policy: Policy };
 
@@ -35,8 +40,13 @@ export function principalName(principal: Principal): string {
 	return principal.kind === 'user' ? 'root' : principal.agent.name;
 }
 
-/** Reading a run's output, or starting a capability that changes something or always asks. */
-export type Action = 'read' | 'change';
+/**
+ * Reading a run's output; starting a capability that changes something or
+ * always asks; or sending private data to a capability that leaves the network.
+ */
+export type Action = 'read' | 'change' | 'send';
+
+export const ACTIONS: readonly Action[] = ['read', 'change', 'send'];
 
 /** What decides about one capability, or one projection of it ("<cap>#<projection>"). */
 export type Subject = { name: string; sensitive: boolean; effect: Effect; approval: 'policy' | 'always' };
@@ -102,7 +112,7 @@ export class Overrides {
 	list(agentName: string): { subject: string; action: Action; rule: Rule }[] {
 		const rows: { subject: string; action: Action; rule: Rule }[] = [];
 		for (const [subject, rules] of this.byAgent.get(agentName) ?? []) {
-			for (const action of ['read', 'change'] as const) {
+			for (const action of ACTIONS) {
 				const rule = rules[action];
 				if (rule) {
 					rows.push({ subject, action, rule });
@@ -121,6 +131,9 @@ export function decide(agent: Agent, subject: Subject, action: Action, overrides
 	const override = overrides.get(agent.name, subject.name, action);
 	if (action === 'read') {
 		return override ?? (subject.sensitive ? agent.policy.readSensitive : agent.policy.read);
+	}
+	if (action === 'send') {
+		return strictest([override ?? agent.policy.send, 'ask']);
 	}
 	if (!isGated(subject)) {
 		return 'allow';
