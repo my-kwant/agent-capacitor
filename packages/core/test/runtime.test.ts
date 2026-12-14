@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { invoke } from '../src/invoke.ts';
 import { outsideFiles } from '../src/imports.ts';
 import { after, before, beforeEach, describe, test } from 'node:test';
-import { Agents, HEADLESS, USER, Runtime, asAgent, newTaint, loadCaps, type Agent, type Approval, type CatalogueEntry, type CollectResult } from '../src/index.ts';
+import { Agents, HEADLESS, USER, Runtime, newTaint, loadCaps, type Agent, type Approval, type CatalogueEntry, type CollectResult } from '../src/index.ts';
 
 /** The error a run failed with, or undefined if it didn't fail. */
 function failureOf(run: CollectResult): unknown {
@@ -60,7 +60,7 @@ async function program(name: string, source: string) {
 describe('approvals', () => {
 	test('wait for the user, whatever the time limit', async () => {
 		reply.after = 600;
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'caps/act/restart', maxValues: 10, limit: 300 });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'caps/act/restart', maxValues: 10, limit: 300 });
 		assert.equal(run.ending.kind, 'complete');
 		assert.deepEqual(run.values, [{ restarted: true }]);
 		assert.equal(prompts.length, 1);
@@ -69,7 +69,7 @@ describe('approvals', () => {
 
 	test('a refusal stops the run and is recorded as safe to show', async () => {
 		reply.answer = () => 'no';
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'caps/act/restart' });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'caps/act/restart' });
 		assert.ok(run.ending.kind === 'failed' && run.ending.error instanceof Error);
 		assert.equal(run.taint.declined.length, 1);
 		assert.match(run.taint.declined[0]!, /declined/);
@@ -77,8 +77,8 @@ describe('approvals', () => {
 
 	test('"always" grants that change only, so running it again does not ask, and the policy stays', async () => {
 		reply.answer = () => 'always';
-		await runtime.collect({ who: asAgent(agent), owner: agent, name: 'caps/act/restart' });
-		await runtime.collect({ who: asAgent(agent), owner: agent, name: 'caps/act/restart' });
+		await runtime.collect({ who: agent, owner: agent, name: 'caps/act/restart' });
+		await runtime.collect({ who: agent, owner: agent, name: 'caps/act/restart' });
 		assert.equal(prompts.length, 1);
 		assert.equal(agent.policy.mutating, 'ask');
 		assert.deepEqual(agent.rules.list(), [{ subject: 'act/restart', action: 'change', rule: 'allow' }]);
@@ -87,7 +87,7 @@ describe('approvals', () => {
 	test('"always" to read one capability covers it alone: a run that also reads another asks again', async () => {
 		// What the agent layer does after each run: collect it, then ask whether the agent may read it.
 		const read = async (name: string) => {
-			const run = await runtime.collect({ who: asAgent(agent), owner: agent, name });
+			const run = await runtime.collect({ who: agent, owner: agent, name });
 			return runtime.mayRead(agent, run.values, run.taint, name);
 		};
 
@@ -129,16 +129,16 @@ describe('decide', () => {
 		assert.equal(agent.ruleFor('secret/shares', 'read'), 'allow');
 
 		// A run that read the salary is withheld without asking; the shares alone are not.
-		const salary = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'caps/secret/salary' });
+		const salary = await runtime.collect({ who: agent, owner: agent, name: 'caps/secret/salary' });
 		assert.equal(await runtime.mayRead(agent, salary.values, salary.taint, 'salary'), false);
-		const shares = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'caps/secret/shares' });
+		const shares = await runtime.collect({ who: agent, owner: agent, name: 'caps/secret/shares' });
 		assert.equal(await runtime.mayRead(agent, shares.values, shares.taint, 'shares'), true);
 		assert.equal(prompts.length, 0);
 	});
 
 	test('a change denied by an override fails without asking, and is recorded as safe to show', async () => {
 		agent.rules.set('act/restart', 'change', 'deny');
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'caps/act/restart' });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'caps/act/restart' });
 		assert.equal(run.ending.kind, 'failed');
 		assert.equal(prompts.length, 0);
 		assert.match(run.taint.declined[0]!, /denies/);
@@ -148,12 +148,12 @@ describe('decide', () => {
 		agent.setPolicy({ mutating: 'allow' });
 		agent.rules.set('act/unlock', 'change', 'allow');
 		assert.equal(agent.ruleFor('act/unlock', 'change'), 'ask');
-		await runtime.collect({ who: asAgent(agent), owner: agent, name: 'caps/act/unlock' });
-		await runtime.collect({ who: asAgent(agent), owner: agent, name: 'caps/act/unlock' });
+		await runtime.collect({ who: agent, owner: agent, name: 'caps/act/unlock' });
+		await runtime.collect({ who: agent, owner: agent, name: 'caps/act/unlock' });
 		assert.equal(prompts.length, 2);
 		assert.ok(prompts.every((prompt) => !prompt.choices.some((choice) => choice.id === 'always')));
 		// Policy allowing changes still covers a capability without the floor.
-		await runtime.collect({ who: asAgent(agent), owner: agent, name: 'caps/act/restart' });
+		await runtime.collect({ who: agent, owner: agent, name: 'caps/act/restart' });
 		assert.equal(prompts.length, 2);
 	});
 
@@ -179,7 +179,7 @@ describe('decide', () => {
 
 		agent.rules.set('out/send', 'send', 'deny');
 		await program('send-shares', `import shares from 'caps/secret/shares';\nimport send from 'caps/out/send';\nexport default async () => send({ text: JSON.stringify(await shares()) });`);
-		const denied = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'send-shares' });
+		const denied = await runtime.collect({ who: agent, owner: agent, name: 'send-shares' });
 		assert.equal(denied.ending.kind, 'failed');
 		assert.equal(prompts.length, 0);
 		assert.match(denied.taint.declined[0]!, /may not send private data to out\/send/);
@@ -198,7 +198,7 @@ describe('decide', () => {
 });
 
 describe('contexts', () => {
-	const collectAs = (name: string, input?: unknown) => runtime.collect({ who: asAgent(agent), owner: agent, name, input });
+	const collectAs = (name: string, input?: unknown) => runtime.collect({ who: agent, owner: agent, name, input });
 	const readAs = async (name: string) => {
 		const run = await collectAs(name);
 		return runtime.mayRead(agent, run.values, run.taint, name);
@@ -268,7 +268,7 @@ describe('taint', () => {
 			`import shares from 'caps/secret/shares';
 export default async () => (await shares()).shares.reduce((sum, s) => sum + s.usedGB, 0);`,
 		);
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'total' });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'total' });
 		assert.deepEqual(run.values, [2742]);
 		assert.equal(run.taint.labels.has('sensitive'), true);
 		assert.equal(runtime.readable(agent, run.taint), false);
@@ -280,14 +280,14 @@ export default async () => (await shares()).shares.reduce((sum, s) => sum + s.us
 			`import shares from 'caps/secret/shares';
 export default async () => { throw new Error('LEAK ' + JSON.stringify(await shares())); };`,
 		);
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'leak' });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'leak' });
 		assert.match(String(failureOf(run)), /LEAK/);
 		assert.equal(runtime.readable(agent, run.taint), false);
 	});
 
 	test('a run that read nothing is readable whatever the policy', async () => {
 		agent.setPolicy({ read: 'deny' });
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'missing' });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'missing' });
 		assert.ok(run.ending.kind === 'failed' && run.ending.error instanceof Error);
 		assert.equal(runtime.readable(agent, run.taint), true);
 	});
@@ -301,7 +301,7 @@ import send from 'caps/out/send';
 export default async () => send({ text: JSON.stringify(await shares()) });`,
 		);
 		reply.answer = () => 'no';
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'send' });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'send' });
 		assert.ok(run.ending.kind === 'failed' && run.ending.error instanceof Error);
 		assert.equal(prompts.length, 1);
 		assert.match(prompts[0]!.text, /leaves your network/);
@@ -310,9 +310,9 @@ export default async () => send({ text: JSON.stringify(await shares()) });`,
 
 	test('a capability outside the agent\'s groups is refused', async () => {
 		const narrow = agents.create('narrow', ['act']);
-		const run = await runtime.collect({ who: asAgent(narrow), owner: narrow, name: 'caps/secret/shares' });
+		const run = await runtime.collect({ who: narrow, owner: narrow, name: 'caps/secret/shares' });
 		assert.match(String(failureOf(run)), /isn't available/);
-		assert.equal(run.taint.caps.size, 0);
+		assert.equal(run.taint.sources.size, 0);
 	});
 });
 
@@ -375,10 +375,10 @@ describe('projections', () => {
 	test('one marked not sensitive is readable where its capability is not', async () => {
 		agent.setPolicy({ readSensitive: 'deny' });
 		await program('used', `import { total } from 'caps/secret/shares';\nexport default async () => (await total()).usedGB;`);
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'used' });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'used' });
 		assert.deepEqual(run.values, [2742]);
 		assert.equal(run.taint.labels.has('sensitive'), false);
-		assert.deepEqual([...run.taint.caps], ['secret/shares#total']);
+		assert.deepEqual([...run.taint.sources], ['secret/shares#total']);
 		assert.equal(runtime.readable(agent, run.taint), true);
 	});
 
@@ -388,7 +388,7 @@ describe('projections', () => {
 
 	test('one that does not say is as sensitive as its capability', async () => {
 		await program('names', `import { names } from 'caps/secret/shares';\nexport default async () => names();`);
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'names' });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'names' });
 		assert.deepEqual(run.values, [['photos', 'backups']]);
 		assert.equal(run.taint.labels.has('sensitive'), true);
 	});
@@ -398,7 +398,7 @@ describe('projections', () => {
 			'fives',
 			`import { timesFive } from 'caps/live/counts';\nexport default async function* () { let seen = 0; for await (const { n } of timesFive()) { yield n; if (++seen === 3) return; } }`,
 		);
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'fives', maxValues: 3, limit: 2000 });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'fives', maxValues: 3, limit: 2000 });
 		assert.deepEqual(run.values, [0, 5, 10]);
 	});
 
@@ -413,7 +413,7 @@ describe('projections', () => {
 		const logged: string[] = [];
 		runtime = new Runtime(caps, { ...HEADLESS, log: (_who, text) => void logged.push(text) });
 		await program('broken', `import { broken } from 'caps/secret/shares';\nexport default async () => broken();`);
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'broken' });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'broken' });
 		assert.match(String(failureOf(run)), /only the user sees it/);
 		assert.doesNotMatch(String(failureOf(run)), /photos/);
 		assert.ok(logged.some((line) => line.includes('LEAK photos')), 'the user still sees the real error');
@@ -422,7 +422,7 @@ describe('projections', () => {
 	test('with read-sensitive denied, a program over the capability runs, is not readable, and the projections it may read are named', async () => {
 		agent.setPolicy({ readSensitive: 'deny' });
 		await program('raw', `import shares from 'caps/secret/shares';\nexport default async () => (await shares()).shares.length;`);
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'raw' });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'raw' });
 		assert.deepEqual(run.values, [2]);
 		assert.equal(runtime.readable(agent, run.taint), false);
 		assert.deepEqual(await runtime.readableInstead(agent, 'raw'), [`import { total, broken } from 'caps/secret/shares';`]);
@@ -438,7 +438,7 @@ describe('projections', () => {
 
 	test('when read-sensitive asks, the capability may be imported: the user is asked about reading it', async () => {
 		await program('asked', `import shares from 'caps/secret/shares';\nexport default async () => (await shares()).shares.length;`);
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'asked' });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'asked' });
 		assert.deepEqual(run.values, [2]);
 		assert.equal(run.taint.labels.has('sensitive'), true);
 	});
@@ -447,7 +447,7 @@ describe('projections', () => {
 describe('time limits', () => {
 	test('a request that gives nothing in time is flagged, even if it ignores its signal', async () => {
 		const started = Date.now();
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'caps/slow/thing', maxValues: 10, limit: 300 });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'caps/slow/thing', maxValues: 10, limit: 300 });
 		assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
 		assert.equal(run.ending.kind, 'timed-out');
 		assert.deepEqual(run.values, []);
@@ -469,7 +469,7 @@ export default async function* () { for (let i = 0; ; i++) { await sleep(1); yie
 describe('plain functions', () => {
 	test('a request capability is an async function, still checked and tainted', async () => {
 		await program('count', `import shares from 'caps/secret/shares';\nexport default async function () { return (await shares()).shares.length; }`);
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'count' });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'count' });
 		assert.equal(run.ending.kind, 'complete');
 		assert.deepEqual(run.values, [2]);
 		assert.equal(run.taint.labels.has('sensitive'), true);
@@ -483,7 +483,7 @@ describe('plain functions', () => {
 
 	test('a change called as a function still asks', async () => {
 		await program('restart', `import restart from 'caps/act/restart';\nexport default async function () { return restart(); }`);
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'restart' });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'restart' });
 		assert.deepEqual(run.values, [{ restarted: true }]);
 		assert.equal(prompts.length, 1);
 	});
@@ -578,7 +578,7 @@ describe('plain functions', () => {
 
 describe('shared runs', () => {
 	const ticks = (maxValues: number) =>
-		runtime.collect({ who: asAgent(agent), owner: agent, name: 'caps/live/ticks', maxValues, limit: 5000 });
+		runtime.collect({ who: agent, owner: agent, name: 'caps/live/ticks', maxValues, limit: 5000 });
 
 	test('readers of the same stream share one run, and a late one starts from the latest value', async () => {
 		const first = ticks(10);
@@ -599,7 +599,7 @@ describe('shared runs', () => {
 	});
 
 	test('a change is never shared: asked for twice, it runs twice', async () => {
-		const restart = () => runtime.collect({ who: asAgent(agent), owner: agent, name: 'caps/act/restart' });
+		const restart = () => runtime.collect({ who: agent, owner: agent, name: 'caps/act/restart' });
 		const runs = await Promise.all([restart(), restart()]);
 		assert.deepEqual(runs.map((run) => run.values), [[{ restarted: true }], [{ restarted: true }]]);
 		assert.equal(prompts.length, 2);
@@ -609,19 +609,19 @@ describe('shared runs', () => {
 	test('each reader of a shared run is checked and tainted on its own', async () => {
 		const outsider = agents.create('outsider', []);
 		const inside = ticks(5);
-		const outside = await runtime.collect({ who: asAgent(outsider), owner: outsider, name: 'caps/live/ticks', maxValues: 1 });
+		const outside = await runtime.collect({ who: outsider, owner: outsider, name: 'caps/live/ticks', maxValues: 1 });
 		const insideRun = await inside;
 		assert.equal(outside.ending.kind, 'failed');
 		assert.deepEqual(outside.values, []);
-		assert.ok(insideRun.taint.caps.has('live/ticks'));
-		assert.equal(outside.taint.caps.size, 0);
+		assert.ok(insideRun.taint.sources.has('live/ticks'));
+		assert.equal(outside.taint.sources.size, 0);
 	});
 });
 
 describe('inferred kinds', () => {
 	const counter = (name: string) => (globalThis as unknown as Record<string, { count: number } | undefined>)[name]?.count ?? 0;
 	const read = (name: string, maxValues: number) =>
-		runtime.collect({ who: asAgent(agent), owner: agent, name: `caps/${name}`, maxValues, limit: 5000 });
+		runtime.collect({ who: agent, owner: agent, name: `caps/${name}`, maxValues, limit: 5000 });
 	/** What a run said it gives once it started, as the time limit hears it. */
 	async function startedAs(name: string): Promise<string> {
 		const opened = runtime.resolve(USER, agent, name).open(undefined, { taint: newTaint() });
@@ -665,7 +665,7 @@ describe('inferred kinds', () => {
 		assert.deepEqual(await waiting, { done: true, value: undefined });
 		assert.equal(counter('__alertsOpen'), 0);
 
-		const timed = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'caps/live/quotes', maxValues: 1000, limit: { one: 1000, many: 60 } });
+		const timed = await runtime.collect({ who: agent, owner: agent, name: 'caps/live/quotes', maxValues: 1000, limit: { one: 1000, many: 60 } });
 		assert.equal(timed.ending.kind, 'timed-out');
 		assert.ok(timed.values.length > 1);
 	});
@@ -686,7 +686,7 @@ export default async function* () {
   for await (const quote of quotes()) { yield list.length + quote.price; }
 }`,
 		);
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'both', maxValues: 2 });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'both', maxValues: 2 });
 		assert.deepEqual(run.values, [102, 103]);
 	});
 
@@ -703,7 +703,7 @@ export default async function () {
 }`,
 		);
 		reply.answer = (approval) => (approval.text.includes('send') ? 'no' : 'once');
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'chained' });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'chained' });
 		assert.deepEqual(run.values, [{ count: 2, settled: true, refused: 'refused' }]);
 	});
 
@@ -730,7 +730,7 @@ export default async function () {
 	test('a plain-function program that returns a capability call streams it', async () => {
 		await program('relay', `import quotes from 'caps/live/quotes';\nexport default () => quotes();`);
 		assert.equal(await startedAs('relay'), 'many');
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'relay', maxValues: 2 });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'relay', maxValues: 2 });
 		assert.deepEqual(run.values, [{ price: 100 }, { price: 101 }]);
 	});
 });
@@ -744,7 +744,7 @@ import ticks from 'caps/live/ticks';
 import quotes from 'caps/live/quotes';
 export default () => combineLatest({ tick: ticks(), quote: quotes() }).pipe(map(({ tick, quote }) => tick.n + quote.price), take(3));`,
 		);
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'merged', maxValues: 5 });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'merged', maxValues: 5 });
 		assert.equal(run.ending.kind, 'complete', String(failureOf(run)));
 		assert.equal(run.values.length, 3);
 		assert.ok(run.values.every((value) => typeof value === 'number'));
@@ -758,14 +758,14 @@ export default () => combineLatest({ tick: ticks(), quote: quotes() }).pipe(map(
 
 	test('a request capability is a promise RxJS reads as one value', async () => {
 		await program('share-count', `import { from, map } from 'rxjs';\nimport shares from 'caps/secret/shares';\nexport default () => from(shares()).pipe(map((s) => s.shares.length));`);
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'share-count', maxValues: 5 });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'share-count', maxValues: 5 });
 		assert.deepEqual(run.values, [2]);
 		assert.equal(run.taint.labels.has('sensitive'), true);
 	});
 
 	test('an Observable exported as it is runs, and a view of it is typed by what it emits', async () => {
 		await program('bare', `import { from, map, take } from 'rxjs';\nimport ticks from 'caps/live/ticks';\nexport default from(ticks()).pipe(map((t) => ({ doubled: t.n * 2 })), take(2));`);
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'bare', maxValues: 5 });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'bare', maxValues: 5 });
 		assert.deepEqual(run.values, [{ doubled: 0 }, { doubled: 2 }]);
 		const view = await agent.programs.checkView('bare', `export default function View({ latest }: ViewProps) { return <div>{latest?.doubled}</div>; }`);
 		assert.ok(view.ok, view.ok ? '' : view.errors);
@@ -784,7 +784,7 @@ describe('gives none', () => {
 		const note = caps.get('act/note')!;
 		assert.equal(note.capability.output, undefined);
 		assert.equal(note.schemas.output, undefined);
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'caps/act/note', input: { text: 'direct' } });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'caps/act/note', input: { text: 'direct' } });
 		assert.equal(run.ending.kind, 'complete', String(failureOf(run)));
 		assert.deepEqual(run.values, []);
 		assert.equal(run.gives, 'none');
@@ -793,7 +793,7 @@ describe('gives none', () => {
 
 	test('a program awaits an action for nothing, and gives none when it returns nothing', async () => {
 		await program('jot', `import note from 'caps/act/note';\nexport default async () => { const nothing: void = await note({ text: 'from a program' }); return nothing; };`);
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'jot' });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'jot' });
 		assert.equal(run.ending.kind, 'complete', String(failureOf(run)));
 		assert.equal(run.gives, 'none');
 		assert.ok(notes().includes('from a program'));
@@ -809,7 +809,7 @@ describe('gives none', () => {
 	test('an action asked for twice happens twice: its runs are never shared', async () => {
 		const before = notes().length;
 		await program('twice', `import note from 'caps/act/note';\nexport default async () => { await Promise.all([note({ text: 'same' }), note({ text: 'same' })]); };`);
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'twice' });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'twice' });
 		assert.equal(run.ending.kind, 'complete', String(failureOf(run)));
 		assert.equal(notes().length, before + 2);
 	});
@@ -817,7 +817,7 @@ describe('gives none', () => {
 	test('an action changes something unless it says otherwise, so it asks first', async () => {
 		assert.equal(caps.get('act/chime')!.capability.effect, 'mutating');
 		reply.answer = () => 'no';
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'caps/act/chime' });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'caps/act/chime' });
 		assert.equal(run.ending.kind, 'failed');
 		assert.equal(prompts.length, 1);
 	});
@@ -840,7 +840,7 @@ describe('a fast stream into a slow program', () => {
 
 	test('stays within the queue\'s bound: the run fails, saying why, and the stream is stopped', async () => {
 		await program('slow', `import { sleep } from 'a-jit';\nimport flood from 'caps/live/flood';\nexport default async function* () { for await (const value of flood()) { await sleep(20); yield value.n; } }`);
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'slow', maxValues: 500, limit: 5000 });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'slow', maxValues: 500, limit: 5000 });
 		assert.equal(run.ending.kind, 'failed');
 		assert.match(String(failureOf(run)), /caps\/live\/flood gave values faster than the program read them/);
 		await new Promise((resolve) => setTimeout(resolve, 30));
@@ -850,7 +850,7 @@ describe('a fast stream into a slow program', () => {
 
 	test('a program that keeps up reads every value', async () => {
 		await program('keeps-up', `import { from, take, toArray } from 'rxjs';\nimport flood from 'caps/live/flood';\nexport default () => from(flood()).pipe(take(3000), toArray());`);
-		const run = await runtime.collect({ who: asAgent(agent), owner: agent, name: 'keeps-up', limit: 5000 });
+		const run = await runtime.collect({ who: agent, owner: agent, name: 'keeps-up', limit: 5000 });
 		assert.equal(run.ending.kind, 'complete', String(failureOf(run)));
 		const values = run.values[0] as { n: number }[];
 		assert.equal(values.length, 3000);
@@ -859,7 +859,7 @@ describe('a fast stream into a slow program', () => {
 });
 
 describe('what a save records', () => {
-	const shape = (name: string) => runtime.resolve(asAgent(agent), agent, name).shape;
+	const shape = (name: string) => runtime.resolve(agent, agent, name).shape;
 
 	test('what a program gives is known before it runs, from its types', async () => {
 		await program('r-one', `export default async () => 7;`);

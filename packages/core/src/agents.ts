@@ -1,7 +1,8 @@
-import { CapabilityRules, DEFAULT_POLICY, decide, type Action, type AgentRecord, type Policy, type Rule } from './policy.ts';
+import { CapabilityRules, DEFAULT_POLICY, decide, type Action, type AgentRecord, type Policy, type Principal, type Rule } from './policy.ts';
 import { Programs } from './programs.ts';
 import { subjectOf, type CatalogueEntry } from './registry.ts';
-import type { Context, ModelLocation, Taint } from './runtime.ts';
+import type { ModelLocation } from './runtime.ts';
+import { NOTHING_HELD, merged, type Held } from './taint.ts';
 import { memoryStore, type Dirs, type Store } from './store.ts';
 
 // An agent, as the app holds it: one object that carries what it can reach,
@@ -15,7 +16,8 @@ import { memoryStore, type Dirs, type Store } from './store.ts';
 //     classes themselves are not exported, only their types, so no other
 //     module can make an agent: one in hand is one the registry made.
 //   - `Agent` answers from its own state: `capabilities()`, `ruleFor`,
-//     `conversation`, `programs`. Changing it goes through its methods, which
+//     `conversation`, `programs`. It is a Principal, so the gate asks it
+//     what it asks the user, and gets the agent's own answers. Changing it goes through its methods, which
 //     write the store.
 //   - `Conversation` is the agent's messages with its model together with
 //     what those messages hold. `startFresh` clears both, since neither
@@ -28,8 +30,6 @@ type Shared = {
 	dirs: Dirs;
 	settings: { model: ModelLocation };
 };
-
-const NOTHING_HELD: Context = { labels: new Set(), sources: new Set() };
 
 /**
  * An agent's conversation: the messages it has exchanged with its model, and
@@ -55,17 +55,13 @@ class Conversation {
 	}
 
 	/** What the conversation holds. Read-only: `absorb` and `startFresh` are the only ways it changes. */
-	get holds(): Context {
+	get holds(): Held {
 		return this.store.contexts.get(this.agentName) ?? NOTHING_HELD;
 	}
 
-	/** The agent read output derived from `taint`: its conversation now holds that too. */
-	absorb(taint: Taint) {
-		const held = this.holds;
-		this.store.contexts.set(this.agentName, {
-			labels: new Set([...held.labels, ...taint.labels]),
-			sources: new Set([...held.sources, ...taint.caps]),
-		});
+	/** The agent read output that holds `more`: its conversation now holds that too. */
+	absorb(more: Held) {
+		this.store.contexts.set(this.agentName, merged(this.holds, more));
 	}
 
 	/** Starts over: the messages go, and with them what they held. */
@@ -75,7 +71,7 @@ class Conversation {
 	}
 }
 
-class Agent {
+class Agent implements Principal {
 	readonly conversation: Conversation;
 	/** Its rules for single capabilities, which come before its policy. */
 	readonly rules: CapabilityRules;
@@ -116,9 +112,19 @@ class Agent {
 		this.shared.store.agents.set(this.record.name, this.record);
 	}
 
-	/** The capabilities it can reach: those in its groups. */
+	/** It reaches the capabilities in its groups. */
+	reaches(cap: CatalogueEntry): boolean {
+		return this.record.groups.includes(cap.group);
+	}
+
+	/** The capabilities it can reach. */
 	capabilities(): CatalogueEntry[] {
-		return [...this.shared.caps.values()].filter((cap) => this.record.groups.includes(cap.group));
+		return [...this.shared.caps.values()].filter((cap) => this.reaches(cap));
+	}
+
+	/** What a run of its starts out holding: what its conversation holds. */
+	get holds(): Held {
+		return this.conversation.holds;
 	}
 
 	/**

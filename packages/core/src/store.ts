@@ -1,6 +1,6 @@
 import type { Gives } from './define.ts';
 import type { Action, AgentRecord, Rule } from './policy.ts';
-import type { Context } from './runtime.ts';
+import type { Held } from './taint.ts';
 
 // Everything a-jit remembers between calls, behind one interface. The runtime,
 // the programs and the server's conversations keep no state of their own
@@ -12,7 +12,7 @@ import type { Context } from './runtime.ts';
 //   - Every change arrives as a `set` or a `delete`. Code that changes a value
 //     it got from a table (an agent's policy, a conversation's history) sets
 //     it again afterwards, so an implementation on disk sees the write.
-//   - Values are plain data, except that a Context holds Sets.
+//   - Values are plain data, except that what a conversation holds is in Sets.
 //
 // Programs' sources are not here: they are files in the agent's home, where
 // tsc and esbuild read them. `Dirs` says where. What a save found is here.
@@ -51,7 +51,7 @@ export interface Store {
 	/** Per-capability rules, by agent name: "always" answers, and what the user set. */
 	overrides: Table<SubjectRules>;
 	/** What each agent's conversation holds, by agent name. */
-	contexts: Table<Context>;
+	contexts: Table<Held>;
 	/** Each agent's conversation with its model, by agent name. The messages are the caller's own type. */
 	conversations: Table<unknown[]>;
 	/** What the last save of each program found, as "<agent>/<name>". */

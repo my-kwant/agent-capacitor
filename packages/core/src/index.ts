@@ -13,6 +13,7 @@ export type { Shape } from './sandbox/quickjs.ts';
 export { Agents, type Agent, type Conversation } from './agents.ts';
 export * from './policy.ts';
 export * from './target.ts';
+export * from './taint.ts';
 export * from './runtime.ts';
 /** The host's one stream type: what an Invokable's values are, and what a sink subscribes to. */
 export type { Observable } from 'rxjs';

@@ -4,7 +4,8 @@ import { SharedRuns, fromLater, fromRun, project } from './streams.ts';
 import { importSpecifiers } from './imports.ts';
 import type { Gives } from './define.ts';
 import type { Agent } from './agents.ts';
-import { asAgent, decide, hasFloor, isGated, principalName, strictest, type Principal, type Rule } from './policy.ts';
+import { decide, hasFloor, isGated, strictest, type Principal, type Rule } from './policy.ts';
+import { merged, newTaint, recordRead, type Held, type Taint } from './taint.ts';
 import { subjectOf, type CatalogueEntry } from './registry.ts';
 import { capabilityRefText, parseCapabilityRef, parseTarget, targetLabel } from './target.ts';
 import { runInSandbox, type Shape } from './sandbox/quickjs.ts';
@@ -48,31 +49,6 @@ export const HEADLESS: RuntimeUi = {
 	say: () => { },
 	log: () => { },
 };
-
-/**
- * What output carries. `sensitive`: private data. `untrusted`: outside text,
- * such as mail, news or a web page, which could carry instructions.
- */
-export type Label = 'sensitive' | 'untrusted';
-
-/**
- * What a run touched, for deciding where its output may go: its labels, and
- * the capabilities and projections it read. `declined`: refusals the runtime
- * wrote, safe to show any agent.
- */
-export type Taint = { labels: Set<Label>; caps: Set<string>; declined: string[] };
-
-export function newTaint(): Taint {
-	return { labels: new Set(), caps: new Set(), declined: [] };
-}
-
-/**
- * What an agent's conversation holds: the labels and sources of every output
- * it has read. Each run of the agent starts from these labels, so what it read
- * earlier still counts; a withheld run adds nothing. Only starting the
- * conversation fresh clears them.
- */
-export type Context = { labels: Set<Label>; sources: Set<string> };
 
 /** Where the agent's model runs: what it reads is sent there. */
 export type ModelLocation = 'local' | 'external';
@@ -230,23 +206,9 @@ export class Runtime {
 		private readonly ui: RuntimeUi,
 	) { }
 
-	/** What a principal can reach: the user everything, an agent what is in its groups. */
+	/** What a principal can reach. */
 	capsFor(who: Principal): CatalogueEntry[] {
-		if (who.kind === 'user') {
-			return [...this.caps.values()];
-		}
-		return who.agent.capabilities();
-	}
-
-	/** Labels a run holds: its own, and for an agent, its conversation's. */
-	private labelsOf(who: Principal, taint: Taint): Set<Label> {
-		const labels = new Set(taint.labels);
-		if (who.kind === 'agent') {
-			for (const label of who.agent.conversation.holds.labels) {
-				labels.add(label);
-			}
-		}
-		return labels;
+		return [...this.caps.values()].filter((cap) => who.reaches(cap));
 	}
 
 	/**
@@ -255,9 +217,9 @@ export class Runtime {
 	 * with it, a source that isn't private on its own is part of private
 	 * output, so allowing one private capability doesn't cover the mix.
 	 */
-	private readRules(agent: Agent, taint: Taint): { source: string; rule: Rule }[] {
+	private readRules(agent: Agent, taint: Held): { source: string; rule: Rule }[] {
 		const mixedWithPrivateData = taint.labels.has('sensitive');
-		return [...taint.caps].map((source) => {
+		return [...taint.sources].map((source) => {
 			const subject = subjectOf(this.caps, source);
 			if (!subject) {
 				return { source, rule: 'deny' as const };
@@ -338,7 +300,7 @@ export class Runtime {
 		}
 
 		const log = (text: string) => {
-			this.ui.log(principalName(who), `~/${name}.ts: ${text.slice(0, 500)}`);
+			this.ui.log(who.name, `~/${name}.ts: ${text.slice(0, 500)}`);
 		};
 		const bundle = await owner.programs.bundle(name);
 		const host = { open: (target: string, capInput: unknown) => this.openCapability(who, target, capInput, run), log, started };
@@ -360,43 +322,31 @@ export class Runtime {
 	private async admit(who: Principal, target: string, capInput: unknown, run: OpenOptions, signal: AbortSignal): Promise<Observable<unknown>> {
 		const { taint } = run;
 		const hold = run.hold ?? withoutHolding;
-		const whoName = principalName(who);
-		const { cap: capName, projection: projectionName } = parseCapabilityRef(target);
-		const cap = this.capsFor(who).find((candidate) => candidate.name === capName);
+		const ref = parseCapabilityRef(target);
+		const cap = this.capsFor(who).find((candidate) => candidate.name === ref.cap);
 		if (!cap) {
-			throw new Error(`"caps/${capName}" isn't available to ${whoName}.`);
+			throw new Error(`"caps/${ref.cap}" isn't available to ${who.name}.`);
 		}
-		const projection = projectionName === undefined ? undefined : cap.capability.projections[projectionName];
-		const projectionInfo = projectionName === undefined ? undefined : cap.projections[projectionName];
-		if (projectionName !== undefined && (!projection || !projectionInfo)) {
-			throw new Error(`"caps/${capName}" has no projection "${projectionName}".`);
+		const projection = ref.projection === undefined ? undefined : cap.capability.projections[ref.projection];
+		const projectionInfo = ref.projection === undefined ? undefined : cap.projections[ref.projection];
+		if (ref.projection !== undefined && (!projection || !projectionInfo)) {
+			throw new Error(`"caps/${ref.cap}" has no projection "${ref.projection}".`);
 		}
 		await this.askBeforeStarting({ who, cap, input: capInput, taint, signal, hold });
 
 		const shared = this.shared.open(cap, capInput);
-		// Outside text stays outside text through a projection.
-		if (cap.capability.untrusted) {
-			taint.labels.add('untrusted');
-		}
+		// A projection taints as itself, not as its capability.
+		recordRead(taint, cap, ref);
 		if (!projection || !projectionInfo) {
-			taint.caps.add(cap.name);
-			if (cap.capability.sensitive) {
-				taint.labels.add('sensitive');
-			}
 			return shared;
 		}
 
-		// A projection taints as itself: one marked not sensitive is readable even where its capability isn't.
-		taint.caps.add(target);
-		if (projectionInfo.sensitive) {
-			taint.labels.add('sensitive');
-		}
 		const declassifies = cap.capability.sensitive && !projectionInfo.sensitive;
 		const errors = declassifies
 			? {
 				kind: 'hidden' as const,
 				replacement: () => new Error(`caps/${target} failed. Its error may hold private data, so only the user sees it.`),
-				report: (error: unknown) => this.ui.log(whoName, `caps/${target} failed: ${error instanceof Error ? error.message : String(error)}`),
+				report: (error: unknown) => this.ui.log(who.name, `caps/${target} failed: ${error instanceof Error ? error.message : String(error)}`),
 			}
 			: { kind: 'shown' as const };
 		return project(shared, projection, errors);
@@ -460,7 +410,7 @@ export class Runtime {
 	private async askBeforeStarting(request: { who: Principal; cap: CatalogueEntry; input: unknown; taint: Taint; signal: AbortSignal; hold: Hold }) {
 		const { who, cap, input, taint, signal, hold } = request;
 		const { effect, external, description } = cap.capability;
-		const whoName = principalName(who);
+		const whoName = who.name;
 
 		const decline = (message: string) => {
 			taint.declined.push(message);
@@ -474,9 +424,10 @@ export class Runtime {
 
 		// Flow rule 1: once private data is held, any call that leaves the network
 		// asks. With no input, whether it calls at all can still tell the outside something.
-		const labels = this.labelsOf(who, taint);
+		// What the run holds: its own, and what whoever it is for already held.
+		const { labels } = merged(taint, who.holds);
 		if (external && labels.has('sensitive')) {
-			if (who.kind === 'agent' && who.agent.ruleFor(cap.name, 'send') === 'deny') {
+			if (who.ruleFor(cap.name, 'send') === 'deny') {
 				throw decline(`${whoName} may not send private data to ${cap.name}: the user's policy denies it.`);
 			}
 			const what = cap.capability.input === undefined
@@ -503,8 +454,7 @@ export class Runtime {
 		if (!isGated(subject)) {
 			return;
 		}
-		// The user running something still asks: a mistyped command mustn't restart anything.
-		let rule: Rule = who.kind === 'agent' ? who.agent.ruleFor(cap.name, 'change') : 'ask';
+		let rule = who.ruleFor(cap.name, 'change');
 		// Flow rule 2: after reading outside text, a change asks whatever policy allows,
 		// since the text could have asked for it.
 		const steerable = effect !== 'none' && labels.has('untrusted');
@@ -519,7 +469,8 @@ export class Runtime {
 		}
 
 		const choices: Choice[] = [{ id: 'once', label: 'yes' }];
-		if (who.kind === 'agent' && !hasFloor(subject) && !steerable) {
+		// "Always" is offered only where it can be kept, and where it would be followed.
+		if (who.rules && !hasFloor(subject) && !steerable) {
 			choices.push({ id: 'always', label: `always for ${whoName}` });
 		}
 		choices.push({ id: 'no', label: 'no' });
@@ -541,8 +492,8 @@ export class Runtime {
 		}
 		const answer = await hold(this.ui.ask(approval, signal));
 
-		if (answer === 'always' && who.kind === 'agent') {
-			who.agent.rules.set(cap.name, 'change', 'allow');
+		if (answer === 'always' && who.rules) {
+			who.rules.set(cap.name, 'change', 'allow');
 			this.ui.say(`${whoName} may now ${description.toLowerCase()} (${cap.name}) without asking. Undo with: /reset @${whoName} caps/${cap.name}`);
 		}
 		if (answer === 'no') {
@@ -554,7 +505,7 @@ export class Runtime {
 	 * Whether `agent` may read what `taint` describes without being asked: every
 	 * source it read allows it. A run that read nothing is readable.
 	 */
-	readable(agent: Agent, taint: Taint): boolean {
+	readable(agent: Agent, taint: Held): boolean {
 		return this.readRule(agent, taint) === 'allow';
 	}
 
@@ -563,7 +514,7 @@ export class Runtime {
 	 * across its sources. Decides and touches nothing: showing the output and
 	 * asking the user are `mayRead`'s.
 	 */
-	readRule(agent: Agent, taint: Taint): Rule {
+	readRule(agent: Agent, taint: Held): Rule {
 		return strictest(this.readRules(agent, taint).map(({ rule }) => rule));
 	}
 
@@ -573,7 +524,7 @@ export class Runtime {
 	 * to ask, and records what the conversation now holds. One method, so a
 	 * sink can't hand an agent output without the record that it has it.
 	 */
-	async mayRead(agent: Agent, value: unknown, taint: Taint, title: string): Promise<boolean> {
+	async mayRead(agent: Agent, value: unknown, taint: Held, title: string): Promise<boolean> {
 		const rule = this.readRule(agent, taint);
 		const rules = this.readRules(agent, taint);
 		if (rule === 'deny') {
@@ -651,8 +602,8 @@ export class Runtime {
 	async deliver(agent: Agent, request: DeliverRequest): Promise<Delivery> {
 		const { name } = request;
 		const title = targetLabel(name);
-		const invokable = this.resolve(asAgent(agent), agent, name);
-		const run = await this.collect({ who: asAgent(agent), owner: agent, ...request });
+		const invokable = this.resolve(agent, agent, name);
+		const run = await this.collect({ who: agent, owner: agent, ...request });
 		const { ending } = run;
 		const readable = this.readable(agent, run.taint);
 		// From what was known before it ran, so two withheld runs can't differ by how far they got.

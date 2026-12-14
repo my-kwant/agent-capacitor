@@ -1,6 +1,7 @@
 import type { SubjectRules, Table } from './store.ts';
-import type { Agent } from './agents.ts';
 import type { Effect } from './define.ts';
+import type { CatalogueEntry } from './registry.ts';
+import { NOTHING_HELD, type Held } from './taint.ts';
 
 // What an agent may do without asking, decided in one place.
 //
@@ -26,21 +27,34 @@ export const DEFAULT_POLICY: Policy = { read: 'allow', readSensitive: 'ask', mut
 export type AgentRecord = { name: string; groups: string[]; policy: Policy };
 
 /**
- * Who a run is for: the user, who may run and read anything, or an agent,
- * checked against its own rules.
+ * Who a run is for. The gate asks a principal these questions and nothing
+ * else, so it never needs to know whether it is the user or an agent.
  */
-export type Principal = { kind: 'user' } | { kind: 'agent'; agent: Agent };
-
-export const USER: Principal = { kind: 'user' };
-
-export function asAgent(agent: Agent): Principal {
-	return { kind: 'agent', agent };
+export interface Principal {
+	/** How it is named to the user. */
+	readonly name: string;
+	/** Whether it can use this capability at all. */
+	reaches(cap: CatalogueEntry): boolean;
+	/** What it may do with the named capability or projection without asking. */
+	ruleFor(subjectName: string, action: Action): Rule;
+	/** What it already holds before a run starts: for an agent, its conversation. */
+	readonly holds: Held;
+	/** Where an "always" answer is kept. Undefined for one that has nowhere to keep it, so it is never offered. */
+	readonly rules: CapabilityRules | undefined;
 }
 
-/** How a principal is named to the user: "root" for the user, as the shell does. */
-export function principalName(principal: Principal): string {
-	return principal.kind === 'user' ? 'root' : principal.agent.name;
-}
+/**
+ * The user, who reaches every capability and reads anything. Starting a
+ * change or sending private data out still asks: a mistyped command mustn't
+ * restart anything. Named "root", as a shell names it.
+ */
+export const USER: Principal = {
+	name: 'root',
+	reaches: () => true,
+	ruleFor: (_subjectName, action) => (action === 'read' ? 'allow' : 'ask'),
+	holds: NOTHING_HELD,
+	rules: undefined,
+};
 
 /**
  * Reading a run's output; starting a capability that changes something or

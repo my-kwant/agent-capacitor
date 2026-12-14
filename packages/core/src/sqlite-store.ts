@@ -1,6 +1,6 @@
 import { chmodSync, closeSync, openSync } from 'node:fs';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
-import type { Context, Label } from './runtime.ts';
+import type { Held, Label } from './taint.ts';
 import type { Store, Table } from './store.ts';
 
 // A Store in one SQLite file, through Node's built-in node:sqlite, which is
@@ -27,8 +27,8 @@ function asItIs<Value>(): Codec<Value> {
 	return { encode: (value) => value, decode: (json) => json as Value };
 }
 
-/** A Context holds Sets, which JSON has no form for: they are stored as arrays. */
-const CONTEXT: Codec<Context> = {
+/** What a conversation holds is in Sets, which JSON has no form for: they are stored as arrays. */
+const CONTEXT: Codec<Held> = {
 	encode: (context) => ({ labels: [...context.labels], sources: [...context.sources] }),
 	decode: (json) => {
 		const stored = json as { labels: Label[]; sources: string[] };

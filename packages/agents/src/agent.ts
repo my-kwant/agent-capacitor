@@ -1,4 +1,4 @@
-import { PROGRAM_NAME, asAgent, newTaint, targetLabel, type Observable, type Agent, type Choice, type Runtime } from '@ajit/core';
+import { PROGRAM_NAME, newTaint, targetLabel, type Observable, type Agent, type Choice, type Runtime } from '@ajit/core';
 import { stamped, systemClock, type Clock } from './clock.ts';
 import { systemPrompt } from './prompt.ts';
 import { DEFAULT_VIEWS, compileView, viewModules, type ViewSetup } from './views.ts';
@@ -222,7 +222,7 @@ async function showView(runtime: Runtime, surface: Surface, agent: Agent, args: 
   }
   const viewSource = String(args.source ?? '');
   // Resolved for this agent: the view opens it without knowing whether it is a capability or a program.
-  const source = runtime.resolve(asAgent(agent), agent, program);
+  const source = runtime.resolve(agent, agent, program);
   if (source.shape?.gives === 'none') {
     return { error: `${program} gives nothing, so a view has nothing to show. Run it with run_program.` };
   }

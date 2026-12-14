@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
-import { Agents, DEFAULT_POLICY, HEADLESS, Runtime, asAgent, loadCaps, memoryStore, newTaint, sqliteStore, type AgentRecord, type Store, type Table } from '../src/index.ts';
+import { Agents, DEFAULT_POLICY, HEADLESS, Runtime, loadCaps, memoryStore, newTaint, sqliteStore, type AgentRecord, type Store, type Table } from '../src/index.ts';
 
 // What is remembered about agents is in a store, which only the registry
 // (`Agents`) reads and writes: a second implementation can persist it, and two
@@ -83,7 +83,7 @@ describe(`the store, ${where}`, () => {
 		agent.rules.set('secret/shares', 'read', 'deny');
 		const taint = newTaint();
 		taint.labels.add('sensitive');
-		taint.caps.add('secret/salary');
+		taint.sources.add('secret/salary');
 		agent.conversation.absorb(taint);
 
 		const restored = registry('shared', store).get(agent.name)!;
@@ -91,7 +91,7 @@ describe(`the store, ${where}`, () => {
 		assert.equal(restored.ruleFor('secret/shares', 'read'), 'deny');
 		assert.deepEqual([...restored.conversation.holds.labels], ['sensitive']);
 		// Holding private data, an outside call asks, and HEADLESS refuses.
-		const run = await gate.collect({ who: asAgent(restored), owner: restored, name: 'caps/out/ping' });
+		const run = await gate.collect({ who: restored, owner: restored, name: 'caps/out/ping' });
 		assert.equal(run.ending.kind, 'failed');
 	});
 
@@ -153,7 +153,7 @@ describe('the SQLite store', () => {
 		agent.rules.set('secret/shares', 'read', 'deny');
 		const taint = newTaint();
 		taint.labels.add('sensitive');
-		taint.caps.add('secret/salary');
+		taint.sources.add('secret/salary');
 		agent.conversation.absorb(taint);
 		agent.conversation.keep([{ role: 'user', content: 'hello' }]);
 		await agent.programs.save('bad', `export default async () => missing;`);
