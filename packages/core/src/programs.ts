@@ -8,6 +8,7 @@ import * as esbuild from 'esbuild';
 import { PROGRAM_NAME, importRefusal, importsRefused, outsideFiles, type ImportRule } from './imports.ts';
 import { capModule, type CatalogueEntry } from './registry.ts';
 import type { Gives } from './define.ts';
+import { parseTarget } from './target.ts';
 import { declaredSchemas, type Shape } from './sandbox/quickjs.ts';
 import type { Dirs, ProgramRecord, Table } from './store.ts';
 
@@ -265,7 +266,7 @@ async function checkView(dirs: Dirs, agent: string, groups: readonly string[], t
 	}
 	const name = `view.${target.replace(/\//g, '-')}`;
 	let sourceImport = `./${target}.ts`;
-	if (target.startsWith('caps/')) {
+	if (parseTarget(target).kind === 'capability') {
 		sourceImport = target;
 	}
 	await writeFile(

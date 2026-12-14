@@ -1,4 +1,4 @@
-import { asAgent, type Action, type Agent, type CatalogueEntry, type Rule, type Runtime } from '@ajit/core';
+import { asAgent, capabilityRefText, type Action, type Agent, type CatalogueEntry, type Rule, type Runtime } from '@ajit/core';
 import { DEFAULT_VIEWS, viewModules, type ViewSetup } from './views.ts';
 
 // What an agent is told: how to answer, how to write programs and views, and
@@ -84,7 +84,7 @@ function describeProjections(cap: CatalogueEntry, listingStyle: Listing, ruleOf:
     return '';
   }
   const lines = entries.map(([projectionName, projection]) => {
-    const rule = ruleOf(`${cap.name}#${projectionName}`, 'read');
+    const rule = ruleOf(capabilityRefText({ cap: cap.name, projection: projectionName }), 'read');
     let readability = projection.sensitive ? 'sensitive' : 'readable';
     if (rule === 'deny') {
       readability = projection.sensitive ? 'sensitive, not readable by you' : 'not readable by you';

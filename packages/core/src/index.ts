@@ -11,6 +11,7 @@ export { memoryStore, type Dirs, type ProgramRecord, type Store, type SubjectRul
 export { sqliteStore, type SqliteStore } from './sqlite-store.ts';
 export type { Shape } from './sandbox/quickjs.ts';
 export * from './policy.ts';
+export * from './target.ts';
 export * from './runtime.ts';
 /** The host's one stream type: what an Invokable's values are, and what a sink subscribes to. */
 export type { Observable } from 'rxjs';

@@ -1,4 +1,4 @@
-import { ACTIONS, DEFAULT_POLICY, PROGRAM_NAME, USER, asAgent, type Action, type Agent, type Rule, type Runtime } from '@ajit/core';
+import { ACTIONS, CAPS_PREFIX, DEFAULT_POLICY, PROGRAM_NAME, USER, asAgent, parseCapabilityRef, withoutCapsPrefix, type Action, type Agent, type Rule, type Runtime } from '@ajit/core';
 import { KIND } from '@ajit/agents';
 import type { Conversations } from './conversations.ts';
 import { RESERVED_NAMES, type Terminal } from './terminal.ts';
@@ -36,22 +36,12 @@ Commands start with "/":
 const RULE_USAGE = 'Usage: /allow, /ask or /deny @<agent> <read|change|send> [sensitive | caps/<group>/<name>]';
 const SEND_ASKS = 'Sending private data out asks at least: use /ask or /deny.';
 
-const CAPS_PREFIX = 'caps/';
-
 /** The agent an "@<agent>" word names, or undefined: an agent is always referred to with "@". */
 function agentNamed(word: string | undefined): string | undefined {
 	if (!word?.startsWith('@')) {
 		return undefined;
 	}
 	return word.slice(1);
-}
-
-/** The capability or projection a "caps/<group>/<name>[#<projection>]" word names, as the runtime names it. */
-function capabilityNamed(word: string | undefined): string | undefined {
-	if (!word?.startsWith(CAPS_PREFIX)) {
-		return undefined;
-	}
-	return word.slice(CAPS_PREFIX.length);
 }
 
 function errorMessage(err: unknown): string {
@@ -129,7 +119,7 @@ export class Shell {
 			case '/deny':
 				return this.setRule(word.slice(1) as Rule, agentNamed(rest[0]) ?? '', rest[1], rest[2]);
 			case '/reset':
-				return this.resetCapability(agentNamed(rest[0]) ?? '', capabilityNamed(rest[1]));
+				return this.resetCapability(agentNamed(rest[0]) ?? '', withoutCapsPrefix(rest[1]));
 			case '/ls':
 				return this.list(rest[0]);
 			case '/cat':
@@ -259,8 +249,8 @@ export class Shell {
 
 	/** A rule for one capability or projection, which comes before the agent's own. */
 	private setCapabilityRule(rule: Rule, agent: Agent, action: Action, target: string) {
-		const subjectName = capabilityNamed(target);
-		const [capName = '', projectionName] = (subjectName ?? '').split('#');
+		const subjectName = withoutCapsPrefix(target);
+		const { cap: capName, projection: projectionName } = parseCapabilityRef(subjectName ?? '');
 		const cap = this.runtime.caps.get(capName);
 		if (subjectName === undefined || !cap || (projectionName !== undefined && !(projectionName in cap.projections))) {
 			return this.say(`No capability or projection "${target}". See: /ls caps`);
@@ -312,7 +302,7 @@ export class Shell {
 		if (path === 'caps') {
 			return this.say(this.groups().map((group) => `${CAPS_PREFIX}${group}`).join('\n'));
 		}
-		const group = capabilityNamed(path);
+		const group = withoutCapsPrefix(path);
 		if (group !== undefined) {
 			return this.listGroup(path, group);
 		}

@@ -1,4 +1,5 @@
 import { readdir } from 'node:fs/promises';
+import { capabilityRefText } from './target.ts';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { z } from 'zod';
@@ -139,13 +140,8 @@ export function capModule(name: string, schemas: Schemas, gives: Gives, projecti
 	lines.push(`export default __cap(${JSON.stringify(name)}, ${JSON.stringify(gives)}, { ${input}${output} });`);
 	// Each projection is the capability's run, seen through it: the host opens "<name>#<projection>".
 	for (const [projectionName, projection] of Object.entries(projections)) {
-		const target = JSON.stringify(projectionTarget(name, projectionName));
+		const target = JSON.stringify(capabilityRefText({ cap: name, projection: projectionName }));
 		lines.push(`export const ${projectionName} = __cap(${target}, ${JSON.stringify(gives)}, { ${input}output: ${projection.output} });`);
 	}
 	return lines.join('\n');
-}
-
-/** How a program's call names a projection to the host: "<group>/<name>#<projection>". */
-function projectionTarget(capName: string, projectionName: string): string {
-	return `${capName}#${projectionName}`;
 }

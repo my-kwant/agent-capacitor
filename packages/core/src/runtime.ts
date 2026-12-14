@@ -7,15 +7,13 @@ import { Programs } from './programs.ts';
 import { memoryStore, type Dirs, type Store, type Table } from './store.ts';
 import { asAgent, Overrides, decide, hasFloor, isGated, principalName, strictest, type Action, type Agent, type Principal, type Rule, type Subject } from './policy.ts';
 import type { CatalogueEntry } from './registry.ts';
+import { capabilityRefText, parseCapabilityRef, parseTarget, targetLabel } from './target.ts';
 import { runInSandbox, type Shape } from './sandbox/quickjs.ts';
 
 // Every decision about what an agent may do, and every run. The runtime
 // reaches the user only through RuntimeUi: it asks, shows output, and says
 // what changed. How that looks is the app's business.
 
-
-/** How a target names a capability rather than a program: "caps/<group>/<name>". */
-const CAPABILITY_PREFIX = 'caps/';
 
 export type Choice = { id: string; label: string };
 
@@ -170,14 +168,6 @@ export type Delivery =
 	| { kind: 'nothing-arrived'; afterMs: number }
 	| { kind: 'withheld'; schema: string | undefined; instead: string[] };
 
-/** How a target is named to the user: a capability as itself, a program as its file. */
-export function targetLabel(target: string): string {
-	if (target.startsWith(CAPABILITY_PREFIX)) {
-		return target;
-	}
-	return `~/${target}.ts`;
-}
-
 function errorText(error: unknown): string {
 	if (error instanceof Error) {
 		return error.message;
@@ -315,7 +305,7 @@ export class Runtime {
 
 	/** A capability, or a projection of it ("<cap>#<projection>"), as the policy sees it. */
 	private subjectOf(name: string): Subject | undefined {
-		const [capName = '', projectionName] = name.split('#');
+		const { cap: capName, projection: projectionName } = parseCapabilityRef(name);
 		const cap = this.caps.get(capName);
 		if (!cap) {
 			return undefined;
@@ -364,15 +354,16 @@ export class Runtime {
 	 * when opened, where the sink already handles a failed run.
 	 */
 	resolve(who: Principal, owner: string, name: string): Invokable {
-		if (name.startsWith(CAPABILITY_PREFIX)) {
-			return this.capabilityInvokable(who, name.slice(CAPABILITY_PREFIX.length));
+		const target = parseTarget(name);
+		if (target.kind === 'capability') {
+			return this.capabilityInvokable(who, capabilityRefText(target));
 		}
-		return this.programInvokable(who, owner, name);
+		return this.programInvokable(who, owner, target.name);
 	}
 
 	/** A capability or one of its projections, run directly, without a program around it. */
 	private capabilityInvokable(who: Principal, target: string): Invokable {
-		const [capName = '', projectionName] = target.split('#');
+		const { cap: capName, projection: projectionName } = parseCapabilityRef(target);
 		const cap = this.capsFor(who).find((candidate) => candidate.name === capName);
 		const invokable: Invokable = {
 			open: (input, run) => {
@@ -448,7 +439,7 @@ export class Runtime {
 		const { taint } = run;
 		const hold = run.hold ?? withoutHolding;
 		const whoName = principalName(who);
-		const [capName = '', projectionName] = target.split('#');
+		const { cap: capName, projection: projectionName } = parseCapabilityRef(target);
 		const cap = this.capsFor(who).find((candidate) => candidate.name === capName);
 		if (!cap) {
 			throw new Error(`"caps/${capName}" isn't available to ${whoName}.`);
@@ -499,10 +490,11 @@ export class Runtime {
 	async readableInstead(agent: Agent, owner: string, name: string): Promise<string[]> {
 		const reachable = new Map(this.capsFor({ kind: 'agent', agent }).map((cap) => [cap.name, cap]));
 		const imported = new Set<string>();
-		if (name.startsWith(CAPABILITY_PREFIX)) {
-			imported.add(name.slice(CAPABILITY_PREFIX.length));
+		const target = parseTarget(name);
+		if (target.kind === 'capability') {
+			imported.add(target.cap);
 		} else {
-			await this.collectImports(owner, name, imported, new Set());
+			await this.collectImports(owner, target.name, imported, new Set());
 		}
 
 		const lines: string[] = [];
@@ -512,8 +504,9 @@ export class Runtime {
 				continue;
 			}
 			const readsOf = (subjectName: string) => this.decide(agent, subjectName, 'read');
-			const readable = Object.keys(cap.projections).filter((projectionName) => readsOf(`${capName}#${projectionName}`) === 'allow');
-			const hidesSomething = [capName, ...Object.keys(cap.projections).map((projectionName) => `${capName}#${projectionName}`)].some((subjectName) => readsOf(subjectName) !== 'allow');
+			const projectionSubjects = Object.keys(cap.projections).map((projection) => ({ projection, subjectName: capabilityRefText({ cap: capName, projection }) }));
+			const readable = projectionSubjects.filter(({ subjectName }) => readsOf(subjectName) === 'allow').map(({ projection }) => projection);
+			const hidesSomething = [capName, ...projectionSubjects.map(({ subjectName }) => subjectName)].some((subjectName) => readsOf(subjectName) !== 'allow');
 			if (readable.length > 0 && hidesSomething) {
 				lines.push(`import { ${readable.join(', ')} } from 'caps/${capName}';`);
 			}
@@ -862,4 +855,3 @@ function givesOf(shape: Shape | undefined, values: unknown[], ending: Ending): G
 	}
 	return 'one';
 }
-
