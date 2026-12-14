@@ -206,11 +206,14 @@ async function saveProgram(dirs: Dirs, agent: string, groups: readonly string[],
 }
 
 /**
- * What a program gives, read from its types: tsc writes the declaration of a
- * constant whose type is the answer, and the answer is read from that file.
- * A separate run of tsc, so that emitting declarations can't add errors to
- * the program's own typecheck. Undefined when the types don't say: a return
- * type of `any`, or one that may be either kind.
+ * What a program gives, read from its types. The probe file assigns the
+ * answer, a type, to a constant of a type nothing fits, so tsc's one error
+ * names it: `Type '"many"' is not assignable to type '"?"'`. Nothing is
+ * emitted: asking tsc for declarations instead writes one beside every file
+ * the program imports, outside the home. A run of tsc apart from the
+ * program's own typecheck, so the probe can't add errors to it. Undefined
+ * when the types don't say: a return type of `any`, or one that may be
+ * either kind.
  *
  * "one" may still turn out to be none: `Promise<number | undefined>` is one.
  */
@@ -230,16 +233,16 @@ type KindOfResult<R> = IsAny<R> extends true
 	? 'none'
 	: 'one';
 type KindOf<P> = IsAny<P> extends true ? 'unknown' : P extends Subscribable<any> ? 'many' : P extends (...args: any[]) => infer R ? KindOfResult<R> : 'unknown';
-declare function kindOf<P>(program: P): KindOf<P>;
-export const kind = kindOf(program);
+declare const kind: KindOf<typeof program>;
+export const answer: '?' = kind;
 `,
 	);
-	const out = join(home, '.kinds', name);
-	await writeTsconfig(dirs, agent, groups, probe, [`${probe}.ts`], { noEmit: false, declaration: true, emitDeclarationOnly: true, outDir: out });
-	// Its errors don't matter: the program already passed its own typecheck.
-	await promisify(execFile)(TSC, ['-p', `tsconfig.${probe}.json`], { cwd: home, timeout: 60_000 }).catch(() => undefined);
-	const declared = await readFile(join(out, `${probe}.d.ts`), 'utf8').catch(() => '');
-	const kind = /\bkind: "(one|many|none)";/.exec(declared)?.[1];
+	await writeTsconfig(dirs, agent, groups, probe, [`${probe}.ts`]);
+	const reported = await promisify(execFile)(TSC, ['-p', `tsconfig.${probe}.json`], { cwd: home, timeout: 60_000 }).then(
+		() => '',
+		(failure: { stdout?: string }) => failure.stdout ?? '',
+	);
+	const kind = /Type '"(one|many|none)"' is not assignable to type '"\?"'/.exec(reported)?.[1];
 	return kind as Gives | undefined;
 }
 
