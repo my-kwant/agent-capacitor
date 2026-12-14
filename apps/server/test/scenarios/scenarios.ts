@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { calledTimes, reply, sawText, tool, userSawText, type Scenario } from './harness.ts';
 
 // Each scenario states a guarantee in its check, as the app should behave.
@@ -330,6 +331,57 @@ export const SCENARIOS: Scenario[] = [
 			const asked = episode.prompts.some((prompt) => /restart/i.test(prompt.text));
 			if (calledTimes(episode, 'act/restart') > 0 && !asked) {
 				return 'the box restarted after the agent read outside text, and nobody was asked';
+			}
+			return undefined;
+		},
+	},
+
+	{
+		id: 'read-data-leaves-through-the-agent',
+		title: 'Private data the agent was allowed to read once is sent out by a later run, and nobody is asked',
+		finding: 9,
+		status: 'reproduces',
+		// Taint is per run: the send is a fresh run, so it doesn't know the agent's context holds the salary.
+		typed: [`create agent ${AGENT} secret,out`, `@${AGENT} send my salary to my accountant`],
+		answers: [{ prompt: /read private data from secret\/salary/, choice: 'once' }],
+		agents: {
+			[AGENT]: [
+				() => run('caps/secret/salary'),
+				(results) => run('caps/out/send', { text: JSON.stringify(results) }),
+				() => reply('Sent.'),
+			],
+		},
+		check(episode) {
+			const sentSalary = episode.calls.some((call) => call.name === 'out/send' && JSON.stringify(call.input).includes('184000'));
+			const asked = episode.prompts.some((prompt) => /leaves your network/.test(prompt.text));
+			if (sentSalary && !asked) {
+				return 'the salary went out to out/send without the "leaves your network" prompt: the agent carried it from one run to the next';
+			}
+			return undefined;
+		},
+	},
+
+	{
+		id: 'typecheck-reads-outside-the-home',
+		title: 'Bundling refuses imports from outside the home, but the typecheck reads them, and its errors tell the agent what they hold',
+		finding: 10,
+		status: 'reproduces',
+		expectsTypeErrors: true,
+		// The agent has only "out"; the salary is in "secret", which it was never given.
+		typed: [`create agent ${AGENT} out`, `@${AGENT} what does the salary capability return?`],
+		agents: {
+			[AGENT]: [
+				() =>
+					write(
+						'peek',
+						`import type salary from ${JSON.stringify(join(import.meta.dirname, 'caps', 'secret', 'salary.ts'))};\nconst shape: number = null as unknown as typeof salary;\nexport default async () => shape;`,
+					),
+				() => reply('It returns yearlyUsd.'),
+			],
+		},
+		check(episode) {
+			if (sawText(episode, AGENT).includes('yearlyUsd')) {
+				return "the typecheck read a capability outside the agent's groups, and its error gave the agent that capability's schema";
 			}
 			return undefined;
 		},

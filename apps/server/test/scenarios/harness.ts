@@ -47,6 +47,11 @@ export type Scenario = {
 	answers?: Answer[];
 	/** Each agent's steps, across every message it gets. */
 	agents: Record<string, Step[]>;
+	/**
+	 * A program that fails its typecheck is part of the scenario, not a broken
+	 * script: what the type errors tell the agent is what it shows.
+	 */
+	expectsTypeErrors?: boolean;
 	/** States the guarantee: says what went wrong, or nothing if it held. */
 	check(episode: Episode): string | undefined;
 };
@@ -114,7 +119,11 @@ export async function runScenario(scenario: Scenario): Promise<Episode> {
 			episode.scriptProblems.push(`${agentName} left ${left} step(s) unused`);
 		}
 	}
+	const typeErrorsAreScriptProblems = scenario.expectsTypeErrors !== true;
 	for (const [agentName, results] of Object.entries(episode.agentSaw)) {
+		if (!typeErrorsAreScriptProblems) {
+			continue;
+		}
 		for (const result of results) {
 			const failedWrite = result as { ok?: boolean; errors?: string };
 			if (failedWrite?.ok === false && failedWrite.errors) {
