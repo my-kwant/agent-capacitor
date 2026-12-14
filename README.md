@@ -127,6 +127,7 @@ Then open the address it prints. Type `help` for the commands.
   AJIT_API_KEY=<only if your server needs one>
   AJIT_MODEL_LOCATION=local          # if the model runs on this machine or your network
   AJIT_TIME_ZONE=America/New_York   # if the machine's zone isn't yours
+  AJIT_STORE=.proto-home/kept.sqlite # to keep agents, rules, conversations and programs across restarts
   ```
 
 - **Capabilities.** With no `caps/` folder of your own, the app uses the
@@ -290,9 +291,12 @@ wrote.
 ## Status and what's next
 
 Working: agents, routing, programs, views, policy and taint, approvals, voice
-input, and the three evals. Everything lives in memory and is gone on restart,
-so today a program serves the request that made it. What it remembers sits
-behind one `Store` interface, so persistence is a second implementation of it.
+input, and the three evals. By default everything lives in memory and is gone
+on restart. Set `AJIT_STORE` to a file and agents, their rules, their
+conversations and their programs are there at the next start: what a-jit
+remembers sits behind one `Store` interface, and that file is its SQLite
+implementation. It holds whatever agents were allowed to read, so it is
+created readable by you only; keep it out of backups you share.
 
 Next, roughly in order (see [design.md](design.md)):
 

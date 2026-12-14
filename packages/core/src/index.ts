@@ -8,6 +8,7 @@ export { zodSource } from './zod-source.ts';
 export { importRefusal, importSpecifiers, importsRefused, type ImportRule } from './imports.ts';
 export { PROGRAM_NAME, Programs, type CheckResult } from './programs.ts';
 export { memoryStore, type Dirs, type Store, type SubjectRules, type Table } from './store.ts';
+export { sqliteStore, type SqliteStore } from './sqlite-store.ts';
 export { runInSandbox, type Host, type Shape } from './sandbox/quickjs.ts';
 export * from './policy.ts';
 export * from './runtime.ts';
