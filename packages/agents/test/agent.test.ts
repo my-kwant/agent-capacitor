@@ -43,11 +43,13 @@ async function toolResult(runtime: Runtime, surface: Surface, agent: Agent, name
 
 describe('agent', () => {
 	test('an error built from data the agent may not read reaches only the user', async () => {
-		const runtime = new Runtime(caps, HEADLESS, { caps: CAPS, homes: HOMES });
+		const { surface, shown } = recording();
+		// The runtime tells the user how a withheld run really ended.
+		const ui = { ...HEADLESS, log: (_who: string, text: string, detail?: string) => void shown.push(detail ? `${text}\n${detail}` : text) };
+		const runtime = new Runtime(caps, ui, { caps: CAPS, homes: HOMES });
 		// "ask", not "deny": with deny, a program that imports the shares doesn't build, so it never reads them.
 		const agent: Agent = { name: 'tester', groups: ['secret'], policy: { ...DEFAULT_POLICY, readSensitive: 'ask' } };
 		runtime.agents.set(agent.name, agent);
-		const { surface, shown } = recording();
 
 		const saved = await runtime.programs.save(
 			agent.name,

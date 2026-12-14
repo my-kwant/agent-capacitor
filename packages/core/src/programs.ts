@@ -7,7 +7,9 @@ import { promisify } from 'node:util';
 import * as esbuild from 'esbuild';
 import { PROGRAM_NAME, importRefusal, importsRefused, outsideFiles, type ImportRule } from './imports.ts';
 import { capModule, type CatalogueEntry } from './registry.ts';
-import type { Dirs, Table } from './store.ts';
+import type { Gives } from './define.ts';
+import { declaredSchemas, type Shape } from './sandbox/quickjs.ts';
+import type { Dirs, ProgramRecord, Table } from './store.ts';
 
 export { PROGRAM_NAME };
 
@@ -104,22 +106,40 @@ export type CheckResult = { ok: true } | { ok: false; errors: string };
 
 /**
  * An installation's programs: files in each agent's home under `dirs.homes`,
- * typechecked against the capabilities under `dirs.caps`. Which of them are
- * broken is kept in the store's table.
+ * typechecked against the capabilities under `dirs.caps`. What each save
+ * found (broken, or what the program gives and declares) is kept in the
+ * store's table.
  */
 export class Programs {
 	constructor(
 		readonly dirs: Dirs,
-		/** Programs whose last save didn't typecheck, as "<agent>/<name>". They don't run. */
-		private readonly broken: Table<true>,
+		/** What the last save of each program found, as "<agent>/<name>". */
+		private readonly records: Table<ProgramRecord>,
+		/** The catalogue: what a program's capability imports are bundled from. */
+		private readonly caps: ReadonlyMap<string, CatalogueEntry>,
 	) { }
 
 	path(agent: string, name: string): string {
 		return join(this.dirs.homes, agent, `${name}.ts`);
 	}
 
+	/** A program whose last save didn't typecheck. It doesn't run. */
 	isBroken(agent: string, name: string): boolean {
-		return this.broken.has(`${agent}/${name}`);
+		return this.records.get(`${agent}/${name}`)?.state === 'broken';
+	}
+
+	/**
+	 * What a program gives and declares, as its last save found: known before
+	 * it runs, so a sink can refuse it or describe it without starting it.
+	 * Undefined for one that is broken, was never saved through here, or whose
+	 * kind couldn't be told.
+	 */
+	shapeOf(agent: string, name: string): Shape | undefined {
+		const record = this.records.get(`${agent}/${name}`);
+		if (record?.state !== 'checked' || record.gives === undefined) {
+			return undefined;
+		}
+		return record.schema === undefined ? { gives: record.gives } : { gives: record.gives, schema: record.schema };
 	}
 
 	/** An agent's program names, sorted. */
@@ -133,16 +153,37 @@ export class Programs {
 		return readFile(this.path(agent, name), 'utf8').catch(() => undefined);
 	}
 
-	save(agent: string, groups: readonly string[], name: string, source: string): Promise<CheckResult> {
-		return saveProgram(this.dirs, this.broken, agent, groups, name, source);
+	/** Saves a program, typechecks it, and records what was found. */
+	async save(agent: string, groups: readonly string[], name: string, source: string): Promise<CheckResult> {
+		const key = `${agent}/${name}`;
+		const result = await saveProgram(this.dirs, agent, groups, name, source);
+		if (!result.ok) {
+			this.records.set(key, { state: 'broken' });
+			return result;
+		}
+		// Two probes, side by side: its kind from its types, and its schemas from
+		// loading it. A module that fails to load declares nothing here; running it says why.
+		const [gives, schema] = await Promise.all([
+			kindFromTypes(this.dirs, agent, groups, name),
+			this.bundle(agent, name).then(declaredSchemas).catch(() => undefined),
+		]);
+		const record: ProgramRecord = { state: 'checked' };
+		if (gives !== undefined) {
+			record.gives = gives;
+		}
+		if (schema !== undefined) {
+			record.schema = schema;
+		}
+		this.records.set(key, record);
+		return result;
 	}
 
 	checkView(agent: string, groups: readonly string[], target: string, source: string, modules: readonly string[] = []): Promise<CheckResult> {
 		return checkView(this.dirs, agent, groups, target, source, modules);
 	}
 
-	bundle(agent: string, name: string, caps: ReadonlyMap<string, CatalogueEntry>): Promise<string> {
-		return bundleProgram(this.dirs, agent, name, caps);
+	bundle(agent: string, name: string): Promise<string> {
+		return bundleProgram(this.dirs, agent, name, this.caps);
 	}
 }
 
@@ -150,27 +191,56 @@ export class Programs {
 const PROGRAM_FILE = /^[a-z][a-z0-9-]*\.ts$/;
 
 /**
- * Saves a program and typechecks the agent's home. A program that imports
- * what it may not is refused before it is written, so no tool ever reads
- * what it names; one already saved under that name stops running.
+ * Writes a program and typechecks it. A program that imports what it may not
+ * is refused before it is written, so no tool ever reads what it names.
  */
-async function saveProgram(dirs: Dirs, broken: Table<true>, agent: string, groups: readonly string[], name: string, source: string): Promise<CheckResult> {
+async function saveProgram(dirs: Dirs, agent: string, groups: readonly string[], name: string, source: string): Promise<CheckResult> {
 	const home = await homeOf(dirs, agent);
-	const key = `${agent}/${name}`;
 	const refused = importsRefused(source, home, { kind: 'program', home });
 	if (refused.length > 0) {
-		broken.set(key, true);
 		return { ok: false, errors: refused.join('\n') };
 	}
 	await writeTsconfig(dirs, agent, groups, name, [`${name}.ts`]);
 	await writeFile(join(home, `${name}.ts`), source);
-	const result = await typecheck(dirs, home, groups, name);
-	if (result.ok) {
-		broken.delete(key);
-	} else {
-		broken.set(key, true);
-	}
-	return result;
+	return typecheck(dirs, home, groups, name);
+}
+
+/**
+ * What a program gives, read from its types: tsc writes the declaration of a
+ * constant whose type is the answer, and the answer is read from that file.
+ * A separate run of tsc, so that emitting declarations can't add errors to
+ * the program's own typecheck. Undefined when the types don't say: a return
+ * type of `any`, or one that may be either kind.
+ *
+ * "one" may still turn out to be none: `Promise<number | undefined>` is one.
+ */
+async function kindFromTypes(dirs: Dirs, agent: string, groups: readonly string[], name: string): Promise<Gives | undefined> {
+	const home = await homeOf(dirs, agent);
+	const probe = `${name}.kind`;
+	await writeFile(
+		join(home, `${probe}.ts`),
+		`import type { Subscribable } from 'a-jit';
+import program from './${name}.ts';
+type IsAny<T> = 0 extends 1 & T ? true : false;
+type KindOfResult<R> = IsAny<R> extends true
+	? 'unknown'
+	: [R] extends [AsyncIterable<unknown> | Subscribable<any>]
+	? 'many'
+	: [Awaited<R>] extends [void]
+	? 'none'
+	: 'one';
+type KindOf<P> = IsAny<P> extends true ? 'unknown' : P extends Subscribable<any> ? 'many' : P extends (...args: any[]) => infer R ? KindOfResult<R> : 'unknown';
+declare function kindOf<P>(program: P): KindOf<P>;
+export const kind = kindOf(program);
+`,
+	);
+	const out = join(home, '.kinds', name);
+	await writeTsconfig(dirs, agent, groups, probe, [`${probe}.ts`], { noEmit: false, declaration: true, emitDeclarationOnly: true, outDir: out });
+	// Its errors don't matter: the program already passed its own typecheck.
+	await promisify(execFile)(TSC, ['-p', `tsconfig.${probe}.json`], { cwd: home, timeout: 60_000 }).catch(() => undefined);
+	const declared = await readFile(join(out, `${probe}.d.ts`), 'utf8').catch(() => '');
+	const kind = /\bkind: "(one|many|none)";/.exec(declared)?.[1];
+	return kind as Gives | undefined;
 }
 
 /** An agent's home, created if it isn't there, as tsc names it: with symbolic links resolved. */
@@ -391,7 +461,7 @@ async function bundleProgram(dirs: Dirs, agent: string, name: string, caps: Read
 		stdin: {
 			// The exports are what the host gets back from evaluating the bundle.
 			// The whole module, so the runtime sees `default` and an optional `input` schema.
-			contents: `export { start } from 'a-jit'; import { installTimers } from 'a-jit'; installTimers(); import * as program from ${JSON.stringify(entry)}; export { program };`,
+			contents: `export { start, schemasOf } from 'a-jit'; import { installTimers } from 'a-jit'; installTimers(); import * as program from ${JSON.stringify(entry)}; export { program };`,
 			resolveDir: HERE,
 			loader: 'ts',
 		},

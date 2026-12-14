@@ -323,7 +323,7 @@ describe('imports', () => {
 		const home = join(HOMES, agent.name);
 		await mkdir(home, { recursive: true });
 		await writeFile(join(home, 'escape.ts'), `import pkg from '../../../package.json';\nexport default async () => pkg;`);
-		await assert.rejects(runtime.programs.bundle(agent.name, 'escape', caps), /can import only/);
+		await assert.rejects(runtime.programs.bundle(agent.name, 'escape'), /can import only/);
 	});
 
 	// Each of these would have the typecheck read a file the agent may not, and its errors describe it.
@@ -854,5 +854,92 @@ describe('a fast stream into a slow program', () => {
 		const values = run.values[0] as { n: number }[];
 		assert.equal(values.length, 3000);
 		assert.ok(values.every((value, index) => value.n === index), 'in order, none missing');
+	});
+});
+
+describe('what a save records', () => {
+	const shape = (name: string) => runtime.resolve(asAgent(agent), agent.name, name).shape;
+
+	test('what a program gives is known before it runs, from its types', async () => {
+		await program('r-one', `export default async () => 7;`);
+		await program('r-many', `export default async function* () { yield 1; }`);
+		await program('r-observable', `import { from } from 'rxjs';\nimport ticks from 'caps/live/ticks';\nexport default () => from(ticks());`);
+		await program('r-bare', `import { of } from 'rxjs';\nexport default of(1, 2);`);
+		await program('r-none', `export default async () => {};`);
+		assert.equal(shape('r-one')?.gives, 'one');
+		assert.equal(shape('r-many')?.gives, 'many');
+		assert.equal(shape('r-observable')?.gives, 'many');
+		assert.equal(shape('r-bare')?.gives, 'many');
+		assert.equal(shape('r-none')?.gives, 'none');
+	});
+
+	test('the schemas it declares are recorded without calling it', async () => {
+		const called = `(globalThis as any).__called = true;`;
+		await program('r-declared', `import { z } from 'zod';\nexport const input = z.object({ n: z.number() });\nexport const output = z.number();\nexport default async ({ n }: z.infer<typeof input>) => { ${called} return n * 2; };`);
+		assert.equal(shape('r-declared')?.schema, 'input: z.object({\n  n: z.number(),\n})\noutput: z.number()');
+		assert.equal((globalThis as Record<string, unknown>).__called, undefined);
+		await program('r-plain', `export default async () => 1;`);
+		assert.equal(shape('r-plain')?.schema, undefined);
+	});
+
+	test('a kind the types do not say is left out, and a broken program has no shape', async () => {
+		await program('r-any', `export default (x: any) => x;`);
+		assert.equal(shape('r-any'), undefined);
+		const broken = await runtime.programs.save(agent.name, agent.groups, 'r-broken', `export default async () => missing;`);
+		assert.ok(!broken.ok);
+		assert.equal(shape('r-broken'), undefined);
+	});
+
+	test('saving again replaces what was recorded', async () => {
+		await program('r-changes', `export default async () => 1;`);
+		assert.equal(shape('r-changes')?.gives, 'one');
+		await program('r-changes', `export default async function* () { yield 1; }`);
+		assert.equal(shape('r-changes')?.gives, 'many');
+	});
+
+	test('the working files of a save are not programs', async () => {
+		await program('r-listed', `export default async () => 1;`);
+		assert.ok(!(await runtime.programs.list(agent.name)).some((name) => name.includes('kind')));
+		const importing = await runtime.programs.save(agent.name, agent.groups, 'r-imports-probe', `import { kind } from './r-listed.kind';\nexport default async () => kind;`);
+		assert.ok(!importing.ok);
+	});
+});
+
+describe('delivering to an agent', () => {
+	test('output the agent may read is delivered, and its conversation then holds it', async () => {
+		agent.policy.readSensitive = 'allow';
+		const delivery = await runtime.deliver(agent, { name: 'caps/secret/shares' });
+		assert.equal(delivery.kind, 'output');
+		assert.equal(runtime.contextOf(agent).labels.has('sensitive'), true);
+	});
+
+	test('a run it may not read is withheld the same way whether it returned, threw or gave nothing', async () => {
+		agent.policy.readSensitive = 'deny';
+		await program('d-returns', `import shares from 'caps/secret/shares';\nexport default async () => (await shares()).shares.length;`);
+		await program('d-throws', `import shares from 'caps/secret/shares';\nexport default async () => { throw new Error('LEAK ' + (await shares()).shares.length); };`);
+		await program('d-nothing', `import shares from 'caps/secret/shares';\nexport default async () => { await shares(); };`);
+		const deliveries = [];
+		for (const name of ['d-returns', 'd-throws', 'd-nothing']) {
+			deliveries.push(JSON.stringify(await runtime.deliver(agent, { name })));
+		}
+		assert.match(deliveries[0]!, /"kind":"withheld"/);
+		assert.equal(new Set(deliveries).size, 1, deliveries.join('\n'));
+		assert.equal(runtime.contextOf(agent).sources.size, 0, 'a withheld run adds nothing to the conversation');
+		assert.equal(prompts.length, 0);
+	});
+
+	test('a withheld run carries the schemas recorded at save, even when it fails before it starts', async () => {
+		agent.policy.readSensitive = 'deny';
+		const declared = `import { z } from 'zod';\nexport const output = z.number();\nimport shares from 'caps/secret/shares';`;
+		await program('d-declared', `${declared}\nexport default async () => (await shares()).shares.length;`);
+		const delivery = await runtime.deliver(agent, { name: 'd-declared' });
+		assert.deepEqual(delivery.kind === 'withheld' && delivery.schema, 'output: z.number()');
+	});
+
+	test('a readable failure is delivered as the error, and something done as done', async () => {
+		const failed = await runtime.deliver(agent, { name: 'no-such-program' });
+		assert.equal(failed.kind, 'failed');
+		const done = await runtime.deliver(agent, { name: 'caps/act/note', input: { text: 'delivered' } });
+		assert.deepEqual(done, { kind: 'done' });
 	});
 });

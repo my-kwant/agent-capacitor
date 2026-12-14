@@ -313,6 +313,42 @@ export async function* runInSandbox(bundle: string, input: unknown, host: Host, 
 	}
 }
 
+/**
+ * The schemas a bundled program declares (`export const input`, `output`), as
+ * zod source, without running it: the bundle is loaded, which runs the
+ * module's top level under the same limits as a run, and its function is
+ * never called. There is no host, so nothing it does reaches a capability.
+ * Undefined if it declares none; throws if the module fails to load.
+ */
+export async function declaredSchemas(bundle: string): Promise<string | undefined> {
+	const module = await quickjs();
+	const runtime = module.newRuntime();
+	runtime.setMemoryLimit(MEMORY_BYTES);
+	runtime.setMaxStackSize(1024 * 1024);
+	const sliceEndsAt = Date.now() + SLICE_MS;
+	runtime.setInterruptHandler(() => Date.now() > sliceEndsAt);
+	const ctx = runtime.newContext({ intrinsics: DefaultIntrinsics });
+	try {
+		const wrappedBundle = `(function (module, exports) {\n${bundle}\nreturn module.exports.schemasOf(module.exports.program);\n})({ exports: {} }, {})`;
+		const result = ctx.evalCode(wrappedBundle, 'program.js', { type: 'global' });
+		if (result.error) {
+			const message = describe(ctx, result.error);
+			result.error.dispose();
+			throw new Error(message);
+		}
+		const schema = ctx.typeof(result.value) === 'string' ? ctx.getString(result.value) : undefined;
+		result.value.dispose();
+		return schema;
+	} finally {
+		try {
+			ctx.dispose();
+			runtime.dispose();
+		} catch {
+			loaded = undefined;
+		}
+	}
+}
+
 function describe(ctx: QuickJSContext, handle: QuickJSHandle): string {
 	const error = ctx.dump(handle) as { name?: string; message?: string } | string;
 	if (typeof error !== 'object' || error === null) {

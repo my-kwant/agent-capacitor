@@ -1,3 +1,4 @@
+import type { Gives } from './define.ts';
 import type { Action, Agent, Rule } from './policy.ts';
 import type { Context } from './runtime.ts';
 
@@ -14,7 +15,7 @@ import type { Context } from './runtime.ts';
 //   - Values are plain data, except that a Context holds Sets.
 //
 // Programs' sources are not here: they are files in the agent's home, where
-// tsc and esbuild read them. `Dirs` says where.
+// tsc and esbuild read them. `Dirs` says where. What a save found is here.
 
 /** Where capabilities are loaded from and where agent homes are written. */
 export type Dirs = { caps: string; homes: string };
@@ -30,6 +31,17 @@ export interface Table<Value> {
 	readonly size: number;
 }
 
+/**
+ * What saving a program found. One that didn't typecheck is broken and
+ * doesn't run. For one that did: what it gives, read from its types, and the
+ * schemas it declares, as zod source. Either is absent when it couldn't be
+ * told (a return type of `any`, a module that throws when loaded). They are
+ * what the program promises before it has run; a run still says what it gave.
+ */
+export type ProgramRecord =
+	| { state: 'broken' }
+	| { state: 'checked'; gives?: Gives; schema?: string };
+
 /** One agent's rules for single capabilities: subject name → action → rule. */
 export type SubjectRules = Record<string, Partial<Record<Action, Rule>>>;
 
@@ -42,8 +54,8 @@ export interface Store {
 	contexts: Table<Context>;
 	/** Each agent's conversation with its model, by agent name. The messages are the caller's own type. */
 	conversations: Table<unknown[]>;
-	/** Programs whose last save didn't typecheck, as "<agent>/<name>". They don't run. */
-	brokenPrograms: Table<true>;
+	/** What the last save of each program found, as "<agent>/<name>". */
+	programs: Table<ProgramRecord>;
 }
 
 /** A store that lasts as long as the process. */
@@ -53,6 +65,6 @@ export function memoryStore(): Store {
 		overrides: new Map(),
 		contexts: new Map(),
 		conversations: new Map(),
-		brokenPrograms: new Map(),
+		programs: new Map(),
 	};
 }

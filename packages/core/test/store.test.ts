@@ -50,7 +50,7 @@ function recordingStore(memory: Store): { store: Store; writes: string[] } {
 		overrides: recorded('overrides', memory.overrides),
 		contexts: recorded('contexts', memory.contexts),
 		conversations: recorded('conversations', memory.conversations),
-		brokenPrograms: recorded('brokenPrograms', memory.brokenPrograms),
+		programs: recorded('programs', memory.programs),
 	};
 	return { store, writes };
 }
@@ -110,8 +110,8 @@ describe(`the store, ${where}`, () => {
 			'set agents/tester',
 			'set overrides/tester',
 			'set contexts/tester',
-			'set brokenPrograms/tester/bad',
-			'delete brokenPrograms/tester/bad',
+			'set programs/tester/bad',
+			'set programs/tester/bad',
 			'delete contexts/tester',
 		]);
 	});

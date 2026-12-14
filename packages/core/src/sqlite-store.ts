@@ -80,6 +80,8 @@ export function sqliteStore(path: string): SqliteStore {
 			PRIMARY KEY (table_name, name)
 		) WITHOUT ROWID
 	`);
+	// Before programs had records, the table only listed the broken ones.
+	database.exec(`UPDATE OR REPLACE records SET table_name = 'programs', value = '{"state":"broken"}' WHERE table_name = 'brokenPrograms'`);
 	const statements: Statements = {
 		all: database.prepare('SELECT name, value FROM records WHERE table_name = ?'),
 		put: database.prepare('INSERT INTO records (table_name, name, value) VALUES (?, ?, ?) ON CONFLICT (table_name, name) DO UPDATE SET value = excluded.value'),
@@ -91,7 +93,7 @@ export function sqliteStore(path: string): SqliteStore {
 		overrides: tableIn(statements, 'overrides', asItIs()),
 		contexts: tableIn(statements, 'contexts', CONTEXT),
 		conversations: tableIn(statements, 'conversations', asItIs()),
-		brokenPrograms: tableIn(statements, 'brokenPrograms', asItIs()),
+		programs: tableIn(statements, 'programs', asItIs()),
 		close: () => database.close(),
 	};
 }

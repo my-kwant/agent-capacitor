@@ -201,6 +201,6 @@ export class Terminal implements Surface {
 		},
 		show: (title, value, readBy) => this.json(title, value, readBy),
 		say: (text) => this.say('system', text),
-		log: (who, text) => this.note(who, text),
+		log: (who, text, detail) => this.note(who, text, detail),
 	};
 }

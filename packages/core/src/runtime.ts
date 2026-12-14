@@ -5,7 +5,7 @@ import { importSpecifiers } from './imports.ts';
 import type { Gives } from './define.ts';
 import { Programs } from './programs.ts';
 import { memoryStore, type Dirs, type Store, type Table } from './store.ts';
-import { Overrides, decide, hasFloor, isGated, principalName, strictest, type Action, type Agent, type Principal, type Rule, type Subject } from './policy.ts';
+import { asAgent, Overrides, decide, hasFloor, isGated, principalName, strictest, type Action, type Agent, type Principal, type Rule, type Subject } from './policy.ts';
 import type { CatalogueEntry } from './registry.ts';
 import { runInSandbox, type Shape } from './sandbox/quickjs.ts';
 
@@ -38,7 +38,8 @@ export type RuntimeUi = {
 	/** Says something the user should know, such as a policy change. */
 	say(text: string): void;
 	/** A program's console output: the user's screen, never the agent. */
-	log(who: string, text: string): void;
+	/** A note beside `who`'s lines, for the user only. `detail` unfolds under it. */
+	log(who: string, text: string, detail?: string): void;
 };
 
 /** A user who sees nothing and refuses every request: for evals and tests where nobody is there. */
@@ -111,7 +112,11 @@ export type RunTarget = {
  * open fills in.
  */
 export type Invokable = {
-	/** What it gives and its schemas, when known before it opens: a capability's are, a program's aren't. */
+	/**
+	 * What it gives and its schemas, known before it opens: a capability's
+	 * own, or what a program's last save recorded. Absent for a program whose
+	 * kind its types don't say.
+	 */
 	shape?: Shape;
 	/** A run, started when its values are subscribed to. Every capability it calls is checked against the principal it was resolved for. */
 	open(input: unknown, run: OpenOptions): Opened;
@@ -136,6 +141,49 @@ export type CollectRequest = RunTarget & {
 	maxValues?: number;
 	limit?: Limit;
 };
+
+/** What to run for an agent, and how much of it to wait for. */
+export type DeliverRequest = {
+	/** A program in the agent's own home, or "caps/<group>/<name>". */
+	name: string;
+	input?: unknown;
+	maxValues?: number;
+	limit?: Limit;
+};
+
+/**
+ * What an agent's conversation received from a run.
+ *
+ * `withheld` is the one result for any run that read data the agent may not
+ * read, however it ended, built only from what was known before it ran: the
+ * schemas it declares and the projections of what it imports. Otherwise a
+ * program could signal a secret through how it ends, one bit per run.
+ */
+export type Delivery =
+	/** Its values: one, or a list. `cutShortAfterMs`: its time ran out, and these are the values so far. */
+	| { kind: 'output'; output: unknown; cutShortAfterMs?: number }
+	/** It gives nothing, and it finished. */
+	| { kind: 'done' }
+	/** It failed, and the agent may read why. */
+	| { kind: 'failed'; error: unknown }
+	/** Its time ran out before any value arrived. */
+	| { kind: 'nothing-arrived'; afterMs: number }
+	| { kind: 'withheld'; schema: string | undefined; instead: string[] };
+
+/** How a target is named to the user: a capability as itself, a program as its file. */
+export function targetLabel(target: string): string {
+	if (target.startsWith(CAPABILITY_PREFIX)) {
+		return target;
+	}
+	return `~/${target}.ts`;
+}
+
+function errorText(error: unknown): string {
+	if (error instanceof Error) {
+		return error.message;
+	}
+	return String(error);
+}
 
 /** How a collected run ended. */
 export type Ending =
@@ -209,7 +257,7 @@ export class Runtime {
 		this.agents = store.agents;
 		this.overrides = new Overrides(store.overrides);
 		this.contexts = store.contexts;
-		this.programs = new Programs(dirs, store.brokenPrograms);
+		this.programs = new Programs(dirs, store.programs, caps);
 	}
 
 	// ─── Agents ────────────────────────────────────────────────────────────────
@@ -340,9 +388,15 @@ export class Runtime {
 		return invokable;
 	}
 
-	/** One of `owner`'s programs, run in the sandbox. Its shape is known once it starts. */
+	/**
+	 * One of `owner`'s programs, run in the sandbox. Its shape is what its
+	 * last save recorded: a promise made from its types, which the run
+	 * confirms when it starts (`started`).
+	 */
 	private programInvokable(who: Principal, owner: string, name: string): Invokable {
+		const recorded = this.programs.shapeOf(owner, name);
 		return {
+			...(recorded ? { shape: recorded } : {}),
 			open: (input, run) => {
 				let started!: (shape: Shape) => void;
 				const shape = new Promise<Shape>((resolve) => (started = resolve));
@@ -373,7 +427,7 @@ export class Runtime {
 		const log = (text: string) => {
 			this.ui.log(principalName(who), `~/${name}.ts: ${text.slice(0, 500)}`);
 		};
-		const bundle = await this.programs.bundle(owner, name, this.caps);
+		const bundle = await this.programs.bundle(owner, name);
 		const host = { open: (target: string, capInput: unknown) => this.openCapability(who, target, capInput, run), log, started };
 		yield* runInSandbox(bundle, input, host, signal);
 	}
@@ -655,6 +709,79 @@ export class Runtime {
 		}
 		this.absorb(agent, taint);
 		return true;
+	}
+
+	// ─── Sinks ─────────────────────────────────────────────────────────────────
+	//
+	// A sink opens an invokable and turns its values into what its reader
+	// receives. Two are here: `deliver`, whose reader is an agent's
+	// conversation, and `collect`, which gathers values for a caller that is
+	// allowed to see them all (the user's /run, and `deliver` itself). A view is
+	// the third, in the surface, since its reader is the user's screen.
+
+	/**
+	 * Runs something for an agent and delivers the result to its conversation,
+	 * as far as the read rule allows. Whatever is driving the conversation (a
+	 * tool call today, a trigger's wake later) gets a Delivery and words it.
+	 *
+	 * The flow:
+	 *   1. Collect the run. The user sees how it really ended either way.
+	 *   2. If the agent may not read what it touched, the result is `withheld`,
+	 *      the same for every ending, and its conversation absorbs nothing.
+	 *   3. Otherwise the ending decides: an error, nothing in time, done, or
+	 *      output. Output asks the user first where the rule says to, and a
+	 *      "no" is `withheld` too.
+	 *   4. Anything the agent received is absorbed: an error and "done" carry
+	 *      what the run held, as output does.
+	 *
+	 * What still differs between withheld runs is timing: how long one takes,
+	 * and whether the user was asked first.
+	 */
+	async deliver(agent: Agent, request: DeliverRequest): Promise<Delivery> {
+		const { name } = request;
+		const title = targetLabel(name);
+		const invokable = this.resolve(asAgent(agent), agent.name, name);
+		const run = await this.collect({ who: asAgent(agent), owner: agent.name, ...request });
+		const { ending } = run;
+		const readable = this.readable(agent, run.taint);
+		// From what was known before it ran, so two withheld runs can't differ by how far they got.
+		const withheld = async (): Promise<Delivery> => {
+			const schema = invokable.shape ? invokable.shape.schema : run.schema;
+			return { kind: 'withheld', schema, instead: await this.readableInstead(agent, agent.name, name) };
+		};
+
+		if (ending.kind === 'failed') {
+			if (readable) {
+				this.absorb(agent, run.taint);
+				return { kind: 'failed', error: ending.error };
+			}
+			this.ui.log(agent.name, `${title} failed`, errorText(ending.error));
+			return withheld();
+		}
+		if (ending.kind === 'timed-out' && run.values.length === 0) {
+			if (readable) {
+				return { kind: 'nothing-arrived', afterMs: run.limit };
+			}
+			this.ui.log(agent.name, `${title} gave nothing within ${run.limit / 1000} s`);
+			return withheld();
+		}
+		if (run.gives === 'none') {
+			// Nothing to read, but that it finished is derived from whatever it read on the way.
+			if (!readable) {
+				return withheld();
+			}
+			this.absorb(agent, run.taint);
+			return { kind: 'done' };
+		}
+
+		const output = run.values.length === 1 ? run.values[0] : run.values;
+		if (!(await this.mayRead(agent, output, run.taint, title))) {
+			return withheld();
+		}
+		if (ending.kind === 'timed-out') {
+			return { kind: 'output', output, cutShortAfterMs: run.limit };
+		}
+		return { kind: 'output', output };
 	}
 
 	/**

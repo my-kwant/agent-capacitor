@@ -154,9 +154,12 @@ type Invokable = {
 ```
 
 - A sink opens it without knowing whether it was given a capability or a
-  program. The sinks today are an agent's `run_program` (through `collect`),
-  a view, and the user's `/run`; a trigger would be one more, and so would
-  a notification.
+  program. Three exist. `runtime.deliver` is the agent sink: it decides what
+  an agent's conversation receives from a run (output, done, an error, or
+  one `withheld` result for every ending) and records what it now holds;
+  `run_program` words its result, and a trigger's wake would call the same
+  method. `runtime.collect` gathers values for the user's `/run`. A view is
+  the third, in the surface.
 - `values` is an Observable, the host's one stream type. Subscribing starts
   the run and unsubscribing ends it, so a sink needs no signal of its own.
   Only a program in the sandbox pulls, through a queue bounded at 1024
@@ -166,9 +169,12 @@ type Invokable = {
 - Labels are not on the handle. They reach the sink through the `taint` each
   open fills in, so a sink decides what to do with output from what the run
   actually touched.
-- `shape` is known up front for a capability. A program says whether it gives
-  many once it starts (`started`), and whether it gave one value or none only
-  when it ends.
+- `shape` is known before anything runs: a capability's own, or what a
+  program's last save recorded. Saving reads what the program gives from
+  its types and the schemas it declares by loading it without calling it.
+  It is a promise, not a check: a program typed to give one value may give
+  none, and a run still says what it gave (`started`, and how it ended).
+  A program whose types don't say (a return type of `any`) has no shape.
 - Resolving never throws. A name that is missing or not allowed fails when
   opened, where the sink already handles a failed run.
 

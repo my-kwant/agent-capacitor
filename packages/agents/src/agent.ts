@@ -1,4 +1,4 @@
-import { PROGRAM_NAME, asAgent, newTaint, type Observable, type Agent, type Choice, type Runtime } from '@ajit/core';
+import { PROGRAM_NAME, asAgent, newTaint, targetLabel, type Observable, type Agent, type Choice, type Runtime } from '@ajit/core';
 import { stamped, systemClock, type Clock } from './clock.ts';
 import { systemPrompt } from './prompt.ts';
 import { DEFAULT_VIEWS, compileView, viewModules, type ViewSetup } from './views.ts';
@@ -41,14 +41,6 @@ const MAX_STEPS = 16;
 
 /** What run_program and show_view take: a program's name, or a capability as "caps/<group>/<name>". */
 const TARGET = /^(caps\/[\w-]+\/[\w-]+|[a-z][a-z0-9-]{0,40})$/;
-
-/** How a target is named to the user: a capability as itself, a program as its file. */
-function label(target: string): string {
-  if (target.startsWith('caps/')) {
-    return target;
-  }
-  return `~/${target}.ts`;
-}
 
 function errorMessage(err: unknown): string {
   if (err instanceof Error) {
@@ -275,71 +267,28 @@ async function askUser(surface: Surface, agent: Agent, args: Record<string, any>
 const LIMIT = { one: 60_000, many: 4_000 };
 
 /**
- * Runs a program or capability and turns how it ended into the tool result
- * the agent gets.
- *
- * A run that read data this agent may not read gives one result however it
- * ended: `withheld()`, with the schemas the run declares. Otherwise a program
- * could signal a secret through how it ends (throw if the salary is over
- * 150k, return if not), one bit per run. The user still sees the real ending.
- *
- * Any other run gives:
- *   - failed: the error;
- *   - done, for one that gives nothing: there is no output to ask about;
- *   - timed out with nothing: a notice that nothing arrived;
- *   - otherwise: the values, cut short if its time ran out. If policy asks,
- *     the user decides, and a "no" gives the same `withheld()`.
- *
- * What still differs is timing: how long a run takes, and whether the user
- * was asked first.
+ * Runs a program or capability for the agent and words what its
+ * conversation received as a tool result. What it may receive is the
+ * runtime's decision (`runtime.deliver`); this only chooses the words.
  */
 async function runTarget(runtime: Runtime, agent: Agent, name: string, input: unknown, note: Note) {
-  note(`running ${label(name)}`);
-  const run = await runtime.collect({ who: asAgent(agent), owner: agent.name, name, input, maxValues: 10, limit: LIMIT });
-  const seconds = run.limit / 1000;
-  const { ending } = run;
-  const readable = runtime.readable(agent, run.taint);
-  const withheld = async () => withheldResult(run.schema, await runtime.readableInstead(agent, agent.name, name));
-
-  if (ending.kind === 'failed') {
-    if (readable) {
-      // The error reaches the agent, and with it whatever the run held.
-      runtime.absorb(agent, run.taint);
-      throw ending.error;
-    }
-    note(`${label(name)} failed`, errorMessage(ending.error));
-    return withheld();
+  note(`running ${targetLabel(name)}`);
+  const delivery = await runtime.deliver(agent, { name, input, maxValues: 10, limit: LIMIT });
+  switch (delivery.kind) {
+    case 'failed':
+      throw delivery.error;
+    case 'nothing-arrived':
+      return { timedOut: true, error: `No value arrived within ${delivery.afterMs / 1000} s. It may be slow or stuck; nothing was read.` };
+    case 'done':
+      return { done: true };
+    case 'withheld':
+      return withheldResult(delivery.schema, delivery.instead);
+    case 'output':
+      if (delivery.cutShortAfterMs !== undefined) {
+        return { output: delivery.output, timedOut: true, note: `Stopped after ${delivery.cutShortAfterMs / 1000} s: these are the values so far.` };
+      }
+      return { output: delivery.output };
   }
-  if (ending.kind === 'timed-out' && run.values.length === 0) {
-    if (readable) {
-      return { timedOut: true, error: `No value arrived within ${seconds} s. It may be slow or stuck; nothing was read.` };
-    }
-    note(`${label(name)} gave nothing within ${seconds} s`);
-    return withheld();
-  }
-
-  if (run.gives === 'none') {
-    // Nothing to read, but that it finished is derived from whatever it read on the way.
-    if (!readable) {
-      return withheld();
-    }
-    runtime.absorb(agent, run.taint);
-    return { done: true };
-  }
-
-  let output: unknown = run.values;
-  if (run.values.length === 1) {
-    output = run.values[0];
-  }
-
-  const mayRead = await runtime.mayRead(agent, output, run.taint, label(name));
-  if (!mayRead) {
-    return withheld();
-  }
-  if (ending.kind === 'timed-out') {
-    return { output, timedOut: true, note: `Stopped after ${seconds} s: these are the values so far.` };
-  }
-  return { output };
 }
 
 /**

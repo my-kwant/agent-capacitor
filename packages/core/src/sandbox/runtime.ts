@@ -196,6 +196,14 @@ function declaredSchemaSource(module: ProgramModule): string | null {
 }
 
 /**
+ * For the host at save: the schemas the module declares, without starting
+ * the program. Loading the module ran its top level, and nothing else.
+ */
+export function schemasOf(module: ProgramModule): string | null {
+	return declaredSchemaSource(module);
+}
+
+/**
  * What the program gives, from what its function returned: every value of an
  * async iterable or an Observable; the one value a promise resolves to; or
  * nothing, when that value is undefined.
