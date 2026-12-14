@@ -52,11 +52,11 @@ const groupCount = new Set([...caps.values()].map((cap) => cap.group)).size;
 terminal.say(
 	'system',
 	`a-jit · ${caps.size} capabilities in ${groupCount} groups · ${modelDescription}
-Try:  create agent finance brave,finnhub
+Try:  /new @finance brave,finnhub
       @finance morning digest, potential catalysts
-      create agent sysadmin host,nas
+      /new @sysadmin host,nas
       @sysadmin show me what's going on with my computer and NAS
-Type help for every command.`,
+Type /help for every command.`,
 );
 
 startHttp({ terminal, shell, port });

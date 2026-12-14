@@ -57,8 +57,20 @@ permissions. Those come from [policy](#policy).
 An agent can write only in its own home. Ephemeral means this tree lives in
 memory. Persistent means writing the same tree to disk.
 
-Commands: `create agent`, `ls`, `cat` (root only), `ps` for live views, and
-something to change a policy. The exact set is open.
+**Lines.** A line's first character says what it is, and nothing else does:
+`/` starts a command, `@<agent>` addresses an agent, anything else is a
+message to route. No word is a command by itself, so "kill the lights" is a
+message, and a spoken line can never be a command. One name per thing,
+everywhere: `@<agent>`, `@<agent>/<program>`, `caps/<group>/<name>` as a
+program imports it, `caps/<group>/<name>#<projection>`.
+
+Commands: `/new`, `/agents`, `/fresh`, `/allow` `/ask` `/deny` (the verb is
+the rule: `/deny @finance read caps/secret/salary`), `/reset`, `/ls`, `/cat`,
+`/run`, `/views`, `/stop`, `/clear`, `/help`. `ls` and `cat` stay because
+capabilities and programs are files in a tree; `ps`, `kill` and running "as
+root" went, because there are no processes or users here. (Decided
+2026-12-14. The trigger proposals below still say `ps` and `kill`: read
+`/views` and `/stop`, or their trigger equivalents.)
 
 ## Primitives
 
@@ -159,7 +171,7 @@ capability, read | change | send)` answers every policy question, in this order:
 floor on the capability (a destructive change, or one its developer marked
 `approval: "always"`, asks at least); an override the user set for this agent
 and this capability; the agent's own rule. An override is what "always"
-records, or what `policy @<agent> <group/name> <read|change> <rule>` sets, deny
+records, or what `/allow`, `/ask` or `/deny @<agent> <read|change|send> caps/<group>/<name>` sets, deny
 included. Output derived from several capabilities takes the strictest of
 their answers. In a run that holds private data every source is judged as
 private, so allowing one private capability doesn't cover output that mixes
@@ -184,7 +196,7 @@ from `decide`: it asks at least, and can be denied for one capability or for
 the agent, never allowed outright.
 
 `untrusted` marks a capability whose output is outside text; it defaults to
-`external`. `fresh @<agent>` clears the conversation and its context. The model
+`external`. `/fresh @<agent>` clears the conversation and its context. The model
 is a sink too: when it runs off the machine (`AJIT_MODEL_LOCATION`, external
 by default for a real model), the prompt to read private data says so. Stored
 state still launders labels: a value written to a local capability comes back
@@ -298,7 +310,7 @@ allows.
 invokable whose input derives from sensitive output always asks.
 
 **Untrusted reading plus mutating capabilities is a warning.** Once an agent
-reads outside content, that content can try to steer it. `create agent` should
+reads outside content, that content can try to steer it. `/new` should
 say so when a set of groups mixes the two.
 
 **A projection may declassify, and only a projection.** One marked
@@ -368,7 +380,7 @@ check takes about 130 ms.
 
 1. When a policy is tightened, are values the agent already read dropped from
    its context? **decided 2026-12-14:** no, but the runtime keeps what the
-   conversation holds, and `policy` says so and names `fresh @<agent>`, which
+   conversation holds, and setting a rule says so and names `/fresh @<agent>`, which
    starts it over.
 2. How is a program that makes many mutating calls approved: one prompt per
    call, one per burst, or a recorded list approved before anything runs?

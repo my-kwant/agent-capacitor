@@ -131,7 +131,7 @@ export function App() {
 			past.lines.push(line);
 			past.cursor = past.lines.length;
 			microphone.release();
-			if (line.trim() === 'clear') {
+			if (line.trim() === '/clear') {
 				dispatch({ kind: 'clear' });
 				return;
 			}

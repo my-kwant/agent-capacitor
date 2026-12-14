@@ -45,7 +45,7 @@ output's schema and can pass the output on to a program or a view. Where
 policy says *ask*, the runtime asks you before the result reaches the agent;
 answering *always* covers the capabilities that prompt named, never others.
 A rule can also be set for one capability, before the agent's own:
-`policy @finance secret/salary read deny`. Output from several capabilities
+`/deny @finance read caps/secret/salary`. Output from several capabilities
 takes the strictest of their rules, and anything mixed with private data
 counts as private. Changes ask before they run unless policy
 allows them; destructive ones, and any marked `approval: "always"`, always
@@ -54,11 +54,11 @@ ask.
 **Conversations remember.** What an agent reads, its conversation keeps:
 once it has read private data, any call that leaves your network asks
 first, in a later run too and even with no input. It can be denied instead,
-for one capability (`policy @finance brave/web-search send deny`) or for the
+for one capability (`/deny @finance send caps/brave/web-search`) or for the
 agent, but never allowed without asking. Once it has read outside
 text (mail, news, web pages: capabilities marked `untrusted`, by default
 every `external` one), any change asks, whatever policy allows. A run
-withheld from the agent adds nothing. `fresh @<agent>` starts the
+withheld from the agent adds nothing. `/fresh @<agent>` starts the
 conversation over and forgets both. If the model runs off this machine, the
 prompt to read private data says so; set `AJIT_MODEL_LOCATION=local` when it
 doesn't. Only the runtime raises these prompts, so an agent can't
@@ -178,7 +178,7 @@ export default request({
   documentation.
 - `npm run cap -- nas/shares` runs one capability on its own.
 
-Then `create agent sysadmin nas` and ask it something.
+Then `/new @sysadmin nas` and ask it something.
 
 ### Projections
 

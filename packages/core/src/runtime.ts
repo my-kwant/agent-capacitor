@@ -511,7 +511,7 @@ export class Runtime {
 
 		if (answer === 'always' && who.kind === 'agent') {
 			this.overrides.set(whoName, cap.name, 'change', 'allow');
-			this.ui.say(`${whoName} may now ${description.toLowerCase()} (${cap.name}) without asking. Undo with: policy @${whoName} ${cap.name} change default`);
+			this.ui.say(`${whoName} may now ${description.toLowerCase()} (${cap.name}) without asking. Undo with: /reset @${whoName} caps/${cap.name}`);
 		}
 		if (answer === 'no') {
 			throw decline(`The user declined: ${description}.`);
@@ -577,7 +577,7 @@ export class Runtime {
 			for (const source of asking) {
 				this.overrides.set(agent.name, source, 'read', 'allow');
 			}
-			const undo = asking.map((source) => `policy @${agent.name} ${source} read default`).join('; ');
+			const undo = asking.map((source) => `/reset @${agent.name} caps/${source}`).join('; ');
 			this.ui.say(`${agent.name} may now read from ${sources} without asking. Undo with: ${undo}`);
 		}
 		if (answer === 'no') {

@@ -7,7 +7,7 @@ import type { Effect } from './define.ts';
 //   1. A floor on the capability: a destructive change, or one marked
 //      `approval: "always"`, asks at least, whatever else says allow.
 //   2. An override for this agent and this capability: what the user
-//      answered "always" to, or set with `policy @<agent> <capability> …`.
+//      answered "always" to, or set with `/deny @<agent> read caps/<group>/<name>` and the like.
 //   3. The agent's own rule for that kind of capability.
 // Derived data takes the strictest answer across everything it came from.
 //

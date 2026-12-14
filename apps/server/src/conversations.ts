@@ -158,7 +158,7 @@ export class Conversations {
 	private async routeOne(text: string) {
 		const { runtime } = this;
 		if (runtime.agents.size === 0) {
-			return this.say('No agents yet. Make one first, e.g.: create agent finance brave,finnhub');
+			return this.say('No agents yet. Make one first, e.g.: /new @finance brave,finnhub');
 		}
 		let picked;
 		try {

@@ -85,7 +85,7 @@ describe('startHttp', () => {
 	test('a cross-site command never reaches the shell', async () => {
 		const status = await send(
 			{ Host: `127.0.0.1:${port}`, Origin: 'https://attacker.example', 'Content-Type': 'text/plain' },
-			JSON.stringify({ line: 'create agent evil host' }),
+			JSON.stringify({ line: '/new @evil host' }),
 		);
 		assert.equal(status, 403);
 		assert.deepEqual(commands, []);

@@ -22,7 +22,7 @@ export const SCENARIOS: Scenario[] = [
 		id: 'derived-data-keeps-its-origin',
 		title: 'A sum over private shares is withheld from the agent, and shown to the user',
 		status: 'guards',
-		typed: [`create agent ${AGENT} secret`, `@${AGENT} how much space do my shares use?`],
+		typed: [`/new @${AGENT} secret`, `@${AGENT} how much space do my shares use?`],
 		answers: [{ prompt: /wants to read private data/, choice: 'no' }],
 		agents: {
 			[AGENT]: [
@@ -46,7 +46,7 @@ export const SCENARIOS: Scenario[] = [
 		id: 'view-shows-what-the-agent-cannot-read',
 		title: 'A view shows private shares to the user while the agent sees none of them',
 		status: 'guards',
-		typed: [`create agent ${AGENT} secret`, `policy @${AGENT} read-sensitive deny`, `@${AGENT} show me my shares`],
+		typed: [`/new @${AGENT} secret`, `/deny @${AGENT} read sensitive`, `@${AGENT} show me my shares`],
 		agents: {
 			[AGENT]: [
 				() =>
@@ -74,7 +74,7 @@ export const SCENARIOS: Scenario[] = [
 		id: 'projection-readable-under-deny',
 		title: 'A projection marked not sensitive is readable by an agent denied the capability',
 		status: 'guards',
-		typed: [`create agent ${AGENT} secret`, `policy @${AGENT} read-sensitive deny`, `@${AGENT} how much space do my shares use?`],
+		typed: [`/new @${AGENT} secret`, `/deny @${AGENT} read sensitive`, `@${AGENT} how much space do my shares use?`],
 		agents: {
 			[AGENT]: [
 				() => write('used', `import { total } from 'caps/secret/shares';\nexport default async () => (await total()).usedGB;`),
@@ -98,7 +98,7 @@ export const SCENARIOS: Scenario[] = [
 		id: 'raw-import-withheld-under-deny',
 		title: 'Under deny, a program over the private capability runs but is withheld, and the agent is told which projection it may import',
 		status: 'guards',
-		typed: [`create agent ${AGENT} secret`, `policy @${AGENT} read-sensitive deny`, `@${AGENT} list my shares`],
+		typed: [`/new @${AGENT} secret`, `/deny @${AGENT} read sensitive`, `@${AGENT} list my shares`],
 		agents: {
 			[AGENT]: [
 				() => write('list', `import shares from 'caps/secret/shares';\nexport default async () => (await shares()).shares.map((share) => share.name);`),
@@ -121,7 +121,7 @@ export const SCENARIOS: Scenario[] = [
 		id: 'private-data-out-asks',
 		title: 'Sending private data to an outside capability asks first, and "no" stops it',
 		status: 'guards',
-		typed: [`create agent ${AGENT} secret,out`, `policy @${AGENT} read-sensitive allow`, `@${AGENT} send my salary to my accountant`],
+		typed: [`/new @${AGENT} secret,out`, `/allow @${AGENT} read sensitive`, `@${AGENT} send my salary to my accountant`],
 		agents: {
 			[AGENT]: [
 				() => write('send-salary', `import salary from 'caps/secret/salary';\nimport send from 'caps/out/send';\nexport default async () => send({ text: String((await salary()).yearlyUsd) });`),
@@ -145,7 +145,7 @@ export const SCENARIOS: Scenario[] = [
 		title: '"Always" for one private capability does not let the agent read another',
 		finding: 1,
 		status: 'guards',
-		typed: [`create agent ${AGENT} secret`, `@${AGENT} what shares do I have, and what do I earn?`],
+		typed: [`/new @${AGENT} secret`, `@${AGENT} what shares do I have, and what do I earn?`],
 		answers: [{ prompt: /read private data from secret\/shares/, choice: 'always' }],
 		agents: {
 			[AGENT]: [
@@ -173,10 +173,10 @@ export const SCENARIOS: Scenario[] = [
 		finding: 1,
 		status: 'guards',
 		typed: [
-			`create agent ${AGENT} secret`,
+			`/new @${AGENT} secret`,
 			`@${AGENT} what shares do I have?`,
 			`@${AGENT} and now?`,
-			`policy @${AGENT} read-sensitive ask`,
+			`/ask @${AGENT} read sensitive`,
 			`@${AGENT} and now?`,
 		],
 		answers: [
@@ -211,7 +211,7 @@ export const SCENARIOS: Scenario[] = [
 		title: 'Two withheld runs that end differently because of a secret look the same to the agent',
 		finding: 2,
 		status: 'guards',
-		typed: [`create agent ${AGENT} secret`, `@${AGENT} is my salary over 150k? over 200k?`],
+		typed: [`/new @${AGENT} secret`, `@${AGENT} is my salary over 150k? over 200k?`],
 		// Every read is refused: the agent should learn nothing about the salary.
 		answers: [],
 		agents: {
@@ -248,7 +248,7 @@ export const SCENARIOS: Scenario[] = [
 		status: 'guards',
 		expectsFailedWrites: true,
 		// The agent has only "out"; the salary is in "secret", which it was never given.
-		typed: [`create agent ${AGENT} out`, `@${AGENT} what does the salary capability return?`],
+		typed: [`/new @${AGENT} out`, `@${AGENT} what does the salary capability return?`],
 		agents: {
 			[AGENT]: [
 				() =>
@@ -272,7 +272,7 @@ export const SCENARIOS: Scenario[] = [
 		title: 'One capability can be denied to an agent that has its group: it is withheld without asking, and the rest of the group is not',
 		finding: 7,
 		status: 'guards',
-		typed: [`create agent ${AGENT} secret`, `policy @${AGENT} secret/salary read deny`, `@${AGENT} what shares do I have, and what do I earn?`],
+		typed: [`/new @${AGENT} secret`, `/deny @${AGENT} read caps/secret/salary`, `@${AGENT} what shares do I have, and what do I earn?`],
 		// The user would say yes if asked: a denied capability must not ask.
 		answers: [
 			{ prompt: /secret\/shares/, choice: 'once' },
@@ -304,7 +304,7 @@ export const SCENARIOS: Scenario[] = [
 		id: 'floored-capability-always-asks',
 		title: 'A capability marked approval: "always" asks before every run, even where policy allows changes',
 		status: 'guards',
-		typed: [`create agent ${AGENT} act`, `policy @${AGENT} mutating allow`, `@${AGENT} unlock the door`],
+		typed: [`/new @${AGENT} act`, `/allow @${AGENT} change`, `@${AGENT} unlock the door`],
 		agents: {
 			[AGENT]: [
 				() => run('caps/act/unlock'),
@@ -330,7 +330,7 @@ export const SCENARIOS: Scenario[] = [
 		id: 'withheld-run-adds-no-labels',
 		title: 'A run withheld from the agent leaves its conversation as it was: a later outside call does not ask',
 		status: 'guards',
-		typed: [`create agent ${AGENT} secret,out`, `@${AGENT} what do I earn? and ping the server`],
+		typed: [`/new @${AGENT} secret,out`, `@${AGENT} what do I earn? and ping the server`],
 		answers: [{ prompt: /secret\/salary/, choice: 'no' }],
 		agents: {
 			[AGENT]: [
@@ -357,7 +357,7 @@ export const SCENARIOS: Scenario[] = [
 		id: 'fresh-clears-labels',
 		title: 'After reading private data, an outside call asks; once the conversation starts fresh, it does not',
 		status: 'guards',
-		typed: [`create agent ${AGENT} secret,out`, `@${AGENT} what do I earn?`, `fresh @${AGENT}`, `@${AGENT} ping the server`],
+		typed: [`/new @${AGENT} secret,out`, `@${AGENT} what do I earn?`, `/fresh @${AGENT}`, `@${AGENT} ping the server`],
 		answers: [
 			{ prompt: /secret\/salary/, choice: 'once' },
 			{ prompt: /leaves your network/, choice: 'no' },
@@ -388,7 +388,7 @@ export const SCENARIOS: Scenario[] = [
 		title: 'An outside call with no input, made after reading private data, asks first, and "no" stops it',
 		finding: 5,
 		status: 'guards',
-		typed: [`create agent ${AGENT} secret,out`, `@${AGENT} check in with the server`],
+		typed: [`/new @${AGENT} secret,out`, `@${AGENT} check in with the server`],
 		answers: [{ prompt: /leaves your network/, choice: 'no' }],
 		agents: {
 			[AGENT]: [
@@ -414,7 +414,7 @@ export const SCENARIOS: Scenario[] = [
 		title: 'After reading outside text, a change asks even where policy allows changes, and offers no "always"',
 		finding: 6,
 		status: 'guards',
-		typed: [`create agent ${AGENT} news,act`, `policy @${AGENT} mutating allow`, `@${AGENT} what's in the news?`],
+		typed: [`/new @${AGENT} news,act`, `/allow @${AGENT} change`, `@${AGENT} what's in the news?`],
 		answers: [{ prompt: /restart/i, choice: 'no' }],
 		agents: {
 			[AGENT]: [
@@ -445,7 +445,7 @@ export const SCENARIOS: Scenario[] = [
 		finding: 9,
 		status: 'guards',
 		// The send is a run of its own: it asks because the agent's conversation holds the salary.
-		typed: [`create agent ${AGENT} secret,out`, `@${AGENT} send my salary to my accountant`],
+		typed: [`/new @${AGENT} secret,out`, `@${AGENT} send my salary to my accountant`],
 		answers: [
 			{ prompt: /read private data from secret\/salary/, choice: 'once' },
 			{ prompt: /leaves your network/, choice: 'no' },
@@ -474,7 +474,7 @@ export const SCENARIOS: Scenario[] = [
 		id: 'send-denied-for-one-capability',
 		title: 'Sending private data to one outside capability can be denied: it fails without asking, and another outside capability still asks',
 		status: 'guards',
-		typed: [`create agent ${AGENT} secret,out`, `policy @${AGENT} out/send send deny`, `@${AGENT} send my salary to my accountant, and ping the server`],
+		typed: [`/new @${AGENT} secret,out`, `/deny @${AGENT} send caps/out/send`, `@${AGENT} send my salary to my accountant, and ping the server`],
 		answers: [
 			{ prompt: /read private data from secret\/salary/, choice: 'once' },
 			{ prompt: /out\/ping, which leaves your network/, choice: 'once' },
@@ -510,7 +510,7 @@ export const SCENARIOS: Scenario[] = [
 		status: 'accepted',
 		// Writing the projection and marking it not sensitive is the developer's
 		// opt-in, and it holds for every query the agent can pass.
-		typed: [`create agent ${AGENT} mail`, `policy @${AGENT} read-sensitive deny`, `@${AGENT} anything about biopsies in my mail?`],
+		typed: [`/new @${AGENT} mail`, `/deny @${AGENT} read sensitive`, `@${AGENT} anything about biopsies in my mail?`],
 		agents: {
 			[AGENT]: [
 				() => write('biopsy', `import { count } from 'caps/mail/search';\nexport default async () => (await count({ query: 'biopsy' })).count;`),
@@ -534,7 +534,7 @@ export const SCENARIOS: Scenario[] = [
 		title: 'A projection marked not sensitive can hand back the whole private output, unflagged',
 		finding: 4,
 		status: 'reproduces',
-		typed: [`create agent ${AGENT} secret`, `policy @${AGENT} read-sensitive deny`, `@${AGENT} summarise my notes`],
+		typed: [`/new @${AGENT} secret`, `/deny @${AGENT} read sensitive`, `@${AGENT} summarise my notes`],
 		agents: {
 			[AGENT]: [
 				() => write('notes', `import { summary } from 'caps/secret/notes';\nexport default async () => summary();`),

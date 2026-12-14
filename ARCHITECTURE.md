@@ -21,7 +21,7 @@ never reads.
 
 ```
 page (apps/web) ──POST /input──▶ http.ts ──▶ commands.ts Shell
-    ▲                                   ├─ a command (create agent, ls, run, …) → handled here
+    ▲                                   ├─ a command (/new, /ls, /run, …)       → handled here
     │ SSE /events                       ├─ @agent text → conversations.send → that agent's queue
     │                                   └─ anything else → conversations.route → router route()
     │                                        (no reasoning, ≤128 tokens, temp 0) → "→ agent" + its queue
@@ -62,7 +62,7 @@ The kernel, `@ajit/core` (`packages/core/src/`):
 | `imports.ts` | What a program or view may import, decided once: `importRefusal`. A program: `a-jit`, `zod`, `caps/<group>/<name>`, other programs in its own home and, in the RxJS style, `rxjs`. A view: React and its setup's libraries. The rule runs on the source when it is saved, before anything is written or typechecked; on the files `tsc --listFiles` says it read, withholding the typecheck's output if one is outside the home, the granted stubs, the capabilities and node_modules; and on each import when bundling. |
 | `sandbox/quickjs.ts` | QuickJS: 128 MiB of memory, a 2 s CPU slice per entry. `Date` and `Math.random` work. Host functions (`open`, `next`, `close`, `sleep` up to 60 s, `log`) are passed in as one object, never put on `globalThis`. |
 | `sandbox/runtime.ts` | `a-jit` as seen inside QuickJS: the same factories, `call` / `values` / `sleep`, `console.log` forwarded to the user, and `start()`, which the host drives through the bundle's CJS exports. A capability call gives a handle that is awaited for one value or iterated for many; the program's types say which. |
-| `policy.ts` | What an agent may do without asking, decided in one place: `decide(agent, subject, action, overrides)`, pure. A floor on the capability (destructive, or `approval: "always"`) comes first, then an override for that agent and capability (`Overrides`: what the user answered "always" to, or set with `policy`), then the agent's own rule. Three actions: `read`, `change`, and `send` (private data to an `external` capability), which asks at least and can only be denied. `Principal` says who a run is for: the user, or an agent. |
+| `policy.ts` | What an agent may do without asking, decided in one place: `decide(agent, subject, action, overrides)`, pure. A floor on the capability (destructive, or `approval: "always"`) comes first, then an override for that agent and capability (`Overrides`: what the user answered "always" to, or set with `/allow`, `/ask` or `/deny`), then the agent's own rule. Three actions: `read`, `change`, and `send` (private data to an `external` capability), which asks at least and can only be denied. `Principal` says who a run is for: the user, or an agent. |
 | `runtime.ts` | `Runtime`: agents and runs, asking `decide` for every policy question. `run`, `clear` (effect and exfiltration approvals), `mayRead` (read policy), `readable`, `collect` (time-limited, paused while the user is asked; given a limit for one value and one for many, it applies the one for what the run turns out to give, and returns the schemas the run declares). A program reports both from the sandbox when it starts. It reaches the user only through `RuntimeUi`: `ask`, `show`, `say`, `log`. `HEADLESS` is a user who refuses everything, for evals. A target `<cap>#<projection>` opens a projection, tainted as itself. `readableInstead` lists the projections an agent may read of what a program imports, from its source and the programs it imports, for the withheld result. An agent object the runtime doesn't hold reaches nothing. Each agent has a `Context`: the labels (`sensitive`, `untrusted`) and sources of everything it has read (`absorb`, from `mayRead`), cleared by `startFresh`. Every run of the agent starts from those labels, for the two flow rules in `askBeforeStarting`: holding private data, any `external` call asks; holding outside text, any change asks and offers no "always". `model` (local or external) adds to the read prompt that reading sends data off the machine. |
 
 Agents, `@ajit/agents` (`packages/agents/src/`):
@@ -88,7 +88,7 @@ The server (`apps/server/src/`, `@ajit/server`):
 | `app.ts` | `createApp(caps, model)`: `Terminal`, `Runtime`, `Conversations` and `Shell`, wired as the app and the scenarios both use them. |
 | `terminal.ts` | `Terminal`: the event log every page replays, prompts (spoken answers refused where a key is needed), live views. Implements `Surface`, and `RuntimeUi` as `terminal.runtimeUi`, whose prompts alone come from "system". Agent names that could pass for it are reserved. |
 | `conversations.ts` | Routing without `@`, follow-ups to the last agent, and one queue per agent. `idle()` waits for every agent, for scripts. |
-| `commands.ts` | `Shell`: the commands, and spoken lines, which are always messages. `policy` sets an agent's rule, clearing the overrides of that kind, or a rule for one capability or projection; `agents` lists both. `fresh` starts a conversation over. |
+| `commands.ts` | `Shell`: a line starting with `/` is a command, one starting with `@<agent>` a message for that agent, and anything else a message to route; spoken lines are always messages. One name per thing: `@<agent>`, `@<agent>/<program>`, `caps/<group>/<name>`, `caps/<group>/<name>#<projection>`. `/allow`, `/ask` and `/deny` set an agent's rule (`@<agent> <read\|change\|send> [sensitive]`), clearing the overrides of that kind, or with a capability, a rule for that one; `/reset` removes those; `/agents` lists both. `/fresh` starts a conversation over. |
 | `test/scenarios/` | The app driven by script: `harness.ts` (scripted user and agents, the episode), `scenarios.ts` (guards, the review's findings, and accepted risks), `caps/` (a capability per finding), `report.ts` (`npm run scenarios`). |
 | `http.ts` | Hono on `@hono/node-server`: the page's files, `/events` SSE, `/input`, `/answer`, `/transcribe`. A body that doesn't parse gets 400. Decides nothing, except which requests come from its own page: `checkRequest` refuses a `Host` other than `127.0.0.1` or `localhost` on its port (DNS rebinding), and a POST without its own `Origin` or without its endpoint's content type (`application/json`, or `audio/wav` for speech), so another web page can't send commands or answer prompts. `AJIT_ALLOWED_HOSTS` adds `host:port` names, e.g. a forwarded port. |
 | `demo/scripted.ts` | A scripted model with canned flows and a word-matching router, for running without one. Exported as `@ajit/server/demo` for the authoring eval. |
@@ -165,7 +165,7 @@ The pause rules (`apps/web/src/voice/rules.ts` `RULES`):
 - **Any key or click during an utterance holds it.** The words stay on the
   command line for editing; Enter sends them as typed, Esc drops them.
 - **Spoken lines are never commands.** They always go to the router, so a
-  misheard phrase can't change a policy or kill a view. "At finance, …"
+  misheard phrase can't change a rule or stop a view. "At finance, …"
   addresses finance.
 - **A short spoken reply answers the current prompt.** "Yes" / "once",
   "always", "no", an option's label or "option two". It answers only the
@@ -361,7 +361,7 @@ In the order they were made:
    output type of the program or capability feeding the view, so a wrong field
    or a missing `latest` check is caught in one step.
 5. **Direct runs first.** The prompt puts running capabilities directly ahead of
-   programs, and the calls in one reply run together. `create agent` refuses an
+   programs, and the calls in one reply run together. `/new` refuses an
    agent with no groups.
 6. **Evals** for capability selection and routing, and a `slim` listing to
    compare against.
