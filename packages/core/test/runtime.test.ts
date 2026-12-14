@@ -835,3 +835,26 @@ describe('gives none', () => {
 		assert.match(ofProgram.errors, /gives nothing, so a view has nothing to show/);
 	});
 });
+
+describe('a fast stream into a slow program', () => {
+	const flood = () => (globalThis as unknown as Record<string, { given: number; open: number }>).__flood!;
+
+	test('stays within the queue\'s bound: the run fails, saying why, and the stream is stopped', async () => {
+		await program('slow', `import { sleep } from 'a-jit';\nimport flood from 'caps/live/flood';\nexport default async function* () { for await (const value of flood()) { await sleep(20); yield value.n; } }`);
+		const run = await runtime.collect({ who: asAgent(agent), owner: agent.name, name: 'slow', maxValues: 500, limit: 5000 });
+		assert.equal(run.ending.kind, 'failed');
+		assert.match(String(failureOf(run)), /caps\/live\/flood gave values faster than the program read them/);
+		await new Promise((resolve) => setTimeout(resolve, 30));
+		assert.equal(flood().open, 0, 'the stream was stopped');
+		assert.ok(flood().given < 5000, `the stream ran on to ${flood().given} values`);
+	});
+
+	test('a program that keeps up reads every value', async () => {
+		await program('keeps-up', `import { from, take, toArray } from 'rxjs';\nimport flood from 'caps/live/flood';\nexport default () => from(flood()).pipe(take(3000), toArray());`);
+		const run = await runtime.collect({ who: asAgent(agent), owner: agent.name, name: 'keeps-up', limit: 5000 });
+		assert.equal(run.ending.kind, 'complete', String(failureOf(run)));
+		const values = run.values[0] as { n: number }[];
+		assert.equal(values.length, 3000);
+		assert.ok(values.every((value, index) => value.n === index), 'in order, none missing');
+	});
+});
