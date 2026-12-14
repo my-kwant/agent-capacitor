@@ -33,7 +33,7 @@ export function fromRun(run: (signal: AbortSignal) => AsyncIterable<unknown>): O
 }
 
 /** Runs `capability` once per subscriber. Unsubscribing aborts the run. */
-export function observe(capability: Capability, input: unknown): Observable<unknown> {
+function observe(capability: Capability, input: unknown): Observable<unknown> {
 	return fromRun((signal) => invoke(capability, input, signal));
 }
 

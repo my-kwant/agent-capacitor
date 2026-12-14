@@ -119,7 +119,7 @@ export class Programs {
 		private readonly caps: ReadonlyMap<string, CatalogueEntry>,
 	) { }
 
-	path(agent: string, name: string): string {
+	private path(agent: string, name: string): string {
 		return join(this.dirs.homes, agent, `${name}.ts`);
 	}
 

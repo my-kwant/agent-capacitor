@@ -803,7 +803,7 @@ export default function Nas() {
 ```
 
 - Inside the iframe, each import is a stub that posts the call to the host.
-  The host runs it through the same gate as a program (`capsFor`, `clear`,
+  The host runs it through the same gate as a program (`capsFor`, `admit`,
   taint, `invoke`) and posts the values back. On the wire every call is an
   async iterable of values; the stub turns it into a promise or an iterable,
   as `sandbox/runtime.ts` does for programs.

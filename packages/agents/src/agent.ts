@@ -15,7 +15,6 @@ export type Surface = {
   busy(who: string, busy: boolean): void;
   /** The agent's own question. Resolves with a choice's id, or the typed answer. */
   ask(who: string, question: string, choices: Choice[]): Promise<string>;
-  /** Shows a compiled view fed by `values` until it ends or the user stops it. Returns the view's id. */
   /** Shows a view fed by `values`. The surface subscribes, which starts the run, and unsubscribes when the view is stopped. */
   startView(who: string, title: string, html: string, values: Observable<unknown>): string;
 };

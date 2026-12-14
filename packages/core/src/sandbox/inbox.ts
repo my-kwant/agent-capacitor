@@ -12,7 +12,7 @@ import type { Observable, Subscription } from 'rxjs';
 // wrong data with nothing to show for it.
 
 /** How many values may wait for a program to read them. Enough for a burst; far less than a runaway. */
-export const INBOX_LIMIT = 1024;
+const INBOX_LIMIT = 1024;
 
 type Waiting = { resolve: (result: IteratorResult<unknown>) => void; reject: (error: unknown) => void };
 

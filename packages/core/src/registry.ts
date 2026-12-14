@@ -146,6 +146,6 @@ export function capModule(name: string, schemas: Schemas, gives: Gives, projecti
 }
 
 /** How a program's call names a projection to the host: "<group>/<name>#<projection>". */
-export function projectionTarget(capName: string, projectionName: string): string {
+function projectionTarget(capName: string, projectionName: string): string {
 	return `${capName}#${projectionName}`;
 }
