@@ -273,9 +273,22 @@ export class Runtime {
 		return decide(agent, subject, action, this.overrides);
 	}
 
-	/** Each source a run read, with what `agent` may do about reading it. */
+	/**
+	 * Each source a run read, with what `agent` may do about reading it. In a
+	 * run that holds private data every source is judged as private: mixed
+	 * with it, a source that isn't private on its own is part of private
+	 * output, so allowing one private capability doesn't cover the mix.
+	 */
 	private readRules(agent: Agent, taint: Taint): { source: string; rule: Rule }[] {
-		return [...taint.caps].map((source) => ({ source, rule: this.decide(agent, source, 'read') }));
+		const mixedWithPrivateData = taint.labels.has('sensitive');
+		return [...taint.caps].map((source) => {
+			const subject = this.subjectOf(source);
+			if (!subject || !this.isKnown(agent)) {
+				return { source, rule: 'deny' as const };
+			}
+			const judged = mixedWithPrivateData ? { ...subject, sensitive: true } : subject;
+			return { source, rule: decide(agent, judged, 'read', this.overrides) };
+		});
 	}
 
 	// ─── Running programs ──────────────────────────────────────────────────────
@@ -537,13 +550,16 @@ export class Runtime {
 		this.ui.show(title, value);
 
 		const asking = rules.filter(({ rule }) => rule === 'ask').map(({ source }) => source);
-		const asksAboutPrivateData = asking.some((source) => this.subjectOf(source)?.sensitive);
+		const asksAboutPrivateData = taint.labels.has('sensitive');
 		const what = asksAboutPrivateData ? 'private data' : 'this';
 		const sources = asking.join(', ');
+		// What is already allowed is named too: the question is about the output, which mixes them.
+		const allowed = rules.filter(({ rule }) => rule === 'allow').map(({ source }) => source);
+		const mixedWith = allowed.length > 0 ? `, mixed with ${allowed.join(', ')}, which it may already read` : '';
 		// The model is a sink too: what the agent reads goes to it.
 		const offMachine = asksAboutPrivateData && this.model === 'external' ? ' Its model runs off this machine, so reading it sends it there.' : '';
 		const answer = await this.ui.ask({
-			text: `${agent.name} wants to read ${what} from ${sources}.${offMachine}`,
+			text: `${agent.name} wants to read ${what} from ${sources}${mixedWith}.${offMachine}`,
 			choices: [
 				{ id: 'once', label: 'once' },
 				// Covers these capabilities only: a grant for one never reaches another.

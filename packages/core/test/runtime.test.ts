@@ -101,12 +101,21 @@ describe('approvals', () => {
 		reply.answer = () => 'no';
 		assert.equal(await read('shares-and-salary'), false);
 		assert.equal(prompts.length, 2);
-		assert.match(prompts[1]!.text, /from secret\/salary\./);
-		assert.doesNotMatch(prompts[1]!.text, /shares/);
+		assert.match(prompts[1]!.text, /from secret\/salary, mixed with secret\/shares, which it may already read\./);
+		assert.ok(prompts[1]!.choices.some((choice) => choice.label === 'always, from secret/salary'));
+
+		// Mixed with private data, a source that isn't private asks too: the shares' grant doesn't cover the mix.
+		await program('shares-and-ticks', `import shares from 'caps/secret/shares';\nimport ticks from 'caps/live/ticks';\nexport default async () => { for await (const { n } of ticks()) { return (await shares()).shares.length + n; } };`);
+		assert.equal(await read('shares-and-ticks'), false);
+		assert.equal(prompts.length, 3);
+		assert.match(prompts[2]!.text, /read private data from live\/ticks, mixed with secret\/shares/);
+		// On its own, the ticks still read freely.
+		assert.equal(await read('caps/live/ticks'), true);
+		assert.equal(prompts.length, 3);
 
 		runtime.overrides.clear(agent.name, 'read');
 		assert.equal(await read('caps/secret/shares'), false);
-		assert.equal(prompts.length, 3, 'after revoking, the shares ask again');
+		assert.equal(prompts.length, 4, 'after revoking, the shares ask again');
 	});
 });
 

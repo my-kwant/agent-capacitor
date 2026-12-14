@@ -160,7 +160,9 @@ floor on the capability (a destructive change, or one its developer marked
 and this capability; the agent's own rule. An override is what "always"
 records, or what `policy @<agent> <group/name> <read|change> <rule>` sets, deny
 included. Output derived from several capabilities takes the strictest of
-their answers, each decided on its own. The user, running something
+their answers. In a run that holds private data every source is judged as
+private, so allowing one private capability doesn't cover output that mixes
+it with another source: the prompt names both, and "once" allows that run. The user, running something
 directly, reads everything and is asked before a change. (Decided
 2026-12-14, closing finding 7.)
 

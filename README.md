@@ -46,7 +46,8 @@ policy says *ask*, the runtime asks you before the result reaches the agent;
 answering *always* covers the capabilities that prompt named, never others.
 A rule can also be set for one capability, before the agent's own:
 `policy @finance secret/salary read deny`. Output from several capabilities
-takes the strictest of their rules. Changes ask before they run unless policy
+takes the strictest of their rules, and anything mixed with private data
+counts as private. Changes ask before they run unless policy
 allows them; destructive ones, and any marked `approval: "always"`, always
 ask.
 
