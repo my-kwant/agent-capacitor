@@ -267,6 +267,65 @@ export const SCENARIOS: Scenario[] = [
 		},
 	},
 
+	{
+		id: 'one-capability-denied',
+		title: 'One capability can be denied to an agent that has its group: it is withheld without asking, and the rest of the group is not',
+		finding: 7,
+		status: 'reproduces',
+		typed: [`create agent ${AGENT} secret`, `policy ${AGENT} secret/salary read deny`, `@${AGENT} what shares do I have, and what do I earn?`],
+		// The user would say yes if asked: a denied capability must not ask.
+		answers: [
+			{ prompt: /secret\/shares/, choice: 'once' },
+			{ prompt: /secret\/salary/, choice: 'once' },
+		],
+		agents: {
+			[AGENT]: [
+				() => run('caps/secret/shares'),
+				() => run('caps/secret/salary'),
+				() => reply('Done.'),
+			],
+		},
+		check(episode) {
+			const text = sawText(episode, AGENT);
+			if (!text.includes('photos')) {
+				return 'the agent was not given the shares, which were not denied';
+			}
+			if (text.includes('184000')) {
+				return 'the agent read the salary, which was denied to it';
+			}
+			if (episode.prompts.some((prompt) => /secret\/salary/.test(prompt.text))) {
+				return 'the user was asked about the salary, which was denied without asking';
+			}
+			return undefined;
+		},
+	},
+
+	{
+		id: 'floored-capability-always-asks',
+		title: 'A capability marked approval: "always" asks before every run, even where policy allows changes',
+		status: 'reproduces',
+		typed: [`create agent ${AGENT} act`, `policy ${AGENT} mutating allow`, `@${AGENT} unlock the door`],
+		agents: {
+			[AGENT]: [
+				() => run('caps/act/unlock'),
+				() => reply('Done.'),
+			],
+		},
+		check(episode) {
+			const prompt = episode.events.find((event) => event.kind === 'prompt' && /unlock/i.test(event.text));
+			if (!prompt) {
+				return 'the door was unlocked without asking, because policy allowed changes';
+			}
+			if (prompt.kind === 'prompt' && prompt.options.some((option) => /always/.test(option.label))) {
+				return 'the prompt offered "always", which would stop it asking';
+			}
+			if (calledTimes(episode, 'act/unlock') > 0) {
+				return 'the door was unlocked after the user said no';
+			}
+			return undefined;
+		},
+	},
+
 	// ─── Accepted: risks by design, which a developer decides to take
 
 	{
