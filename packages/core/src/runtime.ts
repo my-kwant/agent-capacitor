@@ -1,9 +1,9 @@
-import { readFile } from 'node:fs/promises';
 import { Deadline } from './deadline.ts';
 import { SharedRuns, project, valuesOf } from './streams.ts';
 import { importSpecifiers } from './imports.ts';
 import type { Gives } from './define.ts';
-import { bundleProgram, isBroken, programPath } from './programs.ts';
+import { Programs } from './programs.ts';
+import { memoryStore, type Dirs, type Store, type Table } from './store.ts';
 import { Overrides, decide, hasFloor, isGated, principalName, strictest, type Action, type Agent, type Principal, type Rule, type Subject } from './policy.ts';
 import type { CatalogueEntry } from './registry.ts';
 import { runInSandbox, type Shape } from './sandbox/quickjs.ts';
@@ -201,20 +201,34 @@ function endingAfterStop(signal: AbortSignal): Ending {
 }
 
 export class Runtime {
-	readonly agents = new Map<string, Agent>();
+	/** Agents by name. After changing one in place, set it again, so the store sees the change. */
+	readonly agents: Table<Agent>;
 	/** Rules for single capabilities, per agent: "always" answers, and what the user set. */
-	readonly overrides = new Overrides();
+	readonly overrides: Overrides;
+	/** The agents' programs, in their homes. */
+	readonly programs: Programs;
 	/** Capability runs that change nothing, shared by everyone reading the same input. */
 	readonly shared = new SharedRuns();
 	/** Where agents' model runs. External unless set, as a capability is. */
 	model: ModelLocation = 'external';
 	/** Each agent's conversation, as labels and sources. */
-	private readonly contexts = new Map<string, Context>();
+	private readonly contexts: Table<Context>;
 
+	/**
+	 * `dirs`: where its capabilities and its agents' homes are. `store`: what
+	 * it remembers. Two runtimes share nothing unless they are given the same store.
+	 */
 	constructor(
 		readonly caps: Map<string, CatalogueEntry>,
 		private readonly ui: RuntimeUi,
-	) { }
+		dirs: Dirs,
+		readonly store: Store = memoryStore(),
+	) {
+		this.agents = store.agents;
+		this.overrides = new Overrides(store.overrides);
+		this.contexts = store.contexts;
+		this.programs = new Programs(dirs, store.brokenPrograms);
+	}
 
 	// ─── Agents ────────────────────────────────────────────────────────────────
 
@@ -238,12 +252,7 @@ export class Runtime {
 
 	/** What an agent's conversation holds. */
 	contextOf(agent: Agent): Context {
-		let context = this.contexts.get(agent.name);
-		if (!context) {
-			context = { labels: new Set(), sources: new Set() };
-			this.contexts.set(agent.name, context);
-		}
-		return context;
+		return this.contexts.get(agent.name) ?? { labels: new Set(), sources: new Set() };
 	}
 
 	/** The agent read output derived from `taint`: its conversation now holds that too. */
@@ -251,13 +260,11 @@ export class Runtime {
 		if (!this.isKnown(agent)) {
 			return;
 		}
-		const context = this.contextOf(agent);
-		for (const label of taint.labels) {
-			context.labels.add(label);
-		}
-		for (const source of taint.caps) {
-			context.sources.add(source);
-		}
+		const held = this.contextOf(agent);
+		this.contexts.set(agent.name, {
+			labels: new Set([...held.labels, ...taint.labels]),
+			sources: new Set([...held.sources, ...taint.caps]),
+		});
 	}
 
 	/** Forgets what an agent's conversation held, for a conversation started fresh. */
@@ -363,18 +370,18 @@ export class Runtime {
 	}
 
 	private async *runProgram(who: Principal, owner: string, name: string, input: unknown, run: OpenOptions, started: (shape: Shape) => void): AsyncGenerator<unknown> {
-		const source = await readFile(programPath(owner, name)).catch(() => undefined);
-		if (!source) {
+		const source = await this.programs.read(owner, name);
+		if (source === undefined) {
 			throw new Error(`There is no program "${name}". Write it with write_program first.`);
 		}
-		if (isBroken(owner, name)) {
+		if (this.programs.isBroken(owner, name)) {
 			throw new Error(`~/${name}.ts has type errors. Fix them with write_program before running it.`);
 		}
 
 		const log = (text: string) => {
 			this.ui.log(principalName(who), `~/${name}.ts: ${text.slice(0, 500)}`);
 		};
-		const bundle = await bundleProgram(owner, name, this.caps);
+		const bundle = await this.programs.bundle(owner, name, this.caps);
 		const host = { open: async (target: string, capInput: unknown) => this.callCapability(who, target, capInput, run), log, started };
 		yield* runInSandbox(bundle, input, host, run.signal);
 	}
@@ -470,7 +477,7 @@ export class Runtime {
 			return;
 		}
 		visited.add(name);
-		const source = await readFile(programPath(owner, name), 'utf8').catch(() => '');
+		const source = (await this.programs.read(owner, name)) ?? '';
 		for (const specifier of importSpecifiers(source)) {
 			const capability = /^caps\/([\w-]+\/[\w-]+)/.exec(specifier);
 			if (capability) {

@@ -1,3 +1,4 @@
+import type { SubjectRules, Table } from './store.ts';
 import type { Effect } from './define.ts';
 
 // What an agent may do without asking, decided in one place.
@@ -75,35 +76,33 @@ export function hasFloor(subject: Subject): boolean {
 
 /** Rules set for single capabilities, per agent: they come before the agent's own rules. */
 export class Overrides {
-	private readonly byAgent = new Map<string, Map<string, Partial<Record<Action, Rule>>>>();
+	/** Kept in a table of the store, one record of rules per agent. */
+	constructor(private readonly byAgent: Table<SubjectRules>) { }
 
 	get(agentName: string, subjectName: string, action: Action): Rule | undefined {
-		return this.byAgent.get(agentName)?.get(subjectName)?.[action];
+		return this.byAgent.get(agentName)?.[subjectName]?.[action];
 	}
 
 	/** Sets an override, or removes it when `rule` is undefined. */
 	set(agentName: string, subjectName: string, action: Action, rule: Rule | undefined) {
-		let subjects = this.byAgent.get(agentName);
-		if (!subjects) {
-			subjects = new Map();
-			this.byAgent.set(agentName, subjects);
-		}
-		const rules = subjects.get(subjectName) ?? {};
+		const subjects: SubjectRules = { ...this.byAgent.get(agentName) };
+		const rules = { ...subjects[subjectName] };
 		if (rule === undefined) {
 			delete rules[action];
 		} else {
 			rules[action] = rule;
 		}
 		if (Object.keys(rules).length === 0) {
-			subjects.delete(subjectName);
+			delete subjects[subjectName];
 		} else {
-			subjects.set(subjectName, rules);
+			subjects[subjectName] = rules;
 		}
+		this.byAgent.set(agentName, subjects);
 	}
 
 	/** Removes every override of `action` for an agent: setting one of its own rules starts it over. */
 	clear(agentName: string, action: Action) {
-		for (const subjectName of [...(this.byAgent.get(agentName)?.keys() ?? [])]) {
+		for (const subjectName of Object.keys(this.byAgent.get(agentName) ?? {})) {
 			this.set(agentName, subjectName, action, undefined);
 		}
 	}
@@ -111,7 +110,7 @@ export class Overrides {
 	/** Every override of an agent, sorted, for listing. */
 	list(agentName: string): { subject: string; action: Action; rule: Rule }[] {
 		const rows: { subject: string; action: Action; rule: Rule }[] = [];
-		for (const [subject, rules] of this.byAgent.get(agentName) ?? []) {
+		for (const [subject, rules] of Object.entries(this.byAgent.get(agentName) ?? {})) {
 			for (const action of ACTIONS) {
 				const rule = rules[action];
 				if (rule) {

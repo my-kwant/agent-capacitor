@@ -1,4 +1,4 @@
-import { PROGRAM_NAME, asAgent, checkView, newTaint, saveProgram, type Agent, type Choice, type Runtime } from '@ajit/core';
+import { PROGRAM_NAME, asAgent, newTaint, type Agent, type Choice, type Runtime } from '@ajit/core';
 import { stamped, systemClock, type Clock } from './clock.ts';
 import { systemPrompt } from './prompt.ts';
 import { DEFAULT_VIEWS, compileView, viewModules, type ViewSetup } from './views.ts';
@@ -180,7 +180,7 @@ async function runTool(runtime: Runtime, surface: Surface, agent: Agent, call: T
   try {
     switch (call.name) {
       case 'write_program':
-        return await writeProgram(agent, args, note);
+        return await writeProgram(runtime, agent, args, note);
       case 'run_program':
         return await runProgram(runtime, agent, args, note);
       case 'show_view':
@@ -197,13 +197,13 @@ async function runTool(runtime: Runtime, surface: Surface, agent: Agent, call: T
   }
 }
 
-async function writeProgram(agent: Agent, args: Record<string, any>, note: Note) {
+async function writeProgram(runtime: Runtime, agent: Agent, args: Record<string, any>, note: Note) {
   const name = String(args.name ?? '');
   if (!PROGRAM_NAME.test(name)) {
     return { error: 'Invalid name: use lowercase letters, digits and "-".' };
   }
   const source = String(args.source ?? '');
-  const result = await saveProgram(agent.name, agent.groups, name, source);
+  const result = await runtime.programs.save(agent.name, agent.groups, name, source);
   if (result.ok) {
     note(`wrote ~/${name}.ts`, source);
   } else {
@@ -232,7 +232,7 @@ async function showView(runtime: Runtime, surface: Surface, agent: Agent, args: 
     return { error: `${program} gives nothing, so a view has nothing to show. Run it with run_program.` };
   }
 
-  const checked = await checkView(agent.name, agent.groups, program, viewSource, viewModules(views));
+  const checked = await runtime.programs.checkView(agent.name, agent.groups, program, viewSource, viewModules(views));
   if (!checked.ok) {
     note('view has type errors', checked.errors);
     return checked;

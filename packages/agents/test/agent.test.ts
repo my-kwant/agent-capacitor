@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { DEFAULT_POLICY, HEADLESS, Runtime, configure, loadCaps, saveProgram, type Agent, type CatalogueEntry } from '@ajit/core';
+import { DEFAULT_POLICY, HEADLESS, Runtime, loadCaps, type Agent, type CatalogueEntry } from '@ajit/core';
 import { converse, route, type Model, type Reply, type Surface } from '../src/index.ts';
 
 const CAPS = join(import.meta.dirname, 'fixtures', 'caps');
@@ -10,7 +10,6 @@ const HOMES = join(import.meta.dirname, '..', '..', '..', '.proto-home', `test-a
 let caps: Map<string, CatalogueEntry>;
 
 before(async () => {
-	configure({ caps: CAPS, homes: HOMES });
 	caps = await loadCaps(CAPS);
 });
 after(() => rm(HOMES, { recursive: true, force: true }));
@@ -44,13 +43,13 @@ async function toolResult(runtime: Runtime, surface: Surface, agent: Agent, name
 
 describe('agent', () => {
 	test('an error built from data the agent may not read reaches only the user', async () => {
-		const runtime = new Runtime(caps, HEADLESS);
+		const runtime = new Runtime(caps, HEADLESS, { caps: CAPS, homes: HOMES });
 		// "ask", not "deny": with deny, a program that imports the shares doesn't build, so it never reads them.
 		const agent: Agent = { name: 'tester', groups: ['secret'], policy: { ...DEFAULT_POLICY, readSensitive: 'ask' } };
 		runtime.agents.set(agent.name, agent);
 		const { surface, shown } = recording();
 
-		const saved = await saveProgram(
+		const saved = await runtime.programs.save(
 			agent.name,
 			agent.groups,
 			'leak',
@@ -65,7 +64,7 @@ export default async () => { throw new Error('LEAK ' + JSON.stringify(await shar
 	});
 
 	test('an error from a run that read nothing reaches the agent', async () => {
-		const runtime = new Runtime(caps, HEADLESS);
+		const runtime = new Runtime(caps, HEADLESS, { caps: CAPS, homes: HOMES });
 		const agent: Agent = { name: 'tester', groups: ['secret'], policy: { ...DEFAULT_POLICY } };
 		runtime.agents.set(agent.name, agent);
 		const result = await toolResult(runtime, recording().surface, agent, 'run_program', { name: 'nope' });
@@ -74,7 +73,7 @@ export default async () => { throw new Error('LEAK ' + JSON.stringify(await shar
 });
 
 describe('router', () => {
-	const runtime = new Runtime(new Map(), HEADLESS);
+	const runtime = new Runtime(new Map(), HEADLESS, { caps: CAPS, homes: HOMES });
 	for (const name of ['finance', 'sysadmin']) runtime.agents.set(name, { name, groups: [], policy: DEFAULT_POLICY });
 	const answering = (reply: Reply): Model => ({ complete: async () => reply });
 	const call = (args: object): Reply => ({ content: null, tool_calls: [{ id: 'r', name: 'route', arguments: JSON.stringify(args) }] });

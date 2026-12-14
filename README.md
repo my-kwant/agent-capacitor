@@ -291,7 +291,8 @@ wrote.
 
 Working: agents, routing, programs, views, policy and taint, approvals, voice
 input, and the three evals. Everything lives in memory and is gone on restart,
-so today a program serves the request that made it.
+so today a program serves the request that made it. What it remembers sits
+behind one `Store` interface, so persistence is a second implementation of it.
 
 Next, roughly in order (see [design.md](design.md)):
 

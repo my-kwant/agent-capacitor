@@ -2,7 +2,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { parseArgs } from 'node:util';
-import { DEFAULT_POLICY, Runtime, configure, loadCaps, type Agent, type RuntimeUi } from '@ajit/core';
+import { DEFAULT_POLICY, Runtime, loadCaps, type Agent, type RuntimeUi } from '@ajit/core';
 import { converse, fixedClock, openaiModel, type Message, type Model, type Surface, type ViewSetup } from '@ajit/agents';
 import { scriptedModel } from '@ajit/server/demo';
 import { withRecording, type CallRecord } from './fixtures.ts';
@@ -76,7 +76,6 @@ if (!viewSetup) throw new Error(`--views must be one of ${Object.keys(VIEW_SETUP
 // The eval's own capabilities: the same schemas as an app's, on fixed data.
 const CAPS = join(import.meta.dirname, '..', 'caps');
 const HOMES = join(import.meta.dirname, '..', '..', '.proto-home', `eval-${process.pid}`);
-configure({ caps: CAPS, homes: HOMES });
 const evalCaps = await loadCaps(CAPS);
 
 /** One write_program or show_view call, and whether it was accepted. */
@@ -113,7 +112,7 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 		say: () => { },
 		log: () => { },
 	};
-	const runtime = new Runtime(withRecording(evalCaps, calls), ui);
+	const runtime = new Runtime(withRecording(evalCaps, calls), ui, { caps: CAPS, homes: HOMES });
 	const agent: Agent = { name: `agent${++agentIds}`, groups: task.groups, policy: { ...DEFAULT_POLICY, ...task.policy } };
 	runtime.agents.set(agent.name, agent);
 

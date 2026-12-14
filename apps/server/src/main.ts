@@ -3,7 +3,7 @@ import { rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { openaiModel } from '@ajit/agents';
-import { configure, loadCaps } from '@ajit/core';
+import { loadCaps } from '@ajit/core';
 import { createApp } from './app.ts';
 import { startHttp } from './http.ts';
 import { scriptedModel } from './demo/scripted.ts';
@@ -25,7 +25,6 @@ const port = Number(process.env.AJIT_PROTO_PORT || 4321);
 const capsSource = capabilitiesDir();
 // One home directory per port, so two servers can't wipe each other's programs.
 const dirs = { caps: capsSource.dir, homes: join(PROJECT, '.proto-home', String(port)) };
-configure(dirs);
 
 // Ephemeral: every start begins with empty homes.
 await rm(dirs.homes, { recursive: true, force: true });
@@ -43,7 +42,7 @@ if (AJIT_MODEL) {
 	model = openaiModel(baseUrl, apiKey, AJIT_MODEL);
 	modelDescription = `model ${AJIT_MODEL}`;
 }
-const { terminal, shell, runtime } = createApp(caps, model);
+const { terminal, shell, runtime } = createApp(caps, model, dirs);
 // What an agent reads goes to its model. The scripted one runs here; a real
 // one counts as off the machine unless the user says it is local.
 runtime.model = AJIT_MODEL && AJIT_MODEL_LOCATION !== 'local' ? 'external' : 'local';

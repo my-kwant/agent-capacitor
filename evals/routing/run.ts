@@ -6,6 +6,8 @@ import { loadCaps } from '@ajit/core';
 import { DEFAULT_POLICY, HEADLESS, Runtime } from '@ajit/core';
 
 const CAPS_DIR = join(import.meta.dirname, '..', 'caps');
+// These evals write no programs: the homes are never created.
+const DIRS = { caps: CAPS_DIR, homes: join(import.meta.dirname, '..', '..', '.proto-home', `eval-${process.pid}`) };
 import { fakeCaps } from '../selection/catalog.ts';
 import { QUESTIONS, preferred } from '../selection/questions.ts';
 
@@ -79,7 +81,7 @@ const CASES: Case[] = [
 ];
 
 const pool = [...(await loadCaps(CAPS_DIR)).values(), ...fakeCaps()];
-const runtime = new Runtime(new Map(pool.map((c) => [c.name, c])), HEADLESS);
+const runtime = new Runtime(new Map(pool.map((c) => [c.name, c])), HEADLESS, DIRS);
 for (const [name, groups] of Object.entries(AGENTS)) runtime.agents.set(name, { name, groups, policy: { ...DEFAULT_POLICY } });
 
 const runs = Number(args.runs);

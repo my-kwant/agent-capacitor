@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { invoke } from '../src/invoke.ts';
 import { outsideFiles } from '../src/imports.ts';
 import { after, before, beforeEach, describe, test } from 'node:test';
-import { DEFAULT_POLICY, HEADLESS, USER, Runtime, asAgent, newTaint, bundleProgram, checkView, configure, loadCaps, saveProgram, type Agent, type Approval, type CatalogueEntry, type CollectResult } from '../src/index.ts';
+import { DEFAULT_POLICY, HEADLESS, USER, Runtime, asAgent, newTaint, loadCaps, type Agent, type Approval, type CatalogueEntry, type CollectResult } from '../src/index.ts';
 
 /** The error a run failed with, or undefined if it didn't fail. */
 function failureOf(run: CollectResult): unknown {
@@ -20,6 +20,8 @@ function failureOf(run: CollectResult): unknown {
 const CAPS = join(import.meta.dirname, 'fixtures', 'caps');
 const HOMES = join(import.meta.dirname, '..', '..', '..', '.proto-home', `test-${process.pid}`);
 
+const DIRS = { caps: CAPS, homes: HOMES };
+
 let caps: Map<string, CatalogueEntry>;
 let runtime: Runtime;
 let agent: Agent;
@@ -28,7 +30,6 @@ let reply: { answer: (approval: Approval) => string; after: number };
 let prompts: Approval[];
 
 before(async () => {
-	configure({ caps: CAPS, homes: HOMES });
 	caps = await loadCaps(CAPS);
 });
 after(() => rm(HOMES, { recursive: true, force: true }));
@@ -44,14 +45,14 @@ beforeEach(() => {
 		show: () => { },
 		say: () => { },
 		log: () => { },
-	});
+	}, DIRS);
 	agent = { name: 'tester', groups: ['secret', 'act', 'slow', 'out', 'live'], policy: { ...DEFAULT_POLICY } };
 	runtime.agents.set(agent.name, agent);
 });
 
 /** Saves a program and fails the test if it doesn't typecheck. */
 async function program(name: string, source: string) {
-	const result = await saveProgram(agent.name, agent.groups, name, source);
+	const result = await runtime.programs.save(agent.name, agent.groups, name, source);
 	assert.ok(result.ok, result.ok ? '' : result.errors);
 }
 
@@ -322,7 +323,7 @@ describe('imports', () => {
 		const home = join(HOMES, agent.name);
 		await mkdir(home, { recursive: true });
 		await writeFile(join(home, 'escape.ts'), `import pkg from '../../../package.json';\nexport default async () => pkg;`);
-		await assert.rejects(bundleProgram(agent.name, 'escape', caps), /can import only/);
+		await assert.rejects(runtime.programs.bundle(agent.name, 'escape', caps), /can import only/);
 	});
 
 	// Each of these would have the typecheck read a file the agent may not, and its errors describe it.
@@ -337,7 +338,7 @@ describe('imports', () => {
 	];
 	for (const [what, source] of reaches) {
 		test(`saving refuses ${what}, and writes nothing`, async () => {
-			const result = await saveProgram(agent.name, agent.groups, 'reach', source);
+			const result = await runtime.programs.save(agent.name, agent.groups, 'reach', source);
 			assert.equal(result.ok, false);
 			assert.doesNotMatch(result.ok ? '' : result.errors, /usedGB|photos/, 'nothing of the file reaches the agent');
 			await assert.rejects(readFile(join(HOMES, agent.name, 'reach.ts')), 'the source was not written');
@@ -345,7 +346,7 @@ describe('imports', () => {
 	}
 
 	test('a view may import only React and its libraries', async () => {
-		const result = await checkView(agent.name, agent.groups, 'caps/secret/shares', `import type s from ${JSON.stringify(outside)};\nexport default function V() { return <div />; }`);
+		const result = await runtime.programs.checkView(agent.name, agent.groups, 'caps/secret/shares', `import type s from ${JSON.stringify(outside)};\nexport default function V() { return <div />; }`);
 		assert.equal(result.ok, false);
 		assert.match(result.ok ? '' : result.errors, /Views may only import "react"/);
 	});
@@ -395,15 +396,15 @@ describe('projections', () => {
 	});
 
 	test('its output is typed: a wrong field, or a projection that does not exist, fails the typecheck', async () => {
-		const wrongField = await saveProgram(agent.name, agent.groups, 'wrong-field', `import { total } from 'caps/secret/shares';\nexport default async () => (await total()).shares;`);
+		const wrongField = await runtime.programs.save(agent.name, agent.groups, 'wrong-field', `import { total } from 'caps/secret/shares';\nexport default async () => (await total()).shares;`);
 		assert.equal(wrongField.ok, false);
-		const missing = await saveProgram(agent.name, agent.groups, 'missing-projection', `import { nope } from 'caps/secret/shares';\nexport default async () => nope();`);
+		const missing = await runtime.programs.save(agent.name, agent.groups, 'missing-projection', `import { nope } from 'caps/secret/shares';\nexport default async () => nope();`);
 		assert.equal(missing.ok, false);
 	});
 
 	test('an error from one that declassifies reaches only the user', async () => {
 		const logged: string[] = [];
-		runtime = new Runtime(caps, { ...HEADLESS, log: (_who, text) => void logged.push(text) });
+		runtime = new Runtime(caps, { ...HEADLESS, log: (_who, text) => void logged.push(text) }, DIRS);
 		runtime.agents.set(agent.name, agent);
 		await program('broken', `import { broken } from 'caps/secret/shares';\nexport default async () => broken();`);
 		const run = await runtime.collect({ who: asAgent(agent), owner: agent.name, name: 'broken' });
@@ -495,38 +496,38 @@ describe('plain functions', () => {
 	});
 
 	test('the typecheck catches a wrong field, and a wrong argument', async () => {
-		const field = await saveProgram(agent.name, agent.groups, 'bad-field', `import shares from 'caps/secret/shares';\nexport default async function () { return (await shares()).nope; }`);
+		const field = await runtime.programs.save(agent.name, agent.groups, 'bad-field', `import shares from 'caps/secret/shares';\nexport default async function () { return (await shares()).nope; }`);
 		assert.ok(!field.ok && /nope/.test(field.errors));
-		const arg = await saveProgram(agent.name, agent.groups, 'bad-arg', `import send from 'caps/out/send';\nexport default async function () { return send({ txt: 'x' }); }`);
+		const arg = await runtime.programs.save(agent.name, agent.groups, 'bad-arg', `import send from 'caps/out/send';\nexport default async function () { return send({ txt: 'x' }); }`);
 		assert.ok(!arg.ok && /txt/.test(arg.errors));
 	});
 
 	test('a view is checked against what a plain program returns', async () => {
 		await program('summary', `export default async function () { return { count: 3 }; }`);
-		assert.ok((await checkView(agent.name, agent.groups, 'summary', `export default function V({ latest }: ViewProps) { return <div>{latest?.count}</div>; }`)).ok);
-		const bad = await checkView(agent.name, agent.groups, 'summary', `export default function V({ latest }: ViewProps) { return <div>{latest?.total}</div>; }`);
+		assert.ok((await runtime.programs.checkView(agent.name, agent.groups, 'summary', `export default function V({ latest }: ViewProps) { return <div>{latest?.count}</div>; }`)).ok);
+		const bad = await runtime.programs.checkView(agent.name, agent.groups, 'summary', `export default function V({ latest }: ViewProps) { return <div>{latest?.total}</div>; }`);
 		assert.ok(!bad.ok && /total/.test(bad.errors));
 	});
 
 	test('a view is checked as React, hooks included', async () => {
 		await program('items', `export default async function () { return { items: [1, 2, 3] }; }`);
-		const ok = await checkView(agent.name, agent.groups, 'items', `import { useState } from 'react';\nexport default function V({ latest }: ViewProps) { const [i, setI] = useState(0); return <div onClick={() => setI(i + 1)} style={{ height: 8 }}>{latest?.items[i]}</div>; }`);
+		const ok = await runtime.programs.checkView(agent.name, agent.groups, 'items', `import { useState } from 'react';\nexport default function V({ latest }: ViewProps) { const [i, setI] = useState(0); return <div onClick={() => setI(i + 1)} style={{ height: 8 }}>{latest?.items[i]}</div>; }`);
 		assert.ok(ok.ok, ok.ok ? '' : ok.errors);
 	});
 
 	test('ViewProps takes a type argument, but fields are still checked against the real output', async () => {
 		await program('pair', `export default async function () { return { count: 3 }; }`);
-		const given = await checkView(agent.name, agent.groups, 'pair', `type Row = { count: number };\nexport default function V({ latest }: ViewProps<Row>) { return <div>{latest?.count}</div>; }`);
+		const given = await runtime.programs.checkView(agent.name, agent.groups, 'pair', `type Row = { count: number };\nexport default function V({ latest }: ViewProps<Row>) { return <div>{latest?.count}</div>; }`);
 		assert.ok(given.ok, given.ok ? '' : given.errors);
-		const wrong = await checkView(agent.name, agent.groups, 'pair', `type Row = { total: number };\nexport default function V({ latest }: ViewProps<Row>) { return <div>{latest?.total}</div>; }`);
+		const wrong = await runtime.programs.checkView(agent.name, agent.groups, 'pair', `type Row = { total: number };\nexport default function V({ latest }: ViewProps<Row>) { return <div>{latest?.total}</div>; }`);
 		assert.ok(!wrong.ok && /total/.test(wrong.errors));
 	});
 
 	test('ViewProps imported from react is the same type', async () => {
 		await program('one', `export default async function () { return { count: 3 }; }`);
-		const ok = await checkView(agent.name, agent.groups, 'one', `import { useState, type ViewProps } from 'react';\nexport default function V({ latest }: ViewProps) { const [n] = useState(0); return <div>{n + (latest?.count ?? 0)}</div>; }`);
+		const ok = await runtime.programs.checkView(agent.name, agent.groups, 'one', `import { useState, type ViewProps } from 'react';\nexport default function V({ latest }: ViewProps) { const [n] = useState(0); return <div>{n + (latest?.count ?? 0)}</div>; }`);
 		assert.ok(ok.ok, ok.ok ? '' : ok.errors);
-		const wrong = await checkView(agent.name, agent.groups, 'one', `import type { ViewProps } from 'react';\nexport default function V({ latest }: ViewProps) { return <div>{latest?.total}</div>; }`);
+		const wrong = await runtime.programs.checkView(agent.name, agent.groups, 'one', `import type { ViewProps } from 'react';\nexport default function V({ latest }: ViewProps) { return <div>{latest?.total}</div>; }`);
 		assert.ok(!wrong.ok && /total/.test(wrong.errors));
 	});
 
@@ -565,7 +566,7 @@ describe('plain functions', () => {
 	});
 
 	test('a view of a stream capability gets one value per item', async () => {
-		assert.ok((await checkView(agent.name, agent.groups, 'caps/live/ticks', `export default function V({ latest }: ViewProps) { return <div>{latest?.n}</div>; }`)).ok);
+		assert.ok((await runtime.programs.checkView(agent.name, agent.groups, 'caps/live/ticks', `export default function V({ latest }: ViewProps) { return <div>{latest?.n}</div>; }`)).ok);
 	});
 });
 
@@ -704,7 +705,7 @@ export default async function () {
 	});
 
 	test('awaiting a capability that gives many is a type error', async () => {
-		const result = await saveProgram(agent.name, agent.groups, 'wrong-await', `import quotes from 'caps/live/quotes';\nexport default async function () { return (await quotes()).price; }`);
+		const result = await runtime.programs.save(agent.name, agent.groups, 'wrong-await', `import quotes from 'caps/live/quotes';\nexport default async function () { return (await quotes()).price; }`);
 		assert.equal(result.ok, false);
 	});
 
@@ -718,7 +719,7 @@ export default async function () {
 	});
 
 	test('call, values and capability() are gone: a program that imports one is told what to write', async () => {
-		const result = await saveProgram(agent.name, agent.groups, 'old-style', `import { call } from 'a-jit';\nimport shares from 'caps/secret/shares';\nexport default async () => call(shares);`);
+		const result = await runtime.programs.save(agent.name, agent.groups, 'old-style', `import { call } from 'a-jit';\nimport shares from 'caps/secret/shares';\nexport default async () => call(shares);`);
 		assert.ok(!result.ok);
 		assert.match(result.errors, /Capabilities are functions/);
 	});
@@ -763,13 +764,13 @@ export default () => combineLatest({ tick: ticks(), quote: quotes() }).pipe(map(
 		await program('bare', `import { from, map, take } from 'rxjs';\nimport ticks from 'caps/live/ticks';\nexport default from(ticks()).pipe(map((t) => ({ doubled: t.n * 2 })), take(2));`);
 		const run = await runtime.collect({ who: asAgent(agent), owner: agent.name, name: 'bare', maxValues: 5 });
 		assert.deepEqual(run.values, [{ doubled: 0 }, { doubled: 2 }]);
-		const view = await checkView(agent.name, agent.groups, 'bare', `export default function View({ latest }: ViewProps) { return <div>{latest?.doubled}</div>; }`);
+		const view = await runtime.programs.checkView(agent.name, agent.groups, 'bare', `export default function View({ latest }: ViewProps) { return <div>{latest?.doubled}</div>; }`);
 		assert.ok(view.ok, view.ok ? '' : view.errors);
 	});
 
 	test('a view of a program returning an Observable is typed by what it emits', async () => {
 		await program('emits', `import { from, map } from 'rxjs';\nimport ticks from 'caps/live/ticks';\nexport default () => from(ticks()).pipe(map((t) => ({ doubled: t.n * 2 })));`);
-		const view = await checkView(agent.name, agent.groups, 'emits', `export default function View({ latest }: ViewProps) { return <div>{latest?.doubled}</div>; }`);
+		const view = await runtime.programs.checkView(agent.name, agent.groups, 'emits', `export default function View({ latest }: ViewProps) { return <div>{latest?.doubled}</div>; }`);
 		assert.ok(view.ok, view.ok ? '' : view.errors);
 	});
 });
@@ -824,12 +825,12 @@ describe('gives none', () => {
 
 	test('a view of something that gives nothing fails the typecheck, with what to do instead', async () => {
 		const view = `export default function View({ latest }: ViewProps) { return <div>{String(latest)}</div>; }`;
-		const ofAction = await checkView(agent.name, agent.groups, 'caps/act/note', view);
+		const ofAction = await runtime.programs.checkView(agent.name, agent.groups, 'caps/act/note', view);
 		assert.ok(!ofAction.ok);
 		assert.match(ofAction.errors, /gives nothing, so a view has nothing to show/);
 
 		await program('silent', `export default async () => {};`);
-		const ofProgram = await checkView(agent.name, agent.groups, 'silent', view);
+		const ofProgram = await runtime.programs.checkView(agent.name, agent.groups, 'silent', view);
 		assert.ok(!ofProgram.ok);
 		assert.match(ofProgram.errors, /gives nothing, so a view has nothing to show/);
 	});

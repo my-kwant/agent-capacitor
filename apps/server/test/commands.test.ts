@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import type { Model } from '@ajit/agents';
-import { configure, loadCaps } from '@ajit/core';
+import { loadCaps } from '@ajit/core';
 import type { PageEvent } from '@ajit/protocol';
 import { createApp } from '../src/app.ts';
 
@@ -22,8 +22,7 @@ const UNREACHED: Model = {
 
 /** An app with one agent, its system lines, and the messages that were routed instead of run. */
 async function shell() {
-	configure({ caps: CAPS, homes: HOMES });
-	const app = createApp(await loadCaps(CAPS), UNREACHED);
+	const app = createApp(await loadCaps(CAPS), UNREACHED, { caps: CAPS, homes: HOMES });
 	const lines: string[] = [];
 	const routed: string[] = [];
 	app.terminal.subscribe((event: PageEvent) => {

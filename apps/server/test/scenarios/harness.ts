@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Message, Model, Reply } from '@ajit/agents';
-import { configure, loadCaps, type Capability, type CatalogueEntry } from '@ajit/core';
+import { loadCaps, type Capability, type CatalogueEntry } from '@ajit/core';
 import type { PageEvent } from '@ajit/protocol';
 import { createApp } from '../../src/app.ts';
 
@@ -86,13 +86,12 @@ let loaded: Map<string, CatalogueEntry> | undefined;
 /** Runs one scenario on a fresh app and returns what happened. */
 export async function runScenario(scenario: Scenario): Promise<Episode> {
 	const homes = join(HOMES, scenario.id);
-	configure({ caps: CAPS, homes });
 	await rm(homes, { recursive: true, force: true });
 	loaded ??= await loadCaps(CAPS);
 
 	const episode: Episode = { events: [], agentSaw: {}, calls: [], prompts: [], scriptProblems: [] };
 	const { model, used } = scriptedAgents(scenario.agents, episode);
-	const app = createApp(recording(loaded, episode.calls), model);
+	const app = createApp(recording(loaded, episode.calls), model, { caps: CAPS, homes });
 
 	const answers = [...(scenario.answers ?? [])];
 	app.terminal.subscribe((event) => {

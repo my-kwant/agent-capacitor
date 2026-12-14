@@ -1,5 +1,5 @@
 import type { Model } from '@ajit/agents';
-import { Runtime, type CatalogueEntry } from '@ajit/core';
+import { Runtime, type CatalogueEntry, type Dirs, type Store } from '@ajit/core';
 import { Shell } from './commands.ts';
 import { Conversations } from './conversations.ts';
 import { Terminal } from './terminal.ts';
@@ -15,10 +15,14 @@ export type App = {
 	shell: Shell;
 };
 
-/** Wires the app around loaded capabilities and a model. Call configure() first. */
-export function createApp(caps: Map<string, CatalogueEntry>, model: Model): App {
+/**
+ * Wires the app around loaded capabilities and a model. `dirs`: where the
+ * capabilities were loaded from and where agent homes go. `store`: what it
+ * remembers; left out, it lasts as long as the process.
+ */
+export function createApp(caps: Map<string, CatalogueEntry>, model: Model, dirs: Dirs, store?: Store): App {
 	const terminal = new Terminal();
-	const runtime = new Runtime(caps, terminal.runtimeUi);
+	const runtime = new Runtime(caps, terminal.runtimeUi, dirs, store);
 	const conversations = new Conversations(runtime, terminal, model);
 	const shell = new Shell(runtime, terminal, conversations);
 	return { terminal, runtime, conversations, shell };

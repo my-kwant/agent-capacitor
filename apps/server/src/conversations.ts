@@ -1,5 +1,5 @@
 import { converse, route, type Message, type Model } from '@ajit/agents';
-import type { Runtime } from '@ajit/core';
+import type { Agent, Runtime } from '@ajit/core';
 import type { Terminal } from './terminal.ts';
 
 // Who a message goes to, and in what order.
@@ -20,8 +20,6 @@ type Line =
 	/** `queued` counts every accepted message not yet finished, including the one running. */
 	| { kind: 'busy'; queued: number; last: Promise<void> };
 
-/** An agent's conversation: what it has said and heard, and its line of waiting messages. */
-type AgentConversation = { history: Message[]; line: Line };
 
 const IDLE: Line = { kind: 'idle' };
 
@@ -62,7 +60,8 @@ function errorMessage(err: unknown): string {
 }
 
 export class Conversations {
-	private readonly conversations = new Map<string, AgentConversation>();
+	/** Each agent's line of waiting messages. What it has said and heard is in the store. */
+	private readonly lines = new Map<string, Line>();
 	/** The agent that answered last, for follow-ups. */
 	private lastAgent: string | undefined;
 	/** The routing of the message before, which the next one waits for. */
@@ -78,36 +77,45 @@ export class Conversations {
 		this.terminal.say('system', text);
 	}
 
-	private conversationWith(name: string): AgentConversation {
-		let conversation = this.conversations.get(name);
-		if (!conversation) {
-			conversation = { history: [{ role: 'system', content: '' }], line: IDLE };
-			this.conversations.set(name, conversation);
+	private get histories() {
+		return this.runtime.store.conversations;
+	}
+
+	private lineOf(name: string): Line {
+		return this.lines.get(name) ?? IDLE;
+	}
+
+	/** One turn: the agent answers `text`, and the history it grew is stored again. */
+	private async turn(agent: Agent, text: string) {
+		const history = (this.histories.get(agent.name) as Message[] | undefined) ?? [{ role: 'system', content: '' }];
+		try {
+			await converse(this.runtime, this.terminal, this.model, agent, history, text);
+		} finally {
+			this.histories.set(agent.name, history);
 		}
-		return conversation;
 	}
 
 	/** Queues a message for one agent. It starts once the messages ahead of it are done. */
 	send(name: string, text: string) {
 		const agent = this.runtime.agents.get(name)!;
-		const conversation = this.conversationWith(name);
+		const line = this.lineOf(name);
 		this.lastAgent = name;
 
-		const ahead = messagesAhead(conversation.line);
+		const ahead = messagesAhead(line);
 		if (ahead > 0) {
 			const aheadText = ahead === 1 ? 'one message' : `${ahead} messages`;
 			this.say(`${name} is busy; this is queued behind ${aheadText}.`);
 		}
 
-		const done = waitFor(conversation.line)
-			.then(() => converse(this.runtime, this.terminal, this.model, agent, conversation.history, text))
+		const done = waitFor(line)
+			.then(() => this.turn(agent, text))
 			.catch((err) => {
 				this.say(`${name} failed: ${errorMessage(err)}`);
 			})
 			.finally(() => {
-				conversation.line = finishedOne(conversation.line);
+				this.lines.set(name, finishedOne(this.lineOf(name)));
 			});
-		conversation.line = accepted(conversation.line, done);
+		this.lines.set(name, accepted(line, done));
 	}
 
 	/**
@@ -116,11 +124,10 @@ export class Conversations {
 	 * longer makes its calls ask. Refused while it is working.
 	 */
 	startFresh(name: string): 'started' | 'busy' {
-		const conversation = this.conversations.get(name);
-		if (conversation?.line.kind === 'busy') {
+		if (this.lineOf(name).kind === 'busy') {
 			return 'busy';
 		}
-		this.conversations.delete(name);
+		this.histories.delete(name);
 		if (this.lastAgent === name) {
 			this.lastAgent = undefined;
 		}
@@ -137,7 +144,7 @@ export class Conversations {
 		for (; ;) {
 			await this.routing;
 			const pending: Promise<void>[] = [];
-			for (const { line } of this.conversations.values()) {
+			for (const line of this.lines.values()) {
 				if (line.kind === 'busy') {
 					pending.push(line.last);
 				}

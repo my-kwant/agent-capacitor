@@ -1,6 +1,4 @@
-import { readdir, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { ACTIONS, DEFAULT_POLICY, PROGRAM_NAME, USER, asAgent, dirs, programPath, type Action, type Agent, type Rule, type Runtime } from '@ajit/core';
+import { ACTIONS, DEFAULT_POLICY, PROGRAM_NAME, USER, asAgent, type Action, type Agent, type Rule, type Runtime } from '@ajit/core';
 import { KIND } from '@ajit/agents';
 import type { Conversations } from './conversations.ts';
 import { RESERVED_NAMES, type Terminal } from './terminal.ts';
@@ -253,6 +251,8 @@ export class Shell {
 		} else {
 			agent.policy.send = rule as 'ask' | 'deny';
 		}
+		// Changed in place, so set again: the store sees the write.
+		this.runtime.agents.set(agentName, agent);
 		this.runtime.overrides.clear(agentName, action);
 		return this.say(`@${agentName}: ${this.rulesText(agent)}${this.heldText(agent)}`);
 	}
@@ -318,8 +318,7 @@ export class Shell {
 		}
 		const agentName = agentNamed(path);
 		if (agentName !== undefined && this.runtime.agents.has(agentName)) {
-			const files = await readdir(join(dirs().homes, agentName)).catch(() => []);
-			const programs = files.filter((file) => file.endsWith('.ts')).map((file) => `@${agentName}/${file.replace(/\.ts$/, '')}`);
+			const programs = (await this.runtime.programs.list(agentName)).map((name) => `@${agentName}/${name}`);
 			return this.say(programs.join('\n') || '(no programs yet)');
 		}
 		return this.say(`/ls: ${target}: not found. Try: /ls caps, /ls caps/<group>, /ls @<agent>`);
@@ -351,7 +350,7 @@ export class Shell {
 		if (programMatch) {
 			const owner = programMatch[1]!;
 			const programName = programMatch[2]!;
-			const source = await readFile(programPath(owner, programName), 'utf8').catch(() => undefined);
+			const source = await this.runtime.programs.read(owner, programName);
 			return this.say(source ?? notFound);
 		}
 		return this.say(notFound);
