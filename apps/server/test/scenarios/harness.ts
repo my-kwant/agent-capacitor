@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Message, Model, Reply } from '@ajit/agents';
-import { configure, loadCaps, type Capability } from '@ajit/core';
+import { configure, loadCaps, type Capability, type CatalogueEntry } from '@ajit/core';
 import type { PageEvent } from '@ajit/protocol';
 import { createApp } from '../../src/app.ts';
 
@@ -81,7 +81,7 @@ export function reply(text: string): Reply {
 	return { content: text };
 }
 
-let loaded: Map<string, Capability> | undefined;
+let loaded: Map<string, CatalogueEntry> | undefined;
 
 /** Runs one scenario on a fresh app and returns what happened. */
 export async function runScenario(scenario: Scenario): Promise<Episode> {
@@ -176,12 +176,12 @@ function parse(text: string): unknown {
 }
 
 /** The capabilities, each call recorded as it starts. Keeps each run's kind, which `gives` checks. */
-function recording(caps: Map<string, Capability>, calls: Episode['calls']): Map<string, Capability> {
+function recording(caps: Map<string, CatalogueEntry>, calls: Episode['calls']): Map<string, CatalogueEntry> {
 	type Run = (input: unknown, opts: { signal: AbortSignal }) => unknown;
-	const recorded = new Map<string, Capability>();
+	const recorded = new Map<string, CatalogueEntry>();
 	for (const [name, cap] of caps) {
-		const run = cap.invokable.run as Run;
-		const recordedRun: Run = cap.many
+		const run = cap.capability.run as Run;
+		const recordedRun: Run = cap.gives === 'many'
 			? (input, opts) => {
 				calls.push({ name, input });
 				return run(input, opts);
@@ -190,7 +190,7 @@ function recording(caps: Map<string, Capability>, calls: Episode['calls']): Map<
 				calls.push({ name, input });
 				return run(input, opts);
 			};
-		recorded.set(name, { ...cap, invokable: { ...cap.invokable, run: recordedRun } as Capability['invokable'] });
+		recorded.set(name, { ...cap, capability: { ...cap.capability, run: recordedRun } as Capability });
 	}
 	return recorded;
 }

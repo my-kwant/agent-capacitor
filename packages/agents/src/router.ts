@@ -15,7 +15,7 @@ export type Route = { agent: string } | { none: true; reason: string };
 /** The agents and what each can do. Changes only when an agent is created. */
 export function routerPrompt(runtime: Runtime): string {
   const agentLines = [...runtime.agents.values()].map((agent) => {
-    const descriptions = runtime.capsFor(asAgent(agent)).map((cap) => cap.invokable.description);
+    const descriptions = runtime.capsFor(asAgent(agent)).map((cap) => cap.capability.description);
     return `- ${agent.name}: ${descriptions.join('; ')}`;
   });
   const agents = agentLines.join('\n');

@@ -1,7 +1,6 @@
 import { Observable, ReplaySubject, catchError, finalize, map, share, throwError } from 'rxjs';
-import type { z } from 'zod';
-import type { Invokable, Projection } from './define.ts';
-import type { Capability } from './registry.ts';
+import type { Capability } from './define.ts';
+import type { CatalogueEntry } from './registry.ts';
 import { invoke } from './invoke.ts';
 
 export { valuesOf } from './invoke.ts';
@@ -18,12 +17,12 @@ export { valuesOf } from './invoke.ts';
 //   3. `valuesOf` (in invoke.ts) turns it back into the async iterable the
 //      runtime and the sandbox consume, unsubscribing when its signal aborts.
 
-/** Runs `invokable` once per subscriber. Unsubscribing aborts the run. */
-export function observe(invokable: Invokable, input: unknown): Observable<unknown> {
+/** Runs `capability` once per subscriber. Unsubscribing aborts the run. */
+export function observe(capability: Capability, input: unknown): Observable<unknown> {
 	return new Observable<unknown>((subscriber) => {
 		const controller = new AbortController();
 		const pump = async () => {
-			for await (const value of invoke(invokable, input, controller.signal)) {
+			for await (const value of invoke(capability, input, controller.signal)) {
 				subscriber.next(value);
 			}
 			subscriber.complete();
@@ -46,17 +45,17 @@ export class SharedRuns {
 		return this.runs.size;
 	}
 
-	open(cap: Capability, input: unknown): Observable<unknown> {
-		const { name, invokable } = cap;
-		const key = isShareable(invokable) ? keyOf(name, invokable, input) : undefined;
+	open(entry: CatalogueEntry, input: unknown): Observable<unknown> {
+		const { name, capability } = entry;
+		const key = isShareable(capability) ? keyOf(name, capability, input) : undefined;
 		if (key === undefined) {
-			return observe(invokable, input);
+			return observe(capability, input);
 		}
 		const running = this.runs.get(key);
 		if (running) {
 			return running;
 		}
-		const shared = observe(invokable, input).pipe(
+		const shared = observe(capability, input).pipe(
 			finalize(() => this.runs.delete(key)),
 			share({
 				connector: () => new ReplaySubject<unknown>(1),
@@ -70,9 +69,12 @@ export class SharedRuns {
 	}
 }
 
-/** Only runs that change nothing may be shared: a restart asked for twice must happen twice. */
-function isShareable(invokable: Invokable): boolean {
-	return invokable.effect === 'none';
+/**
+ * Only runs that change nothing and give something may be shared: a restart
+ * asked for twice must happen twice, and so must anything done for its own sake.
+ */
+function isShareable(capability: Capability): boolean {
+	return capability.effect === 'none' && capability.gives !== 'none';
 }
 
 /**
@@ -80,11 +82,11 @@ function isShareable(invokable: Invokable): boolean {
  * defaults share one run. Undefined if the input doesn't parse: that run then
  * fails on its own, where invoke reports it.
  */
-function keyOf(name: string, invokable: Invokable, input: unknown): string | undefined {
-	if (!invokable.input) {
+function keyOf(name: string, capability: Capability, input: unknown): string | undefined {
+	if (!capability.input) {
 		return name;
 	}
-	const parsed = invokable.input.safeParse(input ?? {});
+	const parsed = capability.input.safeParse(input ?? {});
 	if (!parsed.success) {
 		return undefined;
 	}
@@ -113,7 +115,7 @@ function stableJson(value: unknown): string {
  */
 export function project(
 	values: Observable<unknown>,
-	projection: Projection<z.ZodType>,
+	projection: Capability['projections'][string],
 	errors: { kind: 'shown' } | { kind: 'hidden'; replacement: () => Error; report: (error: unknown) => void },
 ): Observable<unknown> {
 	const projected = values.pipe(map((value) => projection.output.parse(projection.transform(value))));

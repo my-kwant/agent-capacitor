@@ -225,14 +225,19 @@ async function showView(runtime: Runtime, surface: Surface, agent: Agent, args: 
   if (!TARGET.test(program)) {
     return { error: 'Invalid program: give a program name or "caps/<group>/<name>".' };
   }
-  const source = String(args.source ?? '');
+  const viewSource = String(args.source ?? '');
+  // Resolved for this agent: the view opens it without knowing whether it is a capability or a program.
+  const source = runtime.resolve(asAgent(agent), agent.name, program);
+  if (source.shape?.gives === 'none') {
+    return { error: `${program} gives nothing, so a view has nothing to show. Run it with run_program.` };
+  }
 
-  const checked = await checkView(agent.name, agent.groups, program, source, viewModules(views));
+  const checked = await checkView(agent.name, agent.groups, program, viewSource, viewModules(views));
   if (!checked.ok) {
     note('view has type errors', checked.errors);
     return checked;
   }
-  const compiled = await compileView(source, views);
+  const compiled = await compileView(viewSource, views);
   if (!compiled.ok) {
     note('view failed to compile', compiled.errors);
     return compiled;
@@ -242,7 +247,7 @@ async function showView(runtime: Runtime, surface: Surface, agent: Agent, args: 
   const input = args.input;
   const title = String(args.title ?? program);
   const valuesFor = (signal: AbortSignal) => {
-    return runtime.run({ who: asAgent(agent), owner: agent.name, name: program, input, signal, taint: newTaint() });
+    return source.open(input, { signal, taint: newTaint() }).values;
   };
   const id = surface.startView(agent.name, title, compiled.html, valuesFor);
   return { ok: true, id };
@@ -281,6 +286,7 @@ const LIMIT = { one: 60_000, many: 4_000 };
  *
  * Any other run gives:
  *   - failed: the error;
+ *   - done, for one that gives nothing: there is no output to ask about;
  *   - timed out with nothing: a notice that nothing arrived;
  *   - otherwise: the values, cut short if its time ran out. If policy asks,
  *     the user decides, and a "no" gives the same `withheld()`.
@@ -311,6 +317,15 @@ async function runTarget(runtime: Runtime, agent: Agent, name: string, input: un
     }
     note(`${label(name)} gave nothing within ${seconds} s`);
     return withheld();
+  }
+
+  if (run.gives === 'none') {
+    // Nothing to read, but that it finished is derived from whatever it read on the way.
+    if (!readable) {
+      return withheld();
+    }
+    runtime.absorb(agent, run.taint);
+    return { done: true };
   }
 
   let output: unknown = run.values;

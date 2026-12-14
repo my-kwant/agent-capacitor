@@ -2,9 +2,10 @@ import { readFile } from 'node:fs/promises';
 import { Deadline } from './deadline.ts';
 import { SharedRuns, project, valuesOf } from './streams.ts';
 import { importSpecifiers } from './imports.ts';
-import { bundleProgram, isBroken, programPath, type ProgramStyle } from './programs.ts';
+import type { Gives } from './define.ts';
+import { bundleProgram, isBroken, programPath } from './programs.ts';
 import { Overrides, decide, hasFloor, isGated, principalName, strictest, type Action, type Agent, type Principal, type Rule, type Subject } from './policy.ts';
-import type { Capability } from './registry.ts';
+import type { CatalogueEntry } from './registry.ts';
 import { runInSandbox, type Shape } from './sandbox/quickjs.ts';
 
 // Every decision about what an agent may do, and every run. The runtime
@@ -98,14 +99,37 @@ export type RunTarget = {
 	input?: unknown;
 };
 
-export type RunRequest = RunTarget & {
+/**
+ * What the runtime hands a sink: a capability or a program, resolved for one
+ * principal, which the sink opens without knowing which it was given. The
+ * sinks today are an agent's run_program (`collect`), a view, and the user's
+ * own /run; a trigger would be another.
+ *
+ * Labels are not on it. A capability's are the developer's; a program has
+ * none of its own. Either way they reach the sink through the taint each
+ * open fills in.
+ */
+export type Invokable = {
+	/** What it gives and its schemas, when known before it opens: a capability's are, a program's aren't. */
+	shape?: Shape;
+	/** Starts a run. Every capability it calls is checked against the principal it was resolved for. */
+	open(input: unknown, run: OpenOptions): Opened;
+};
+
+export type OpenOptions = {
+	/** Aborting it ends the run. */
 	signal: AbortSignal;
 	/** Collects what the output is derived from. */
 	taint: Taint;
 	/** Wraps every wait on the user. */
 	hold?: Hold;
-	/** Told, once the run starts, whether it gives many values and which schemas it declares. */
-	onStart?: (shape: Shape) => void;
+};
+
+export type Opened = {
+	/** The run's values. A run that fails throws from here. */
+	values: AsyncGenerator<unknown>;
+	/** What it gives and its schemas, once it has started. A run that fails before then never says. */
+	started: Promise<Shape>;
 };
 
 export type CollectRequest = RunTarget & {
@@ -125,6 +149,11 @@ export type Ending =
 
 export type CollectResult = {
 	values: unknown[];
+	/**
+	 * What it turned out to give. "none": it gives nothing, so `values` is
+	 * empty by design. A stream that ended empty is still "many".
+	 */
+	gives: Gives;
 	taint: Taint;
 	ending: Ending;
 	/** The schemas the run declares, as zod source, once it has started. */
@@ -177,15 +206,13 @@ export class Runtime {
 	readonly overrides = new Overrides();
 	/** Capability runs that change nothing, shared by everyone reading the same input. */
 	readonly shared = new SharedRuns();
-	/** How programs give values over time: RxJS Observables, or async generators, which may not import RxJS. */
-	programStyle: ProgramStyle = 'rxjs';
 	/** Where agents' model runs. External unless set, as a capability is. */
 	model: ModelLocation = 'external';
 	/** Each agent's conversation, as labels and sources. */
 	private readonly contexts = new Map<string, Context>();
 
 	constructor(
-		readonly caps: Map<string, Capability>,
+		readonly caps: Map<string, CatalogueEntry>,
 		private readonly ui: RuntimeUi,
 	) { }
 
@@ -196,7 +223,7 @@ export class Runtime {
 		return this.agents.get(agent.name) === agent;
 	}
 
-	capsFor(who: Principal): Capability[] {
+	capsFor(who: Principal): CatalogueEntry[] {
 		const allCaps = [...this.caps.values()];
 		if (who.kind === 'user') {
 			return allCaps;
@@ -256,8 +283,8 @@ export class Runtime {
 		if (!cap) {
 			return undefined;
 		}
-		const { effect, approval } = cap.invokable;
-		const sensitive = projectionName === undefined ? cap.invokable.sensitive : cap.projections[projectionName]?.sensitive;
+		const { effect, approval } = cap.capability;
+		const sensitive = projectionName === undefined ? cap.capability.sensitive : cap.projections[projectionName]?.sensitive;
 		if (sensitive === undefined) {
 			return undefined;
 		}
@@ -291,71 +318,51 @@ export class Runtime {
 		});
 	}
 
-	// ─── Running programs ──────────────────────────────────────────────────────
+	// ─── Invokables ────────────────────────────────────────────────────────────
 
 	/**
-	 * Runs one of `owner`'s programs, or a capability directly. Capabilities it
-	 * starts are checked against `who`'s groups and policy; mutating ones ask first.
+	 * Resolves a name to something a sink can open: "caps/<group>/<name>" (or
+	 * "caps/<group>/<name>#<projection>") is a capability, anything else one of
+	 * `owner`'s programs. Never throws: what is missing or not allowed fails
+	 * when opened, where the sink already handles a failed run.
 	 */
-	async *run(request: RunRequest): AsyncGenerator<unknown> {
-		const { who, owner, name, input, signal, taint, onStart } = request;
-		const hold = request.hold ?? withoutHolding;
-		const whoName = principalName(who);
-
-		// A target is "<group>/<name>", or "<group>/<name>#<projection>" for a projection of it.
-		const openCapability = async (target: string, capInput: unknown) => {
-			const [capName = '', projectionName] = target.split('#');
-			const cap = this.capsFor(who).find((candidate) => candidate.name === capName);
-			if (!cap) {
-				throw new Error(`"caps/${capName}" isn't available to ${whoName}.`);
-			}
-			const projection = projectionName === undefined ? undefined : cap.invokable.projections[projectionName];
-			const projectionInfo = projectionName === undefined ? undefined : cap.projections[projectionName];
-			if (projectionName !== undefined && (!projection || !projectionInfo)) {
-				throw new Error(`"caps/${capName}" has no projection "${projectionName}".`);
-			}
-			await this.askBeforeStarting({ who, cap, input: capInput, taint, signal, hold });
-
-			const run = this.shared.open(cap, capInput);
-			// Outside text stays outside text through a projection.
-			if (cap.invokable.untrusted) {
-				taint.labels.add('untrusted');
-			}
-			if (!projection || !projectionInfo) {
-				taint.caps.add(cap.name);
-				if (cap.invokable.sensitive) {
-					taint.labels.add('sensitive');
-				}
-				return valuesOf(run, signal);
-			}
-
-			// A projection taints as itself: one marked not sensitive is readable even where its capability isn't.
-			taint.caps.add(target);
-			if (projectionInfo.sensitive) {
-				taint.labels.add('sensitive');
-			}
-			const declassifies = cap.invokable.sensitive && !projectionInfo.sensitive;
-			const errors = declassifies
-				? {
-					kind: 'hidden' as const,
-					replacement: () => new Error(`caps/${target} failed. Its error may hold private data, so only the user sees it.`),
-					report: (error: unknown) => this.ui.log(whoName, `caps/${target} failed: ${error instanceof Error ? error.message : String(error)}`),
-				}
-				: { kind: 'shown' as const };
-			return valuesOf(project(run, projection, errors), signal);
-		};
-
-		// A capability is an invokable too, so it runs without a program around it.
+	resolve(who: Principal, owner: string, name: string): Invokable {
 		if (name.startsWith(CAPABILITY_PREFIX)) {
-			const capName = name.slice(CAPABILITY_PREFIX.length);
-			const cap = this.caps.get(capName);
-			if (cap && onStart) {
-				onStart({ many: cap.many, schema: cap.schemaSource });
-			}
-			yield* await openCapability(capName, input);
-			return;
+			return this.capabilityInvokable(who, name.slice(CAPABILITY_PREFIX.length));
 		}
+		return this.programInvokable(who, owner, name);
+	}
 
+	/** A capability or one of its projections, run directly, without a program around it. */
+	private capabilityInvokable(who: Principal, target: string): Invokable {
+		const [capName = '', projectionName] = target.split('#');
+		const cap = this.capsFor(who).find((candidate) => candidate.name === capName);
+		const invokable: Invokable = {
+			open: (input, run) => {
+				const values = this.callCapability(who, target, input, run);
+				return { values, started: invokable.shape ? Promise.resolve(invokable.shape) : NEVER_STARTED };
+			},
+		};
+		if (cap) {
+			const projection = projectionName === undefined ? undefined : cap.projections[projectionName];
+			const schema = projection ? [cap.schemas.input ? `input: ${cap.schemas.input}` : '', `output: ${projection.output}`].filter(Boolean).join('\n') : cap.schemaSource;
+			invokable.shape = { gives: cap.gives, schema };
+		}
+		return invokable;
+	}
+
+	/** One of `owner`'s programs, run in the sandbox. Its shape is known once it starts. */
+	private programInvokable(who: Principal, owner: string, name: string): Invokable {
+		return {
+			open: (input, run) => {
+				let started!: (shape: Shape) => void;
+				const shape = new Promise<Shape>((resolve) => (started = resolve));
+				return { values: this.runProgram(who, owner, name, input, run, started), started: shape };
+			},
+		};
+	}
+
+	private async *runProgram(who: Principal, owner: string, name: string, input: unknown, run: OpenOptions, started: (shape: Shape) => void): AsyncGenerator<unknown> {
 		const source = await readFile(programPath(owner, name)).catch(() => undefined);
 		if (!source) {
 			throw new Error(`There is no program "${name}". Write it with write_program first.`);
@@ -365,11 +372,64 @@ export class Runtime {
 		}
 
 		const log = (text: string) => {
-			this.ui.log(whoName, `~/${name}.ts: ${text.slice(0, 500)}`);
+			this.ui.log(principalName(who), `~/${name}.ts: ${text.slice(0, 500)}`);
 		};
-		const bundle = await bundleProgram(owner, name, this.caps, this.programStyle);
-		const host = { open: openCapability, log, ...(onStart ? { started: onStart } : {}) };
-		yield* runInSandbox(bundle, input, host, signal);
+		const bundle = await bundleProgram(owner, name, this.caps);
+		const host = { open: async (target: string, capInput: unknown) => this.callCapability(who, target, capInput, run), log, started };
+		yield* runInSandbox(bundle, input, host, run.signal);
+	}
+
+	/**
+	 * The single gate: every capability call goes through here, whether a sink
+	 * opened the capability directly or a program called it. The target is
+	 * "<group>/<name>", or "<group>/<name>#<projection>" for a projection of it.
+	 * Checks who may reach it, asks where policy or a flow rule says to, then
+	 * records what the run now holds.
+	 */
+	private async *callCapability(who: Principal, target: string, capInput: unknown, run: OpenOptions): AsyncGenerator<unknown> {
+		const { signal, taint } = run;
+		const hold = run.hold ?? withoutHolding;
+		const whoName = principalName(who);
+		const [capName = '', projectionName] = target.split('#');
+		const cap = this.capsFor(who).find((candidate) => candidate.name === capName);
+		if (!cap) {
+			throw new Error(`"caps/${capName}" isn't available to ${whoName}.`);
+		}
+		const projection = projectionName === undefined ? undefined : cap.capability.projections[projectionName];
+		const projectionInfo = projectionName === undefined ? undefined : cap.projections[projectionName];
+		if (projectionName !== undefined && (!projection || !projectionInfo)) {
+			throw new Error(`"caps/${capName}" has no projection "${projectionName}".`);
+		}
+		await this.askBeforeStarting({ who, cap, input: capInput, taint, signal, hold });
+
+		const shared = this.shared.open(cap, capInput);
+		// Outside text stays outside text through a projection.
+		if (cap.capability.untrusted) {
+			taint.labels.add('untrusted');
+		}
+		if (!projection || !projectionInfo) {
+			taint.caps.add(cap.name);
+			if (cap.capability.sensitive) {
+				taint.labels.add('sensitive');
+			}
+			yield* valuesOf(shared, signal);
+			return;
+		}
+
+		// A projection taints as itself: one marked not sensitive is readable even where its capability isn't.
+		taint.caps.add(target);
+		if (projectionInfo.sensitive) {
+			taint.labels.add('sensitive');
+		}
+		const declassifies = cap.capability.sensitive && !projectionInfo.sensitive;
+		const errors = declassifies
+			? {
+				kind: 'hidden' as const,
+				replacement: () => new Error(`caps/${target} failed. Its error may hold private data, so only the user sees it.`),
+				report: (error: unknown) => this.ui.log(whoName, `caps/${target} failed: ${error instanceof Error ? error.message : String(error)}`),
+			}
+			: { kind: 'shown' as const };
+		yield* valuesOf(project(shared, projection, errors), signal);
 	}
 
 	/**
@@ -425,9 +485,9 @@ export class Runtime {
 	}
 
 	/** Asks the user where policy says to, before a capability starts. Throws if refused or denied. */
-	private async askBeforeStarting(request: { who: Principal; cap: Capability; input: unknown; taint: Taint; signal: AbortSignal; hold: Hold }) {
+	private async askBeforeStarting(request: { who: Principal; cap: CatalogueEntry; input: unknown; taint: Taint; signal: AbortSignal; hold: Hold }) {
 		const { who, cap, input, taint, signal, hold } = request;
-		const { effect, external, description } = cap.invokable;
+		const { effect, external, description } = cap.capability;
 		const whoName = principalName(who);
 
 		const decline = (message: string) => {
@@ -447,7 +507,7 @@ export class Runtime {
 			if (who.kind === 'agent' && this.decide(who.agent, cap.name, 'send') === 'deny') {
 				throw decline(`${whoName} may not send private data to ${cap.name}: the user's policy denies it.`);
 			}
-			const what = cap.invokable.input === undefined
+			const what = cap.capability.input === undefined
 				? `call ${cap.name}, which leaves your network, after reading private data. Whether it calls can depend on that data.`
 				: `send data that may come from private data to ${cap.name}, which leaves your network.`;
 			const approval: Approval = {
@@ -524,23 +584,30 @@ export class Runtime {
 	 * the runtime doesn't hold reads nothing.
 	 */
 	readable(agent: Agent, taint: Taint): boolean {
-		if (!this.isKnown(agent)) {
-			return false;
-		}
-		return strictest(this.readRules(agent, taint).map(({ rule }) => rule)) === 'allow';
+		return this.readRule(agent, taint) === 'allow';
 	}
 
 	/**
-	 * Decides whether `agent` may read an output derived from `taint`, asking
-	 * about the sources whose rule says to ask. The user sees the output either way.
+	 * Whether `agent` may read output derived from `taint`: the strictest rule
+	 * across its sources. Decides and touches nothing: showing the output and
+	 * asking the user are `mayRead`'s.
+	 */
+	readRule(agent: Agent, taint: Taint): Rule {
+		if (!this.isKnown(agent)) {
+			return 'deny';
+		}
+		return strictest(this.readRules(agent, taint).map(({ rule }) => rule));
+	}
+
+	/**
+	 * Delivers an output to an agent's conversation, as the read rule allows:
+	 * shows it to the user either way, asks about the sources whose rule says
+	 * to ask, and records what the conversation now holds. One method, so a
+	 * sink can't hand an agent output without the record that it has it.
 	 */
 	async mayRead(agent: Agent, value: unknown, taint: Taint, title: string): Promise<boolean> {
-		if (!this.isKnown(agent)) {
-			this.ui.show(title, value);
-			return false;
-		}
+		const rule = this.readRule(agent, taint);
 		const rules = this.readRules(agent, taint);
-		const rule = strictest(rules.map(({ rule }) => rule));
 		if (rule === 'deny') {
 			this.ui.show(title, value);
 			return false;
@@ -592,8 +659,8 @@ export class Runtime {
 	 * has passed, and says how it ended. Never throws.
 	 *
 	 * The flow:
-	 *   1. A Deadline starts with the limit for one value. When the run starts
-	 *      and says it gives many, `onStart` switches it to the limit for many.
+	 *   1. A Deadline starts with the limit for one value. Once the run has
+	 *      started and said it gives many, its first value switches it to the limit for many.
 	 *      Every wait on the user pauses it (`hold`).
 	 *   2. The loop pulls values, each pull raced against the abort, so a
 	 *      capability that ignores its signal can't hold the turn past the limit.
@@ -614,11 +681,8 @@ export class Runtime {
 		});
 
 		let shape: Shape | undefined;
-		const onStart = (startedShape: Shape) => {
-			shape = startedShape;
-		};
 		const onFirstValue = () => {
-			if (shape?.many) {
+			if (shape?.gives === 'many') {
 				deadline.leave(samplingMs(limit));
 			}
 		};
@@ -627,15 +691,14 @@ export class Runtime {
 			signal.addEventListener('abort', () => resolve('aborted'), { once: true });
 		});
 
-		const iterator = this.run({
-			who: request.who,
-			owner: request.owner,
-			name: request.name,
-			input: request.input,
+		const opened = this.resolve(request.who, request.owner, request.name).open(request.input, {
 			signal,
 			taint,
 			hold: (waiting) => deadline.pauseWhile(waiting),
-			onStart,
+		});
+		const iterator = opened.values;
+		void opened.started.then((startedShape) => {
+			shape = startedShape;
 		});
 
 		let ending: Ending;
@@ -651,8 +714,26 @@ export class Runtime {
 			iterator.return(undefined).catch(() => { });
 		}
 
-		return { values, taint, ending, schema: shape?.schema, limit: deadline.limitMs };
+		return { values, gives: givesOf(shape, values, ending), taint, ending, schema: shape?.schema, limit: deadline.limitMs };
 	}
+}
+
+/** A run that failed before it started never says what it gives. */
+const NEVER_STARTED = new Promise<Shape>(() => { });
+
+/**
+ * What a collected run turned out to give. A capability says before it runs.
+ * A program says "many" when it starts; otherwise it gave none if it ended
+ * well without a value, and one if not.
+ */
+function givesOf(shape: Shape | undefined, values: unknown[], ending: Ending): Gives {
+	if (shape?.gives === 'many' || shape?.gives === 'none') {
+		return shape.gives;
+	}
+	if (values.length === 0 && ending.kind === 'complete') {
+		return 'none';
+	}
+	return 'one';
 }
 
 /** Pulls values into `values` until there are `maxValues`, the run ends, or it is aborted. */

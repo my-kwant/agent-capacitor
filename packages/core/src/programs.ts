@@ -6,13 +6,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import * as esbuild from 'esbuild';
 import { PROGRAM_NAME, importRefusal, importsRefused, outsideFiles, type ImportRule } from './imports.ts';
-import { capModule, type Capability } from './registry.ts';
+import { capModule, type CatalogueEntry } from './registry.ts';
 
 export { PROGRAM_NAME };
 
-// Programs are .ts files in an agent's home, written with the same
-// capability() as capabilities, or as plain functions. They import "a-jit", "zod", and
-// capabilities as "caps/<group>/<name>".
+// Programs are .ts files in an agent's home: plain functions. They import
+// "a-jit", "zod", "rxjs", and capabilities as "caps/<group>/<name>".
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RUNTIME = join(HERE, 'sandbox', 'runtime.ts');
@@ -136,7 +135,7 @@ export function isBroken(agent: string, name: string): boolean {
 export async function saveProgram(agent: string, groups: readonly string[], name: string, source: string): Promise<CheckResult> {
 	const home = await homeOf(agent);
 	const key = `${agent}/${name}`;
-	const refused = importsRefused(source, home, { kind: 'program', home, rxjs: true });
+	const refused = importsRefused(source, home, { kind: 'program', home });
 	if (refused.length > 0) {
 		broken.add(key);
 		return { ok: false, errors: refused.join('\n') };
@@ -201,8 +200,17 @@ declare module 'react' {
 export {};
 `,
 	);
+	// A source that gives nothing has nothing to show. Checked in a file of its own: errors in a .d.ts are skipped.
+	await writeFile(
+		join(home, `${name}.gives.ts`),
+		`import type { OutputOf } from 'a-jit';
+import type Source from ${JSON.stringify(sourceImport)};
+type MustGiveValues<Gives extends true> = Gives;
+export type Checked = MustGiveValues<[OutputOf<typeof Source>] extends [void] ? 'it gives nothing' : true>;
+`,
+	);
 	await writeFile(join(home, `${name}.tsx`), source);
-	await writeTsconfig(agent, groups, name, [`${name}.tsx`, `${name}.props.d.ts`], {
+	await writeTsconfig(agent, groups, name, [`${name}.tsx`, `${name}.props.d.ts`, `${name}.gives.ts`], {
 		jsx: 'react-jsx',
 		// Checked as React, the types models know; built as preact/compat (agents/src/views.ts).
 		jsxImportSource: 'react',
@@ -272,6 +280,10 @@ const HINTS: { pattern: RegExp; onlyInViews?: boolean; hint: string }[] = [
 		hint: "You can only import the capabilities listed in your prompt, as 'caps/<group>/<name>'.",
 	},
 	{
+		pattern: /"a-jit"' has no exported member '(call|values|capability)'/,
+		hint: "Capabilities are functions: import one and call it, e.g. const quote = await finnhubQuote({ symbol }). A program's default export is a plain function.",
+	},
+	{
 		pattern: /does not exist on type 'Value'|possibly 'undefined'/,
 		onlyInViews: true,
 		hint: 'latest is undefined until the first value arrives: check it first, e.g. if (!latest) return <div>loading…</div>.',
@@ -280,6 +292,10 @@ const HINTS: { pattern: RegExp; onlyInViews?: boolean; hint: string }[] = [
 		pattern: /Cannot find module '(?!caps\/)/,
 		onlyInViews: true,
 		hint: 'Views can import only "react".',
+	},
+	{
+		pattern: /'"it gives nothing"' does not satisfy/,
+		hint: 'That gives nothing, so a view has nothing to show. Run it with run_program instead.',
 	},
 	{
 		pattern: /is not assignable to type 'ZodType/,
@@ -302,24 +318,15 @@ function withHints(errors: string): string {
 	return lines.join('\n');
 }
 
-/** Bundles a saved program, with zod and the sandbox runtime, into one script for QuickJS. */
 /**
- * How agents write programs that give values over time: RxJS Observables (the
- * default), or async generators. With "rxjs", programs may import "rxjs" and
- * the sandbox gets the timers its time operators need; generator programs
- * still run in it.
+ * Bundles a saved program, with zod, RxJS if it uses it, and the sandbox
+ * runtime, into one script for QuickJS. The sandbox gets the timers RxJS's
+ * time operators need.
  */
-export type ProgramStyle = 'rxjs' | 'generators';
-
-export async function bundleProgram(
-	agent: string,
-	name: string,
-	caps: ReadonlyMap<string, Capability>,
-	style: ProgramStyle = 'rxjs',
-): Promise<string> {
+export async function bundleProgram(agent: string, name: string, caps: ReadonlyMap<string, CatalogueEntry>): Promise<string> {
 	const entry = programPath(agent, name);
 	const home = await realpath(join(dirs().homes, agent));
-	const rule: ImportRule = { kind: 'program', home, rxjs: style === 'rxjs' };
+	const rule: ImportRule = { kind: 'program', home };
 
 	const plugin: esbuild.Plugin = {
 		name: 'a-jit',
@@ -337,7 +344,7 @@ export async function bundleProgram(
 				const capName = args.path;
 				const cap = caps.get(capName);
 				// An unknown or ungranted capability still loads; the host refuses it when the program calls it.
-				const contents = capModule(capName, cap?.schemas ?? {}, cap?.many ?? false, cap?.projections ?? {});
+				const contents = capModule(capName, cap?.schemas ?? {}, cap?.gives ?? 'one', cap?.projections ?? {});
 				return { contents, resolveDir: HERE, loader: 'js' };
 			});
 
@@ -362,7 +369,7 @@ export async function bundleProgram(
 		stdin: {
 			// The exports are what the host gets back from evaluating the bundle.
 			// The whole module, so the runtime sees `default` and an optional `input` schema.
-			contents: `export { start } from 'a-jit';${style === 'rxjs' ? ` import { installTimers } from 'a-jit'; installTimers();` : ''} import * as program from ${JSON.stringify(entry)}; export { program };`,
+			contents: `export { start } from 'a-jit'; import { installTimers } from 'a-jit'; installTimers(); import * as program from ${JSON.stringify(entry)}; export { program };`,
 			resolveDir: HERE,
 			loader: 'ts',
 		},

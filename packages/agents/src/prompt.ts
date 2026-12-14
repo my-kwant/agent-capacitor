@@ -1,4 +1,4 @@
-import { asAgent, type Action, type Agent, type Capability, type ProgramStyle, type Rule, type Runtime } from '@ajit/core';
+import { asAgent, type Action, type Agent, type CatalogueEntry, type Rule, type Runtime } from '@ajit/core';
 import { DEFAULT_VIEWS, viewModules, type ViewSetup } from './views.ts';
 
 // What an agent is told: how to answer, how to write programs and views, and
@@ -12,14 +12,13 @@ export type Listing = 'full' | 'slim';
 
 export async function systemPrompt(runtime: Runtime, agent: Agent, listingStyle: Listing = 'full', views: ViewSetup = DEFAULT_VIEWS): Promise<string> {
   const caps = runtime.capsFor(asAgent(agent));
-  const style = runtime.programStyle;
   const ruleOf: RuleOf = (subjectName, action) => runtime.decide(agent, subjectName, action);
-  const entries = caps.map((cap) => describeCapability(cap, listingStyle, style, ruleOf));
+  const entries = caps.map((cap) => describeCapability(cap, listingStyle, ruleOf));
   let listing = entries.join('\n\n');
   if (!listing) {
     listing = '(none: ask root to add groups)';
   }
-  return `${INSTRUCTIONS(agent.name, views, style)}
+  return `${INSTRUCTIONS(agent.name, views)}
 
 ## Your capabilities
 ${listing}
@@ -27,12 +26,15 @@ ${listing}
 Keep replies short.`;
 }
 
+/** What the prompt and the shell call each kind of capability, after the wrapper it was made with. */
+export const KIND = { one: 'request', many: 'stream', none: 'action' } as const;
+
 /** What the agent may do with a capability or projection: the runtime's decision, so the prompt never disagrees with it. */
 type RuleOf = (subjectName: string, action: Action) => Rule;
 
-function describeCapability(cap: Capability, listingStyle: Listing, style: ProgramStyle, ruleOf: RuleOf): string {
-  const { effect, sensitive, external, untrusted, description } = cap.invokable;
-  const flags: string[] = [cap.many ? 'stream' : 'request'];
+function describeCapability(cap: CatalogueEntry, listingStyle: Listing, ruleOf: RuleOf): string {
+  const { effect, sensitive, external, untrusted, description } = cap.capability;
+  const flags: string[] = [KIND[cap.gives]];
   if (effect !== 'none') {
     flags.push(effect);
   }
@@ -46,7 +48,7 @@ function describeCapability(cap: Capability, listingStyle: Listing, style: Progr
     flags.push('untrusted');
   }
   const flagText = flags.join(', ');
-  const capUsage = usage(cap, style);
+  const capUsage = usage(cap);
 
   const notes: string[] = [];
   if (ruleOf(cap.name, 'change') === 'deny') {
@@ -67,7 +69,8 @@ function describeCapability(cap: Capability, listingStyle: Listing, style: Progr
     return `- caps/${cap.name} (${flagText}): ${description}.${slimNote} ${directRunLine}${projections}`;
   }
   const fullNote = rawNote ? `\n${rawNote}` : '';
-  return `### caps/${cap.name} (${flagText})\n${description}${fullNote}\n\`\`\`ts\n${capUsage}\n\n${cap.schemaSource}\n\`\`\`${projections}`;
+  const schemas = cap.schemaSource ? `\n\n${cap.schemaSource}` : '';
+  return `### caps/${cap.name} (${flagText})\n${description}${fullNote}\n\`\`\`ts\n${capUsage}${schemas}\n\`\`\`${projections}`;
 }
 
 /**
@@ -75,7 +78,7 @@ function describeCapability(cap: Capability, listingStyle: Listing, style: Progr
  * Each is marked by whether this agent may read it, which is the point of
  * one that isn't sensitive when its capability is.
  */
-function describeProjections(cap: Capability, listingStyle: Listing, ruleOf: RuleOf): string {
+function describeProjections(cap: CatalogueEntry, listingStyle: Listing, ruleOf: RuleOf): string {
   const entries = Object.entries(cap.projections);
   if (entries.length === 0) {
     return '';
@@ -95,15 +98,15 @@ function describeProjections(cap: Capability, listingStyle: Listing, ruleOf: Rul
 }
 
 /** "nas/telemetry" → "nasTelemetry", so two groups' capabilities never share a name. */
-export function importName(cap: Capability): string {
+export function importName(cap: CatalogueEntry): string {
   return cap.name.replace(/[/-](\w)/g, (_match, letter: string) => letter.toUpperCase());
 }
 
 type ObjectShape = Record<string, { isOptional?: () => boolean }>;
 
 /** The capability's required input fields, or undefined if it takes no input object. */
-function requiredFields(cap: Capability): string[] | undefined {
-  const input = cap.invokable.input as { shape?: ObjectShape } | undefined;
+function requiredFields(cap: CatalogueEntry): string[] | undefined {
+  const input = cap.capability.input as { shape?: ObjectShape } | undefined;
   const shape = input?.shape;
   if (!shape) {
     return undefined;
@@ -119,7 +122,7 @@ function requiredFields(cap: Capability): string[] | undefined {
 }
 
 /** How to import and call a capability, ready to copy. */
-function usage(cap: Capability, style: ProgramStyle): string {
+function usage(cap: CatalogueEntry): string {
   const name = importName(cap);
   const fields = requiredFields(cap);
   const takesInput = fields !== undefined;
@@ -134,22 +137,28 @@ function usage(cap: Capability, style: ProgramStyle): string {
     directInput = `, "input": { ${jsonArgs} }`;
   }
 
-  let useInProgram = `for await (const value of ${callExpression}) { … }`;
-  if (style === 'rxjs') {
-    useInProgram = `from(${callExpression}).pipe(…)`;
-  }
-  if (!cap.many) {
-    useInProgram = `const value = await ${callExpression};`;
-  }
+  const inProgram = {
+    one: `const value = await ${callExpression};`,
+    many: `from(${callExpression}).pipe(…)`,
+    none: `await ${callExpression};`,
+  };
+  const remarks: string[] = [];
   if (!takesInput) {
-    useInProgram += '  // takes no input';
+    remarks.push('takes no input');
+  }
+  if (cap.gives === 'none') {
+    remarks.push('gives nothing back');
+  }
+  let useInProgram = inProgram[cap.gives];
+  if (remarks.length > 0) {
+    useInProgram += `  // ${remarks.join(', ')}`;
   }
 
   const directRun = `run_program { "name": "caps/${cap.name}"${directInput} }`;
   return `// run directly:\n${directRun}\n// in a program:\nimport ${name} from 'caps/${cap.name}';\n${useInProgram}`;
 }
 
-const INSTRUCTIONS = (agentName: string, views: ViewSetup, style: ProgramStyle) => `You are "${agentName}", an agent in a-jit. The user is root and talks to you in a terminal-style page.
+const INSTRUCTIONS = (agentName: string, views: ViewSetup) => `You are "${agentName}", an agent in a-jit. The user is root and talks to you in a terminal-style page.
 
 You reach the world through capabilities, listed at the end. Run one directly with run_program, naming it "caps/<group>/<name>".
 
@@ -171,7 +180,7 @@ Policy decides whether a program's output comes back to you. When it does, answe
 ## Choosing an answer
 Answer in prose when the user asks a question and you can read the data. Use show_view when they ask to show, watch or monitor something, when the data is live, or when it is withheld and a view would present it better.
 
-${programsSection(style)}Rules that prevent most type errors:
+${PROGRAMS}Rules that prevent most type errors:
 - Call capabilities exactly as shown under each one below. One with no input is called with no argument: \`hostTelemetry()\`.
 - To check a program's input when it runs, also export it as zod and destructure the parameter: \`export const input = z.object({ symbols: z.array(z.string()) });\` then \`export default async function ({ symbols }: z.infer<typeof input>)\`.
 - Never retype a capability's schema. Reuse it: \`z.infer<typeof x.output>\`, \`z.array(x.output)\`, \`x.output.shape.field\`.
@@ -188,14 +197,8 @@ export default function View({ latest, values }: ViewProps) {
 \`\`\`
 ${viewRules(views)}`;
 
-/**
- * What a program is and may import. "generators" is the section every eval
- * before 2026-12-14 measured; "rxjs" says the same with Observables, its
- * examples doing the same things.
- */
-function programsSection(style: ProgramStyle): string {
-  if (style === 'rxjs') {
-    return `## Programs
+/** What a program is and may import. */
+const PROGRAMS = `## Programs
 A program is a TypeScript module. Its default export is an async function that returns one value, or, for something live, a function that returns an RxJS Observable of values over time. Capabilities are functions: import one as "caps/<group>/<name>" and call it. A request returns a promise of its value; a stream returns an async iterable of its values. RxJS takes either anywhere it takes an Observable, e.g. \`from(x())\`. Every call is checked against your policy as it runs.
 \`\`\`ts
 import finnapiQuote from 'caps/finnapi/quote';
@@ -215,29 +218,6 @@ export default () => from(hostTelemetry()).pipe(map((t) => ({ load: t.cpu.loadPe
 You can import capabilities, "zod", "rxjs", files in your own home, and \`sleep\` from "a-jit". The sandbox is plain JavaScript (QuickJS): \`Date\`, \`Math\`, \`JSON\` and \`console.log\` work (logs show on the user's screen, not to you), and RxJS's time operators (\`interval\`, \`timer\`, \`debounceTime\`) work; there is no network, \`fetch\` or \`Intl\`. Return the Observable: never subscribe in a program, the runtime does.
 
 `;
-  }
-  return `## Programs
-A program is a TypeScript module. Its default export is an async function that returns one value, or an async generator function (\`async function*\`) that yields values over time, for something live. Capabilities are functions: import one as "caps/<group>/<name>" and call it. A request returns a promise of its value; a stream gives its values to \`for await\`. Every call is checked against your policy as it runs.
-\`\`\`ts
-import finnapiQuote from 'caps/finnapi/quote';
-
-export default async function ({ symbols }: { symbols: string[] }) {
-  const prices = [];
-  for (const symbol of symbols) prices.push(await finnapiQuote({ symbol }));
-  return { prices };
-}
-\`\`\`
-\`\`\`ts
-import hostTelemetry from 'caps/host/telemetry';
-
-export default async function* () {
-  for await (const t of hostTelemetry()) yield { load: t.cpu.loadPercent, memory: t.memory.usedPercent };
-}
-\`\`\`
-You can import capabilities, "zod", files in your own home, and \`sleep\` from "a-jit". The sandbox is plain JavaScript (QuickJS): \`Date\`, \`Math\`, \`JSON\` and \`console.log\` work (logs show on the user's screen, not to you); there is no network, \`fetch\`, \`setTimeout\` or \`Intl\`. Wait with \`await sleep(ms)\`.
-
-`;
-}
 
 /**
  * What a view may import and how to style it. With the default setup this is

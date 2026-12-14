@@ -156,8 +156,11 @@ export default request({
 ```
 
 - `request` gives one value: `run` is an `async` function. `stream` gives
-  many: `run` is an `async function*`, or returns an async iterable. Both are
-  `capability({ …, gives: 'one' | 'many' })`, which you can write directly.
+  many: `run` is an `async function*`, or returns an async iterable.
+- `action` gives nothing, for something done rather than read (a restart, a
+  notification): `run` is an `async` function that returns nothing, and
+  there is no `output`. It asks before it runs unless you say
+  `effect: 'none'`.
 - `run(input, { signal })`: when `signal` aborts, the run is over. Pass it to
   what you wait on (`fetch`, `setTimeout` from `node:timers/promises`) and
   clean up in `finally`. An event emitter or `EventTarget` is

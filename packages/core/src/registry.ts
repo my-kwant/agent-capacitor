@@ -2,34 +2,31 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { z } from 'zod';
-import type { Invokable } from './define.ts';
+import type { Capability, Gives } from './define.ts';
 import { zodSource } from './zod-source.ts';
 
-export type Capability = {
+/** A loaded capability: what its file exports, with its name, group and printed schemas. */
+export type CatalogueEntry = {
 	/** "<group>/<name>", e.g. "nas/telemetry". */
 	name: string;
 	group: string;
-	invokable: Invokable;
+	/** What the developer wrote, defaults filled in. */
+	capability: Capability;
+	/** One value, many or none: the capability's own `gives`. */
+	gives: Gives;
 	/** Its input and output as zod source, printed from the schemas themselves. */
 	schemaSource: string;
-	/** The same, as parts. */
+	/** The same, as parts. One that gives none has no output. */
 	schemas: Schemas;
-	/** Whether it gives many values: its `gives` is "many". */
-	many: boolean;
-	/** Its projections by name, each printed as programs see it. */
-	projections: Record<string, ProjectionInfo>;
+	/**
+	 * Its projections by name, each as programs and the prompt see it: its
+	 * output schema as zod source, and whether it is sensitive, which is its
+	 * own setting or the capability's when it doesn't say.
+	 */
+	projections: Record<string, { description: string; output: string; sensitive: boolean }>;
 };
 
 export type Schemas = { input?: string; output?: string };
-
-/** A projection as the runtime and prompt see it. */
-export type ProjectionInfo = {
-	description: string;
-	/** Its output schema as zod source. */
-	output: string;
-	/** Its own, or the capability's when it doesn't say. */
-	sensitive: boolean;
-};
 
 /** A projection is a named export in a program: a plain identifier, never "default". */
 const PROJECTION_NAME = /^[A-Za-z_$][\w$]*$/;
@@ -38,8 +35,8 @@ const PROJECTION_NAME = /^[A-Za-z_$][\w$]*$/;
 const CAP_FILE = /^[a-z][\w-]*\.ts$/;
 
 /** Loads /caps/<group>/<name>.ts. Files starting with "_" are helpers. */
-export async function loadCaps(capsDir: string): Promise<Map<string, Capability>> {
-	const caps = new Map<string, Capability>();
+export async function loadCaps(capsDir: string): Promise<Map<string, CatalogueEntry>> {
+	const caps = new Map<string, CatalogueEntry>();
 
 	const entries = await readdir(capsDir, { withFileTypes: true });
 	const groups = entries
@@ -66,28 +63,38 @@ export async function loadCaps(capsDir: string): Promise<Map<string, Capability>
 	return caps;
 }
 
-async function loadCap(path: string, name: string, group: string): Promise<Capability> {
-	const module = (await import(pathToFileURL(path).href)) as { default: Invokable };
-	const invokable = module.default;
-	if (!invokable?.description || !isZod(invokable.output)) {
-		throw new Error('a capability needs a description and an output schema');
+async function loadCap(path: string, name: string, group: string): Promise<CatalogueEntry> {
+	const module = (await import(pathToFileURL(path).href)) as { default: Capability };
+	const capability = module.default;
+	if (!capability?.description) {
+		throw new Error('a capability needs a description');
 	}
-	if (invokable.gives !== 'one' && invokable.gives !== 'many') {
-		throw new Error('a capability needs gives: "one" (run returns a promise) or "many" (run returns an async iterable)');
+	const { gives } = capability;
+	if (gives !== 'one' && gives !== 'many' && gives !== 'none') {
+		throw new Error('a capability is made with request (gives one value), stream (many) or action (none)');
+	}
+	if (gives === 'none') {
+		if (capability.output !== undefined || Object.keys(capability.projections ?? {}).length > 0) {
+			throw new Error('an action gives nothing, so it has no output and no projections');
+		}
+	} else if (!isZod(capability.output)) {
+		throw new Error('a capability that gives values needs an output schema');
 	}
 
-	const schemas: Schemas = { output: zodSource(invokable.output) };
-	if (invokable.input) {
-		schemas.input = zodSource(invokable.input);
+	const schemas: Schemas = {};
+	if (capability.input) {
+		schemas.input = zodSource(capability.input);
 	}
-	const projections = projectionsOf(invokable);
-	return { name, group, invokable, schemas, schemaSource: joinSchemas(schemas), many: invokable.gives === 'many', projections };
+	if (capability.output) {
+		schemas.output = zodSource(capability.output);
+	}
+	return { name, group, capability, gives, schemas, schemaSource: joinSchemas(schemas), projections: projectionsOf(capability) };
 }
 
 /** Checks each projection and prints its schema. Throws on one a program couldn't import. */
-function projectionsOf(invokable: Invokable): Record<string, ProjectionInfo> {
-	const infos: Record<string, ProjectionInfo> = {};
-	for (const [projectionName, projection] of Object.entries(invokable.projections ?? {})) {
+function projectionsOf(capability: Capability): CatalogueEntry['projections'] {
+	const infos: CatalogueEntry['projections'] = {};
+	for (const [projectionName, projection] of Object.entries(capability.projections ?? {})) {
 		if (!PROJECTION_NAME.test(projectionName) || projectionName === 'default') {
 			throw new Error(`projection "${projectionName}" needs a name a program can import: letters, digits and _, not "default"`);
 		}
@@ -97,7 +104,7 @@ function projectionsOf(invokable: Invokable): Record<string, ProjectionInfo> {
 		infos[projectionName] = {
 			description: projection.description,
 			output: zodSource(projection.output),
-			sensitive: projection.sensitive ?? invokable.sensitive,
+			sensitive: projection.sensitive ?? capability.sensitive,
 		};
 	}
 	return infos;
@@ -120,19 +127,20 @@ function joinSchemas(schemas: Schemas): string {
 
 /**
  * The module a program gets for `import x from "caps/<group>/<name>"` inside
- * the sandbox: a function that calls the host (async for one value, an async
- * generator for many), carrying the capability's zod schemas, from
+ * the sandbox: a function that calls the host (async for one value or none,
+ * an async generator for many), carrying the capability's zod schemas, from
  * the same source the agent reads, so a program can reuse them (`x.output`,
  * `z.array(x.output)`).
  */
-export function capModule(name: string, schemas: Schemas, many: boolean, projections: Record<string, ProjectionInfo> = {}): string {
+export function capModule(name: string, schemas: Schemas, gives: Gives, projections: CatalogueEntry['projections'] = {}): string {
 	const input = schemas.input ? `input: ${schemas.input}, ` : '';
+	const output = schemas.output ? `output: ${schemas.output}` : '';
 	const lines = [`import { z } from 'zod';`, `import { __cap } from 'a-jit';`];
-	lines.push(`export default __cap(${JSON.stringify(name)}, ${many}, { ${input}output: ${schemas.output ?? 'z.unknown()'} });`);
+	lines.push(`export default __cap(${JSON.stringify(name)}, ${JSON.stringify(gives)}, { ${input}${output} });`);
 	// Each projection is the capability's run, seen through it: the host opens "<name>#<projection>".
 	for (const [projectionName, projection] of Object.entries(projections)) {
 		const target = JSON.stringify(projectionTarget(name, projectionName));
-		lines.push(`export const ${projectionName} = __cap(${target}, ${many}, { ${input}output: ${projection.output} });`);
+		lines.push(`export const ${projectionName} = __cap(${target}, ${JSON.stringify(gives)}, { ${input}output: ${projection.output} });`);
 	}
 	return lines.join('\n');
 }

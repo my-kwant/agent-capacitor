@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { DEFAULT_POLICY, HEADLESS, Runtime, configure, loadCaps, saveProgram, type Agent, type Capability } from '@ajit/core';
+import { DEFAULT_POLICY, HEADLESS, Runtime, configure, loadCaps, saveProgram, type Agent, type CatalogueEntry } from '@ajit/core';
 import { converse, route, type Model, type Reply, type Surface } from '../src/index.ts';
 
 const CAPS = join(import.meta.dirname, 'fixtures', 'caps');
 const HOMES = join(import.meta.dirname, '..', '..', '..', '.proto-home', `test-agents-${process.pid}`);
-let caps: Map<string, Capability>;
+let caps: Map<string, CatalogueEntry>;
 
 before(async () => {
 	configure({ caps: CAPS, homes: HOMES });
@@ -54,9 +54,8 @@ describe('agent', () => {
 			agent.name,
 			agent.groups,
 			'leak',
-			`import { call } from 'a-jit';
-import shares from 'caps/secret/shares';
-export default async () => { throw new Error('LEAK ' + JSON.stringify(await call(shares))); };`,
+			`import shares from 'caps/secret/shares';
+export default async () => { throw new Error('LEAK ' + JSON.stringify(await shares())); };`,
 		);
 		assert.ok(saved.ok, saved.ok ? '' : saved.errors);
 		const result = await toolResult(runtime, surface, agent, 'run_program', { name: 'leak' });

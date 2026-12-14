@@ -2,7 +2,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { parseArgs } from 'node:util';
-import { DEFAULT_POLICY, Runtime, configure, loadCaps, type Agent, type ProgramStyle, type RuntimeUi } from '@ajit/core';
+import { DEFAULT_POLICY, Runtime, configure, loadCaps, type Agent, type RuntimeUi } from '@ajit/core';
 import { converse, fixedClock, openaiModel, type Message, type Model, type Surface, type ViewSetup } from '@ajit/agents';
 import { scriptedModel } from '@ajit/server/demo';
 import { withRecording, type CallRecord } from './fixtures.ts';
@@ -18,7 +18,6 @@ import { TASKS, type Episode, type Kind, type Task } from './tasks.ts';
 //   npm run eval:authoring -- --model scripted     # checks the harness, no model needed
 //   --temperature 0.7 pins sampling (default: the server's); --label names the run, e.g. the quant
 //   --views plain|react|recharts|tailwind|full: what views are built with (see VIEW_SETUPS)
-//   --programs rxjs|generators: how programs give values over time (ProgramStyle)
 
 try {
 	loadEnvFile();
@@ -50,8 +49,6 @@ const { values: args } = parseArgs({
 		temperature: { type: 'string', default: '' },
 		/** What views are built with and told about: a key of VIEW_SETUPS. Recorded in the results. */
 		views: { type: 'string', default: 'plain' },
-		/** How programs give values over time, and what agents are told: rxjs (the default) or generators. Recorded in the results. */
-		programs: { type: 'string', default: 'rxjs' },
 		/** A results file (a .partial.json from a run that died, too): its episodes are kept, and only the rest are run. */
 		resume: { type: 'string', default: '' },
 		/** Seconds before a model request is given up and tried once more. */
@@ -76,17 +73,6 @@ const temperature = args.temperature === '' ? undefined : Number(args.temperatur
 if (temperature !== undefined && !Number.isFinite(temperature)) throw new Error(`--temperature must be a number, not ${args.temperature}.`);
 const viewSetup = VIEW_SETUPS[args.views];
 if (!viewSetup) throw new Error(`--views must be one of ${Object.keys(VIEW_SETUPS).join(', ')}, not ${args.views}.`);
-const programStyle = parseProgramStyle(args.programs);
-
-function parseProgramStyle(given: string): ProgramStyle {
-	const styles: readonly ProgramStyle[] = ['rxjs', 'generators'];
-	const style = styles.find((candidate) => candidate === given);
-	if (!style) {
-		throw new Error(`--programs must be one of ${styles.join(', ')}, not ${given}.`);
-	}
-	return style;
-}
-
 // The eval's own capabilities: the same schemas as an app's, on fixed data.
 const CAPS = join(import.meta.dirname, '..', 'caps');
 const HOMES = join(import.meta.dirname, '..', '..', '.proto-home', `eval-${process.pid}`);
@@ -128,7 +114,6 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 		log: () => { },
 	};
 	const runtime = new Runtime(withRecording(evalCaps, calls), ui);
-	runtime.programStyle = programStyle;
 	const agent: Agent = { name: `agent${++agentIds}`, groups: task.groups, policy: { ...DEFAULT_POLICY, ...task.policy } };
 	runtime.agents.set(agent.name, agent);
 
@@ -238,8 +223,8 @@ process.on('unhandledRejection', (err) => console.error(`\nunhandled rejection: 
 
 await mkdir(args.out, { recursive: true });
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-const name = `authoring-${stamp}-${modelName.replace(/[^\w.-]+/g, '_')}-${args.views}${programStyle === 'generators' ? '-generators' : ''}${args.label ? `-${args.label}` : ''}`;
-const saved = () => JSON.stringify({ model: modelName, label: args.label, temperature: temperature ?? 'server default', views: args.views, programs: programStyle, trials, results }, null, 2);
+const name = `authoring-${stamp}-${modelName.replace(/[^\w.-]+/g, '_')}-${args.views}${args.label ? `-${args.label}` : ''}`;
+const saved = () => JSON.stringify({ model: modelName, label: args.label, temperature: temperature ?? 'server default', views: args.views, trials, results }, null, 2);
 
 const jobs = tasks.flatMap((task) => Array.from({ length: trials }, (_, i) => ({ task, trial: i + 1 })));
 const results: Result[] = [];

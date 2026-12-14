@@ -1,4 +1,5 @@
 import variant from '@jitl/quickjs-wasmfile-release-sync';
+import type { Gives } from '../define.ts';
 import {
 	DefaultIntrinsics,
 	newQuickJSWASMModuleFromVariant,
@@ -34,12 +35,17 @@ export type Host = {
 	open(name: string, input: unknown): Promise<AsyncIterator<unknown>>;
 	/** Where the program's console output goes: the user's screen, never the agent. */
 	log(text: string): void;
-	/** Told once the program starts: whether it gives many values, and the schemas it declares. */
+	/** Told once the program starts: what it gives, and the schemas it declares. */
 	started?(shape: Shape): void;
 };
 
-/** Whether a run gives many values, and its declared schemas as zod source ("input: …\noutput: …"). */
-export type Shape = { many: boolean; schema?: string };
+/**
+ * What a run gives, and its schemas as zod source ("input: …\noutput: …"). A
+ * capability's are known before it runs. A program's are known once it starts,
+ * and then only whether it gives many: "one" may still turn out to be none,
+ * which shows when it ends without a value.
+ */
+export type Shape = { gives: Gives; schema?: string };
 
 /** The longest a program may sleep in one call. */
 const MAX_SLEEP_MS = 60_000;
@@ -268,7 +274,7 @@ export async function* runInSandbox(bundle: string, input: unknown, host: Host, 
 		const many = keep(ctx.getProp(puller, 'many'));
 		const schema = keep(ctx.getProp(puller, 'schema'));
 		if (host.started) {
-			const shape: Shape = { many: ctx.dump(many) === true };
+			const shape: Shape = { gives: ctx.dump(many) === true ? 'many' : 'one' };
 			if (ctx.typeof(schema) === 'string') {
 				shape.schema = ctx.getString(schema);
 			}

@@ -74,23 +74,24 @@ root" went, because there are no processes or users here. (Decided
 
 ## Primitives
 
-### Invokable
+### Capability
 
-The one unit of execution: an input schema, an output schema, and code that
-runs. Capabilities and programs are both invokables, written the same way.
+What a developer writes, in `/caps`: schemas, labels, and ordinary Node code.
 
 ```ts
-capability({
+request | stream | action({
   description: string;
   input?: I;
-  output: O;
-  gives: 'one' | 'many';
+  output: O;            // request and stream; an action has none
   run(input: z.output<I>, opts: { signal: AbortSignal }):
-    Promise<z.input<O>>        // gives: 'one'
-    | AsyncIterable<z.input<O>>; // gives: 'many'
-  effect?: 'none' | 'mutating' | 'destructive'; // default 'none'
-  sensitive?: boolean; // default false
-  external?: boolean;  // default true
+    Promise<z.input<O>>          // request: gives one
+    | AsyncIterable<z.input<O>>  // stream: gives many
+    | Promise<void>;             // action: gives none
+  effect?: 'none' | 'mutating' | 'destructive'; // default 'none'; 'mutating' for an action
+  sensitive?: boolean;  // default false
+  external?: boolean;   // default true
+  untrusted?: boolean;  // default: external
+  approval?: 'policy' | 'always'; // default 'policy'
   projections?: Record<string, {
     description: string;
     output: R;
@@ -100,50 +101,72 @@ capability({
 })
 ```
 
-- One function, one signature. `gives` says which kind `run` is, and the
-  types check `run` against it; the loader reads it to list the capability
-  and set its time limit, and a run that returns the other kind fails.
-- `request(def)` and `stream(def)` are what developers write: thin wrappers
-  that fill in `gives`, each with a single `run` type (`RunOne`, `RunMany`),
-  so a mismatch reads as "a generator is not a promise" rather than as a
-  conditional type. `event()` is gone: an emitter is a `stream` over Node's
-  `on(emitter, name, { signal })`.
+- Three wrappers, one per kind, each with a single `run` type (`RunOne`,
+  `RunMany`, `RunNone`), so a mismatch reads as "a generator is not a
+  promise" rather than as a conditional type. They fill in `gives`, which the
+  loader reads to list the capability and set its time limit; a run that
+  returns another kind fails. There is no general `capability()` to write
+  `gives` by hand, and `event()` is gone: an emitter is a `stream` over
+  Node's `on(emitter, name, { signal })`.
+- `action` is for something done rather than read: a restart, a
+  notification. It has no `output` to invent and no projections, a view of
+  it is refused, and its runs are never shared. Because it exists to do
+  something, its `effect` defaults to "mutating". "None" is not a stream
+  that ended empty: that is still "many".
 - A run ends when its `signal` aborts, and only then: the runtime aborts it
   when the last reader leaves or a limit passes. A rejection the abort causes
   (an AbortError from `on`, `fetch` or a timer) is an ending, not a failure.
-  An emitter is read with Node's `on(emitter, name, { signal })`, so there is
-  no emit-and-teardown form. Inside, the runtime wraps each run in an
-  Observable; programs may return Observables, capabilities don't.
-- Everything is a stream. A request yields one value.
-- The runtime parses input before `run` and parses each yielded value after
-  it, so `run` receives `z.output<I>` and yields `z.input<O>`.
+  Inside, the runtime wraps each run in an Observable; programs may return
+  Observables, capabilities don't.
+- The runtime parses input before `run` and parses each value after it, so
+  `run` receives `z.output<I>` and gives `z.input<O>`.
 - `sensitive`: its output is private to the user.
 - `external`: its input leaves the local network. Defaults to `true`, so a
   forgotten flag fails safe.
 - `projections`: other views of its output, by name. See "Projections" below.
 
-### Capability
-
-An invokable in `/caps`. Its `run` is ordinary Node code.
-
 ### Program
 
-An invokable in an agent's home, written with the same `capability` (or as a
-plain function). Its `run` calls other invokables. The differences are
-where it lives and where it runs:
+A TypeScript module in an agent's home whose default export is a plain
+function: `async` for one value, or one returning an RxJS Observable (or an
+async iterable) for many. Returning nothing gives none. Capabilities are
+functions it imports and calls; there is no `call`, `values` or
+`capability()` inside a program.
 
-- Typechecked against the real zod types by a language service that stays
-  running. A type error tells the agent what is wrong without showing data.
-- Transpiled, then run in the QuickJS sandbox.
-- Its `effect`, `sensitive` and `external` are not trusted from the source.
-  The runtime takes the most severe values among the invokables it calls.
+- Typechecked against the real zod types. A type error tells the agent what
+  is wrong without showing data.
+- Bundled, then run in the QuickJS sandbox.
+- It has no labels of its own. What it reads and changes is what the
+  capabilities it calls say, collected by the runtime as it runs.
 
-Because the contract is the same, one loader, one zod extractor and one
-typecheck serve both, and a good program can later move into `/caps`.
+See "Programs are Observables" below.
 
-A program that gives many values returns an RxJS Observable, built with
-`from(capability(...)).pipe(...)`; async generators remain a style a runtime
-can choose (`programStyle`). See "Programs are Observables" below.
+### Invokable
+
+What a sink consumes. The runtime resolves a name for a principal,
+`runtime.resolve(who, owner, name)`, and hands back a handle:
+
+```ts
+type Invokable = {
+  shape?: { gives: 'one' | 'many' | 'none'; schema?: string };
+  open(input, { signal, taint, hold? }): { values; started };
+};
+```
+
+- A sink opens it without knowing whether it was given a capability or a
+  program. The sinks today are an agent's `run_program` (through `collect`),
+  a view, and the user's `/run`; a trigger would be one more, and so would
+  a notification.
+- Authority is fixed when it is resolved: every capability the run calls is
+  checked against that principal, through one gate.
+- Labels are not on the handle. They reach the sink through the `taint` each
+  open fills in, so a sink decides what to do with output from what the run
+  actually touched.
+- `shape` is known up front for a capability. A program says whether it gives
+  many once it starts (`started`), and whether it gave one value or none only
+  when it ends.
+- Resolving never throws. A name that is missing or not allowed fails when
+  opened, where the sink already handles a failed run.
 
 ### Agent
 
@@ -218,29 +241,16 @@ clean. (Decided 2026-12-14.)
 - Destructive calls can't become policy, so that prompt stays rare and keeps
   its meaning.
 
-### Pipe
-
-`a | b` is an invokable: `a`'s input, `b`'s output, the worse effect of the
-two.
-
-**`|` is the only combinator.** Loops, branches, fan-out and "first five" go
-in a program. The JSON plan language grew `pipe`, `all`, `each` and `take` one
-reasonable step at a time; a second operator here is the sign to stop.
-
-A pipe is typechecked by generating `b(a(x))` and giving it to the same
-language service. Zod parsing at each boundary covers the rest at run time.
-
 ### View
 
 A component the agent writes, rendered in a sandboxed iframe with no network.
 
-- It is fed by programs, not by capabilities directly. `useData(key)` stays,
-  but each key names a program.
-- It can call named actions, each an invokable. Mutating actions ask `Y/n`.
-- **As built,** a view has exactly one feed, chosen by `show_view`, and calls
-  nothing: neither `useData` over several keys nor actions exist yet. See open
-  question 5, and [Interactive views](#interactive-views-proposed-2026-12-13)
-  for the proposed answer, which drops `useData` for plain imports.
+- It has exactly one feed, chosen by `show_view`: a program or a capability,
+  opened as an invokable resolved for the view's agent. Something that gives
+  none has nothing to show, and is refused.
+- It calls nothing. See open question 5, and
+  [Interactive views](#interactive-views-proposed-2026-12-13) for the
+  proposed way to let it.
 - It is self-contained. Nothing a user does in it, and nothing it shows,
   goes back to the agent.
 
@@ -861,7 +871,9 @@ recorded calls and approvals.
 ## Programs are Observables (decided, 2026-12-13)
 
 Programs are taught as functions returning an RxJS Observable, and the sandbox
-lets them import `rxjs`. Generators stay as `programStyle: 'generators'`.
+lets them import `rxjs`. The generators style the comparison below measured
+was removed in phase 4 of the simplification: one way to write a program, and
+an `async function*` still runs.
 
 Measured with the authoring eval, 30 tasks × 3, on the local model, after the
 fixes below:

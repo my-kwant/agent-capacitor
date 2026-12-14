@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import OpenAI from 'openai';
 import { systemPrompt, TOOLS, type Listing } from '@ajit/agents';
-import { loadCaps, type Capability } from '@ajit/core';
+import { loadCaps, type CatalogueEntry } from '@ajit/core';
 import { DEFAULT_POLICY, HEADLESS, Runtime } from '@ajit/core';
 
 const CAPS_DIR = join(import.meta.dirname, '..', 'caps');
@@ -65,7 +65,7 @@ function shuffle<T>(items: T[], next: () => number): T[] {
 }
 
 /** The right capabilities, then distractors, shuffled so position gives nothing away. */
-function catalogFor(question: Question, size: number): Capability[] {
+function catalogFor(question: Question, size: number): CatalogueEntry[] {
 	const next = random(`${question.id}/${size}`);
 	const needed = [...new Set([...(question.runs ?? []).map(preferred), ...(question.view ? [question.view] : [])])].map((n) => byName.get(n)!);
 	const rest = shuffle(pool.filter((c) => !needed.includes(c)), next).slice(0, Math.max(0, size - needed.length));
@@ -129,7 +129,7 @@ async function ask(question: Question, size: number, listing: Listing): Promise<
 			const target = String((call.name === 'show_view' ? call.args.program : call.args.name) ?? '').replace(/^caps\//, '');
 			if (call.name === 'run_program' && byName.has(target)) {
 				ran.push(target);
-				const input = caps.find((c) => c.name === target)?.invokable.input;
+				const input = caps.find((c) => c.name === target)?.capability.input;
 				if (!input || input.safeParse(call.args.input ?? {}).success) validInputs++;
 			}
 			if (call.name === 'show_view' && byName.has(target)) shown.push(target);

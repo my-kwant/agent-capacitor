@@ -21,7 +21,7 @@ const CAPABILITY = /^caps\/[\w-]+\/[\w-]+(\.ts|\.js)?$/;
 
 export type ImportRule =
 	/** A program in `home`. RxJS is allowed only in the RxJS program style. */
-	| { kind: 'program'; home: string; rxjs: boolean }
+	| { kind: 'program'; home: string }
 	/** A view: React, and the libraries its setup adds. */
 	| { kind: 'view'; modules: readonly string[] };
 
@@ -39,14 +39,14 @@ export function importRefusal(specifier: string, importerDir: string, rule: Impo
 	}
 
 	const isZod = /^zod(\/|$)/.test(specifier);
-	const isRxjs = rule.rxjs && /^rxjs(\/|$)/.test(specifier);
+	const isRxjs = /^rxjs(\/|$)/.test(specifier);
 	if (specifier === 'a-jit' || isZod || isRxjs || CAPABILITY.test(specifier)) {
 		return undefined;
 	}
 	if (specifier.startsWith('.') && isProgramInHome(resolve(importerDir, specifier), rule.home)) {
 		return undefined;
 	}
-	const packages = rule.rxjs ? '"a-jit", "zod", "rxjs"' : '"a-jit", "zod"';
+	const packages = '"a-jit", "zod", "rxjs"';
 	return `A program can import only ${packages}, "caps/<group>/<name>" and other programs in its own home ("./<name>"), not "${specifier}".`;
 }
 

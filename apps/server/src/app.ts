@@ -1,5 +1,5 @@
 import type { Model } from '@ajit/agents';
-import { Runtime, type Capability } from '@ajit/core';
+import { Runtime, type CatalogueEntry } from '@ajit/core';
 import { Shell } from './commands.ts';
 import { Conversations } from './conversations.ts';
 import { Terminal } from './terminal.ts';
@@ -16,7 +16,7 @@ export type App = {
 };
 
 /** Wires the app around loaded capabilities and a model. Call configure() first. */
-export function createApp(caps: Map<string, Capability>, model: Model): App {
+export function createApp(caps: Map<string, CatalogueEntry>, model: Model): App {
 	const terminal = new Terminal();
 	const runtime = new Runtime(caps, terminal.runtimeUi);
 	const conversations = new Conversations(runtime, terminal, model);

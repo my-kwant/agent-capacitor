@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { Capability, Effect } from '@ajit/core';
+import type { Capability, CatalogueEntry, Effect } from '@ajit/core';
 
 // Distractor capabilities: plausible ones an agent might be granted alongside
 // the real ones in src/caps. Several are deliberate look-alikes (weather/daily
@@ -58,15 +58,15 @@ const FAKES: Fake[] = [
 const evaluate = (source: string): z.ZodType => new Function('z', `return ${source};`)(z) as z.ZodType;
 
 /** The fakes as capabilities: real zod schemas, so inputs can be checked, and a run that is never called. */
-export const fakeCaps = (): Capability[] =>
+export const fakeCaps = (): CatalogueEntry[] =>
 	FAKES.map((fake) => ({
 		name: fake.name,
 		group: fake.name.split('/')[0]!,
 		schemas: { ...(fake.input ? { input: fake.input } : {}), output: fake.output },
 		schemaSource: [fake.input ? `input: ${fake.input}` : '', `output: ${fake.output}`].filter(Boolean).join('\n'),
-		many: fake.type === 'stream',
+		gives: fake.type === 'stream' ? 'many' : 'one',
 		projections: {},
-		invokable: {
+		capability: {
 			description: fake.description,
 			...(fake.input ? { input: evaluate(fake.input) } : {}),
 			output: evaluate(fake.output),
@@ -80,5 +80,5 @@ export const fakeCaps = (): Capability[] =>
 				throw new Error('A distractor never runs.');
 			},
 			projections: {},
-		} as Capability['invokable'],
+		} as Capability,
 	}));

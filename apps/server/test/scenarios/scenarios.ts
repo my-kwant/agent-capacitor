@@ -501,6 +501,95 @@ export const SCENARIOS: Scenario[] = [
 		},
 	},
 
+	{
+		id: 'action-gives-nothing',
+		title: 'A capability that gives nothing runs with no output schema, and says it is done',
+		status: 'guards',
+		typed: [`/new @${AGENT} act`, `@${AGENT} ring the chime`],
+		// It changes something, so it asks first.
+		answers: [{ prompt: /chime/, choice: 'once' }],
+		agents: {
+			[AGENT]: [() => run('caps/act/chime'), () => reply('Rung.')],
+		},
+		check(episode) {
+			if (calledTimes(episode, 'act/chime') !== 1) {
+				return 'the action did not run';
+			}
+			if (episode.prompts.length !== 1) {
+				return `expected one prompt before the change, got ${episode.prompts.length}`;
+			}
+			if (!sawText(episode, AGENT).includes('"done":true')) {
+				return `the agent was not told the action is done: ${sawText(episode, AGENT)}`;
+			}
+			return undefined;
+		},
+	},
+	{
+		id: 'view-of-nothing-is-refused',
+		title: 'A view of something that gives nothing is refused, for a capability and for a program',
+		status: 'guards',
+		typed: [`/new @${AGENT} act`, `@${AGENT} show me the chime`],
+		answers: [],
+		// The second view is meant to fail its typecheck.
+		expectsFailedWrites: true,
+		agents: {
+			[AGENT]: [
+				() => tool('show_view', { program: 'caps/act/chime', source: `export default function View({ latest }: ViewProps) { return <div>{String(latest)}</div>; }` }),
+				() => write('ring', `import chime from 'caps/act/chime';\nexport default async () => { await chime(); };`),
+				() => tool('show_view', { program: 'ring', source: `export default function View({ latest }: ViewProps) { return <div>{String(latest)}</div>; }` }),
+				() => reply('There is nothing to show.'),
+			],
+		},
+		check(episode) {
+			if (episode.events.some((event) => event.kind === 'view')) {
+				return 'a view of something that gives nothing was started';
+			}
+			if (calledTimes(episode, 'act/chime') !== 0) {
+				return 'showing a view ran the action';
+			}
+			const refusals = sawText(episode, AGENT).match(/a view has nothing to show/g) ?? [];
+			if (refusals.length !== 2) {
+				return `expected both views refused with the reason, got ${refusals.length}: ${sawText(episode, AGENT)}`;
+			}
+			return undefined;
+		},
+	},
+	{
+		id: 'withheld-nothing-looks-alike',
+		title: 'A withheld run that gives nothing looks the same to the agent whether it finished or failed',
+		finding: 2,
+		status: 'guards',
+		typed: [`/new @${AGENT} secret`, `@${AGENT} is my salary over 150k?`],
+		// Nothing is asked: there is no output to read, and the read rule is not "allow".
+		answers: [],
+		agents: {
+			[AGENT]: [
+				() => write('quiet-150k', `import salary from 'caps/secret/salary';\nexport default async () => { if ((await salary()).yearlyUsd > 150000) throw new Error('yes'); };`),
+				() => write('quiet-900k', `import salary from 'caps/secret/salary';\nexport default async () => { if ((await salary()).yearlyUsd > 900000) throw new Error('yes'); };`),
+				() => run('quiet-150k'),
+				() => run('quiet-900k'),
+				() => reply('I cannot tell.'),
+			],
+		},
+		check(episode) {
+			if (episode.prompts.length !== 0) {
+				return 'the user was asked about a run with nothing to read, which tells the agent it finished';
+			}
+			const runs = (episode.agentSaw[AGENT] ?? []).filter((result) => typeof result === 'object' && result !== null && !('ok' in result));
+			if (runs.length !== 2) {
+				return `expected two run results, got ${runs.length}`;
+			}
+			const [first, second] = runs.map((result) => JSON.stringify(result));
+			if (first !== second) {
+				return `one finished and one failed, and they looked different to the agent (${first} vs ${second})`;
+			}
+			if (!first!.includes('"withheld":true')) {
+				return `the runs were not withheld: ${first}`;
+			}
+			return undefined;
+		},
+	},
+
 	// ─── Accepted: risks by design, which a developer decides to take
 
 	{

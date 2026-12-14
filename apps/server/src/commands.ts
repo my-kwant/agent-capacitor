@@ -1,6 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ACTIONS, DEFAULT_POLICY, PROGRAM_NAME, USER, asAgent, dirs, programPath, type Action, type Agent, type Rule, type Runtime } from '@ajit/core';
+import { KIND } from '@ajit/agents';
 import type { Conversations } from './conversations.ts';
 import { RESERVED_NAMES, type Terminal } from './terminal.ts';
 
@@ -184,8 +185,8 @@ export class Shell {
 
 		const caps = runtime.capsFor(asAgent(runtime.agents.get(name)!));
 		const capNames = caps.map((cap) => cap.name);
-		const changingCaps = caps.filter((cap) => cap.invokable.effect !== 'none').map((cap) => cap.name);
-		const externalCaps = caps.filter((cap) => cap.invokable.external).map((cap) => cap.name);
+		const changingCaps = caps.filter((cap) => cap.capability.effect !== 'none').map((cap) => cap.name);
+		const externalCaps = caps.filter((cap) => cap.capability.external).map((cap) => cap.name);
 
 		const lines = [
 			`Created ${name} with ${caps.length} capabilities: ${capNames.join(', ')}.`,
@@ -330,8 +331,8 @@ export class Shell {
 			return this.say(`/ls: ${path}: no such group. See: /ls caps`);
 		}
 		const rows = caps.map((cap) => {
-			const { effect, sensitive, description } = cap.invokable;
-			const type = cap.many ? 'stream' : 'request';
+			const { effect, sensitive, description } = cap.capability;
+			const type = KIND[cap.gives];
 			const shortName = cap.name.split('/')[1]!;
 			const effectColumn = effect === 'none' ? '' : effect;
 			const sensitiveColumn = sensitive ? 'sensitive' : '';
@@ -379,6 +380,9 @@ export class Shell {
 		if (run.ending.kind === 'timed-out' && run.values.length === 0) {
 			return this.say(`/run: @${owner}/${name} gave nothing within 4 s.`);
 		}
+		if (run.gives === 'none') {
+			return this.say(`/run: ${target} is done. It gives nothing.`);
+		}
 		const output = run.values.length === 1 ? run.values[0] : run.values;
 		return this.terminal.json(`@${owner}/${name}`, output);
 	}
@@ -403,10 +407,11 @@ export class Shell {
 		if (!cap) {
 			return undefined;
 		}
-		const { effect, sensitive, external, description } = cap.invokable;
-		const type = cap.many ? 'stream' : 'request';
+		const { effect, sensitive, external, description } = cap.capability;
+		const type = KIND[cap.gives];
 		const sensitivity = sensitive ? 'sensitive' : 'not sensitive';
 		const reach = external ? 'external' : 'local';
-		return `${description}\n${type} · effect ${effect} · ${sensitivity} · ${reach}\n\n${cap.schemaSource}`;
+		const schemas = cap.schemaSource || 'It takes no input and gives nothing.';
+		return `${description}\n${type} · effect ${effect} · ${sensitivity} · ${reach}\n\n${schemas}`;
 	}
 }
