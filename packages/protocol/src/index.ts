@@ -26,7 +26,7 @@ export const PageEvent = z.discriminatedUnion('kind', [
 	z.object({ kind: z.literal('view-value'), id: z.string(), value: z.unknown() }),
 	z.object({ kind: z.literal('view-status'), id: z.string(), status: z.enum(['done', 'error']), error: z.optional(z.string()) }),
 	/**
-	 * A question for the user. `from` is "system" for the runtime's own prompts,
+	 * A question for the user. `from` is "system" for the gate's own prompts,
 	 * which only it can raise, or the asking agent's name. `voice`: whether a
 	 * spoken answer may settle it.
 	 */

@@ -1,7 +1,6 @@
 import { CapabilityRules, DEFAULT_POLICY, decide, type Action, type AgentRecord, type Policy, type Principal, type Rule } from './policy.ts';
 import { Programs } from './programs.ts';
 import { subjectOf, type CatalogueEntry } from './registry.ts';
-import type { ModelLocation } from './runtime.ts';
 import { NOTHING_HELD, merged, type Held } from './taint.ts';
 import { memoryStore, type Dirs, type Store } from './store.ts';
 
@@ -22,6 +21,9 @@ import { memoryStore, type Dirs, type Store } from './store.ts';
 //   - `Conversation` is the agent's messages with its model together with
 //     what those messages hold. `startFresh` clears both, since neither
 //     means anything without the other.
+
+/** Where the agents' model runs: what an agent reads is sent there. */
+export type ModelLocation = 'local' | 'external';
 
 /** What every agent of one registry shares. */
 type Shared = {
@@ -125,6 +127,24 @@ class Agent implements Principal {
 	/** What a run of its starts out holding: what its conversation holds. */
 	get holds(): Held {
 		return this.conversation.holds;
+	}
+
+	/**
+	 * Each source that output holds, with its rule for reading it. In output
+	 * that holds private data every source is judged as private: mixed with
+	 * it, a source that isn't private on its own is part of private output, so
+	 * allowing one private capability doesn't cover the mix.
+	 */
+	readRules(held: Held): { source: string; rule: Rule }[] {
+		const mixedWithPrivateData = held.labels.has('sensitive');
+		return [...held.sources].map((source) => {
+			const subject = subjectOf(this.shared.caps, source);
+			if (!subject) {
+				return { source, rule: 'deny' as const };
+			}
+			const judged = mixedWithPrivateData ? { ...subject, sensitive: true } : subject;
+			return { source, rule: decide(this.record.policy, judged, 'read', this.rules.get(source, 'read')) };
+		});
 	}
 
 	/**

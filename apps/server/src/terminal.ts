@@ -1,9 +1,9 @@
 import type { Surface } from '@ajit/agents';
-import type { Choice, Observable, RuntimeUi } from '@ajit/core';
+import type { Choice, Observable, GateUi } from '@ajit/core';
 import type { Option, PageEvent } from '@ajit/protocol';
 
 // What the page shows: the event log every page replays, open prompts, and
-// live views. The runtime and the agents write here through their ports; the
+// live views. The gate and the agents write here through their ports; the
 // HTTP layer streams it out and brings answers back.
 
 type Live = { id: string; who: string; title: string; stop: () => void };
@@ -32,7 +32,7 @@ type PromptSettings = {
 	voice?: boolean;
 };
 
-/** Who may speak as what: the runtime's prompts come from "system", and no agent may take these names. */
+/** Who may speak as what: the gate's prompts come from "system", and no agent may take these names. */
 export const RESERVED_NAMES = new Set(['system', 'user', 'root', 'router']);
 
 export class Terminal implements Surface {
@@ -185,10 +185,10 @@ export class Terminal implements Surface {
 		return id;
 	}
 
-	// ─── The runtime's port ────────────────────────────────────────────────────
+	// ─── The gate's port ───────────────────────────────────────────────────────
 
-	/** How the runtime reaches the user: its prompts come from "system", which only it can use. */
-	readonly runtimeUi: RuntimeUi = {
+	/** How the gate and the sinks reach the user: its prompts come from "system", which only it can use. */
+	readonly gateUi: GateUi = {
 		ask: (approval, signal) => {
 			const settings: PromptSettings = { voice: approval.voice };
 			if (approval.detail) {

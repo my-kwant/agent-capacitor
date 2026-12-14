@@ -11,10 +11,10 @@ const events = (terminal: Terminal) => {
 };
 
 describe('terminal', () => {
-	test('the runtime asks as "system"; a spoken answer is refused where it needs a key', async () => {
+	test('the gate asks as "system"; a spoken answer is refused where it needs a key', async () => {
 		const terminal = new Terminal();
 		const seen = events(terminal);
-		const answer = terminal.runtimeUi.ask({ text: 'restart?', choices: [{ id: 'once', label: 'yes' }], voice: false });
+		const answer = terminal.gateUi.ask({ text: 'restart?', choices: [{ id: 'once', label: 'yes' }], voice: false });
 		const prompt = seen.find((e) => e.kind === 'prompt')!;
 		assert.equal(prompt.kind === 'prompt' && prompt.from, 'system');
 		assert.equal(terminal.answer(prompt.kind === 'prompt' ? prompt.id : '', 'once', true), false);
@@ -25,7 +25,7 @@ describe('terminal', () => {
 	test('an aborted run answers its open prompt "no"', async () => {
 		const terminal = new Terminal();
 		const controller = new AbortController();
-		const answer = terminal.runtimeUi.ask({ text: 'send?', choices: [], voice: false }, controller.signal);
+		const answer = terminal.gateUi.ask({ text: 'send?', choices: [], voice: false }, controller.signal);
 		controller.abort();
 		assert.equal(await answer, 'no');
 	});
@@ -64,7 +64,7 @@ describe('terminal', () => {
 	test('output an agent read is marked and collapsed', () => {
 		const terminal = new Terminal();
 		const seen = events(terminal);
-		terminal.runtimeUi.show('caps/x/y', { a: 1 }, 'finn');
+		terminal.gateUi.show('caps/x/y', { a: 1 }, 'finn');
 		assert.deepEqual(seen.at(-1), { kind: 'json', id: 'j1', title: 'caps/x/y (read by finn)', value: { a: 1 }, collapsed: true });
 	});
 });

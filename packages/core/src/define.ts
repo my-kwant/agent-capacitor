@@ -10,7 +10,7 @@ type Schema = z.ZodType;
 
 /**
  * Given to every run. When `signal` aborts, the run is over: release
- * everything (timers, sockets, listeners). The runtime aborts it when the
+ * everything (timers, sockets, listeners). The host aborts it when the
  * last reader leaves or a time limit passes, and a rejection caused by the
  * abort, such as an AbortError, ends the run quietly.
  */
@@ -119,7 +119,7 @@ export type Capability<
 /** What the three wrappers take in common. They fill in `gives` and the defaults. */
 type Written<I extends Schema> = Labels & { description: string; input?: I };
 
-/** A capability that gives one value: `run` is an `async` function. The runtime parses input before `run` and the value after it. */
+/** A capability that gives one value: `run` is an `async` function. The host parses input before `run` and the value after it. */
 export function request<O extends Schema, I extends Schema = z.ZodUndefined, P extends Record<string, Schema> = {}>(
 	definition: Written<I> & { output: O; run: RunOne<I, O>; projections?: Projections<O, P> },
 ): Capability<I, O, 'one', P> {

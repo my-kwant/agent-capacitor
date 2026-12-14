@@ -2,16 +2,15 @@ import type { Gives } from './define.ts';
 import type { Action, AgentRecord, Rule } from './policy.ts';
 import type { Held } from './taint.ts';
 
-// Everything a-jit remembers between calls, behind one interface. The runtime,
-// the programs and the server's conversations keep no state of their own
-// beyond what is running right now (shared runs, an agent's line of waiting
-// messages), so persistence is a second implementation of Store, and two
-// runtimes in one process share nothing unless they are given the same one.
+// Everything a-jit remembers about its agents, behind one interface: who
+// they are, their rules, their conversations and what their programs' saves
+// found. Only the registry (`Agents`) and the agents it makes read or write
+// it; nothing else holds a table. Persistence is a second implementation of
+// Store, and two registries share nothing unless they are given the same one.
 //
 // What a store is told:
-//   - Every change arrives as a `set` or a `delete`. Code that changes a value
-//     it got from a table (an agent's policy, a conversation's history) sets
-//     it again afterwards, so an implementation on disk sees the write.
+//   - Every change arrives as a `set` or a `delete`, with a whole new value:
+//     an implementation on disk sees every write.
 //   - Values are plain data, except that what a conversation holds is in Sets.
 //
 // Programs' sources are not here: they are files in the agent's home, where

@@ -1,5 +1,5 @@
 import type { Model } from '@ajit/agents';
-import { Agents, Runtime, type CatalogueEntry, type Dirs, type Store } from '@ajit/core';
+import { Agents, Gate, type CatalogueEntry, type Dirs, type Store } from '@ajit/core';
 import { Shell } from './commands.ts';
 import { Conversations } from './conversations.ts';
 import { Terminal } from './terminal.ts';
@@ -10,7 +10,7 @@ import { Terminal } from './terminal.ts';
 
 export type App = {
 	terminal: Terminal;
-	runtime: Runtime;
+	gate: Gate;
 	agents: Agents;
 	conversations: Conversations;
 	shell: Shell;
@@ -24,8 +24,8 @@ export type App = {
 export function createApp(caps: Map<string, CatalogueEntry>, model: Model, dirs: Dirs, store?: Store): App {
 	const terminal = new Terminal();
 	const agents = new Agents(caps, dirs, store);
-	const runtime = new Runtime(caps, terminal.runtimeUi);
-	const conversations = new Conversations(runtime, agents, terminal, model);
-	const shell = new Shell(runtime, agents, terminal, conversations);
-	return { terminal, runtime, agents, conversations, shell };
+	const gate = new Gate(caps, terminal.gateUi);
+	const conversations = new Conversations(gate, agents, terminal, model);
+	const shell = new Shell(gate, agents, terminal, conversations);
+	return { terminal, gate, agents, conversations, shell };
 }

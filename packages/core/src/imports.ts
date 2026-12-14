@@ -16,7 +16,7 @@ export const PROGRAM_NAME = /^[a-z][a-z0-9-]{0,40}$/;
 /** React by any of its names, and Preact itself for views written before React. */
 const REACT = /^(react(\/jsx-runtime)?|react-dom(\/client)?|preact(\/hooks|\/jsx-runtime|\/compat(\/jsx-runtime|\/client)?)?)$/;
 
-/** "caps/<group>/<name>": whether the group was granted is for the typecheck and the runtime to say. */
+/** "caps/<group>/<name>": whether the group was granted is for the typecheck and the gate to say. */
 const CAPABILITY = /^caps\/[\w-]+\/[\w-]+(\.ts|\.js)?$/;
 
 export type ImportRule =

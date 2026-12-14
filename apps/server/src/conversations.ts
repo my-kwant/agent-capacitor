@@ -1,5 +1,5 @@
 import { converse, route, type Model } from '@ajit/agents';
-import type { Agents, Runtime } from '@ajit/core';
+import type { Agents, Gate } from '@ajit/core';
 import type { Terminal } from './terminal.ts';
 
 // Who a message goes to, and in what order.
@@ -68,7 +68,7 @@ export class Conversations {
 	private routing = Promise.resolve();
 
 	constructor(
-		private readonly runtime: Runtime,
+		private readonly gate: Gate,
 		private readonly agents: Agents,
 		private readonly terminal: Terminal,
 		private readonly model: Model,
@@ -95,7 +95,7 @@ export class Conversations {
 		}
 
 		const done = waitFor(line)
-			.then(() => converse(this.runtime, this.terminal, this.model, agent, text))
+			.then(() => converse(this.gate, this.terminal, this.model, agent, text))
 			.catch((err) => {
 				this.say(`${name} failed: ${errorMessage(err)}`);
 			})
@@ -148,7 +148,7 @@ export class Conversations {
 	}
 
 	private async routeOne(text: string) {
-		const { runtime, agents } = this;
+		const { gate, agents } = this;
 		if (agents.size === 0) {
 			return this.say('No agents yet. Make one first, e.g.: /new @finance brave,finnhub');
 		}
@@ -159,7 +159,7 @@ export class Conversations {
 			return this.say(`Routing failed: ${errorMessage(err)}. Address an agent with @<name>.`);
 		}
 		if ('none' in picked) {
-			const groups = [...new Set([...runtime.caps.values()].map((cap) => cap.group))];
+			const groups = [...new Set([...gate.caps.values()].map((cap) => cap.group))];
 			return this.say(`No agent fits this (${picked.reason}). Agents: ${agents.names().join(', ')}. Groups you could give one: ${groups.join(', ')}.`);
 		}
 		this.say(`→ ${picked.agent}`);

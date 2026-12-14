@@ -10,9 +10,8 @@ import type { Store, Table } from './store.ts';
 //   - One table, `records (table_name, name, value)`, holds all five of the
 //     store's tables, each value as JSON.
 //   - Each table is read whole when the store opens and kept in a Map. Reads
-//     come from the Map, so `get` gives back the same object every time (the
-//     runtime tells its own agents by identity); `set` and `delete` change
-//     the Map and the file together.
+//     come from the Map; `set` and `delete` change the Map and the file
+//     together.
 //   - A value changed in place reaches the file when it is set again, which
 //     is what the Store interface already asks of its callers.
 //

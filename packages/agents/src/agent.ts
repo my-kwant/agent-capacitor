@@ -1,4 +1,4 @@
-import { PROGRAM_NAME, newTaint, targetLabel, type Observable, type Agent, type Choice, type Runtime } from '@ajit/core';
+import { PROGRAM_NAME, deliver, newTaint, targetLabel, type Observable, type Agent, type Choice, type Gate } from '@ajit/core';
 import { stamped, systemClock, type Clock } from './clock.ts';
 import { systemPrompt } from './prompt.ts';
 import { DEFAULT_VIEWS, compileView, viewModules, type ViewSetup } from './views.ts';
@@ -112,7 +112,7 @@ export type ConverseSettings = {
 
 /** Runs one user message through the agent until it answers in text, and keeps the conversation it grew. */
 export async function converse(
-  runtime: Runtime,
+  gate: Gate,
   surface: Surface,
   model: Model,
   agent: Agent,
@@ -143,7 +143,7 @@ export async function converse(
       }
 
       // Calls in one reply run together, like independent tool calls anywhere.
-      const results = await Promise.all(toolCalls.map((call) => runTool(runtime, surface, agent, call, views)));
+      const results = await Promise.all(toolCalls.map((call) => runTool(gate, surface, agent, call, views)));
       toolCalls.forEach((call, index) => {
         history.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(results[index]) });
       });
@@ -159,7 +159,7 @@ export async function converse(
 
 type Note = (text: string, detail?: string) => void;
 
-async function runTool(runtime: Runtime, surface: Surface, agent: Agent, call: ToolCall, views: ViewSetup): Promise<unknown> {
+async function runTool(gate: Gate, surface: Surface, agent: Agent, call: ToolCall, views: ViewSetup): Promise<unknown> {
   let args: Record<string, any> = {};
   try {
     if (call.arguments.trim()) {
@@ -177,9 +177,9 @@ async function runTool(runtime: Runtime, surface: Surface, agent: Agent, call: T
       case 'write_program':
         return await writeProgram(agent, args, note);
       case 'run_program':
-        return await runProgram(runtime, agent, args, note);
+        return await runProgram(gate, agent, args, note);
       case 'show_view':
-        return await showView(runtime, surface, agent, args, note, views);
+        return await showView(gate, surface, agent, args, note, views);
       case 'ask':
         return await askUser(surface, agent, args);
       default:
@@ -207,22 +207,22 @@ async function writeProgram(agent: Agent, args: Record<string, any>, note: Note)
   return result;
 }
 
-async function runProgram(runtime: Runtime, agent: Agent, args: Record<string, any>, note: Note) {
+async function runProgram(gate: Gate, agent: Agent, args: Record<string, any>, note: Note) {
   const name = String(args.name ?? '');
   if (!TARGET.test(name)) {
     return { error: 'Invalid name: give a program name or "caps/<group>/<name>".' };
   }
-  return await runTarget(runtime, agent, name, args.input, note);
+  return await runTarget(gate, agent, name, args.input, note);
 }
 
-async function showView(runtime: Runtime, surface: Surface, agent: Agent, args: Record<string, any>, note: Note, views: ViewSetup) {
+async function showView(gate: Gate, surface: Surface, agent: Agent, args: Record<string, any>, note: Note, views: ViewSetup) {
   const program = String(args.program ?? '');
   if (!TARGET.test(program)) {
     return { error: 'Invalid program: give a program name or "caps/<group>/<name>".' };
   }
   const viewSource = String(args.source ?? '');
   // Resolved for this agent: the view opens it without knowing whether it is a capability or a program.
-  const source = runtime.resolve(agent, agent, program);
+  const source = gate.resolve(agent, agent, program);
   if (source.shape?.gives === 'none') {
     return { error: `${program} gives nothing, so a view has nothing to show. Run it with run_program.` };
   }
@@ -271,11 +271,11 @@ const LIMIT = { one: 60_000, many: 4_000 };
 /**
  * Runs a program or capability for the agent and words what its
  * conversation received as a tool result. What it may receive is the
- * runtime's decision (`runtime.deliver`); this only chooses the words.
+ * agent sink's decision (`deliver`); this only chooses the words.
  */
-async function runTarget(runtime: Runtime, agent: Agent, name: string, input: unknown, note: Note) {
+async function runTarget(gate: Gate, agent: Agent, name: string, input: unknown, note: Note) {
   note(`running ${targetLabel(name)}`);
-  const delivery = await runtime.deliver(agent, { name, input, maxValues: 10, limit: LIMIT });
+  const delivery = await deliver(gate, agent, { name, input, maxValues: 10, limit: LIMIT });
   switch (delivery.kind) {
     case 'failed':
       throw delivery.error;

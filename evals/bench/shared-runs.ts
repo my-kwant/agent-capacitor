@@ -103,13 +103,13 @@ type Sample = { starts: number; polls: number; wallMs: number; cpuMs: number; va
 
 /** Runs `readers` collects at once on a fresh runtime and measures them. */
 async function measure(name: string, readers: number, maxValues: number): Promise<Sample> {
-	const runtime = new core.Runtime(caps, quiet);
+	const gate = new core.Gate(caps, quiet);
 	counters.starts = 0;
 	counters.polls = 0;
 	const cpu = process.cpuUsage();
 	const started = performance.now();
 	const runs = await Promise.all(
-		Array.from({ length: readers }, () => runtime.collect({ who: core.USER, owner: OWNER, name, maxValues, limit: 30_000 })),
+		Array.from({ length: readers }, () => core.collect(gate, { who: core.USER, owner: OWNER, name, maxValues, limit: 30_000 })),
 	);
 	const wallMs = performance.now() - started;
 	const used = process.cpuUsage(cpu);

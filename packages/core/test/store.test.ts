@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
-import { Agents, DEFAULT_POLICY, HEADLESS, Runtime, loadCaps, memoryStore, newTaint, sqliteStore, type AgentRecord, type Store, type Table } from '../src/index.ts';
+import { Agents, DEFAULT_POLICY, HEADLESS, Gate, loadCaps, memoryStore, newTaint, sqliteStore, type AgentRecord, type Store, type Table, collect } from '../src/index.ts';
 
 // What is remembered about agents is in a store, which only the registry
 // (`Agents`) reads and writes: a second implementation can persist it, and two
@@ -27,7 +27,7 @@ const POLICY = { ...DEFAULT_POLICY, readSensitive: 'allow' as const };
 /** A registry over `store` with its homes under `home`, and the agent every test uses. */
 const registry = (home: string, store: Store) => new Agents(caps, homes(home), store);
 const newAgent = (agents: Agents) => agents.create('tester', ['secret', 'out'], POLICY);
-const gate = new Runtime(caps, HEADLESS);
+const gate = new Gate(caps, HEADLESS);
 
 /** A store that notes every write, as one on disk would have to see it. */
 function recordingStore(memory: Store): { store: Store; writes: string[] } {
@@ -91,7 +91,7 @@ describe(`the store, ${where}`, () => {
 		assert.equal(restored.ruleFor('secret/shares', 'read'), 'deny');
 		assert.deepEqual([...restored.conversation.holds.labels], ['sensitive']);
 		// Holding private data, an outside call asks, and HEADLESS refuses.
-		const run = await gate.collect({ who: restored, owner: restored, name: 'caps/out/ping' });
+		const run = await collect(gate, { who: restored, owner: restored, name: 'caps/out/ping' });
 		assert.equal(run.ending.kind, 'failed');
 	});
 

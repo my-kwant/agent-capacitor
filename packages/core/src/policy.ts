@@ -16,7 +16,7 @@ import { NOTHING_HELD, type Held } from './taint.ts';
 //
 // Sending is the third action: private data going to a capability that
 // leaves the network. Whether a call is a send depends on what the run and
-// the conversation hold, which the runtime knows; what to do about it is
+// the conversation hold, which the gate knows; what to do about it is
 // decided here. It asks at least: it can be denied, never allowed outright.
 
 export type Rule = 'allow' | 'ask' | 'deny';

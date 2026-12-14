@@ -1,4 +1,4 @@
-import { CAPS_PREFIX, PROGRAM_NAME, USER, parseCapabilityRef, withoutCapsPrefix, type Action, type Agent, type Agents, type Rule, type Runtime } from '@ajit/core';
+import { CAPS_PREFIX, PROGRAM_NAME, USER, collect, parseCapabilityRef, withoutCapsPrefix, type Action, type Agent, type Agents, type Rule, type Gate } from '@ajit/core';
 import { KIND } from '@ajit/agents';
 import type { Conversations } from './conversations.ts';
 import { RESERVED_NAMES, type Terminal } from './terminal.ts';
@@ -53,7 +53,7 @@ function errorMessage(err: unknown): string {
 
 export class Shell {
 	constructor(
-		private readonly runtime: Runtime,
+		private readonly gate: Gate,
 		private readonly agents: Agents,
 		private readonly terminal: Terminal,
 		private readonly conversations: Conversations,
@@ -64,7 +64,7 @@ export class Shell {
 	}
 
 	private groups(): string[] {
-		const groupNames = [...this.runtime.caps.values()].map((cap) => cap.group);
+		const groupNames = [...this.gate.caps.values()].map((cap) => cap.group);
 		return [...new Set(groupNames)];
 	}
 
@@ -248,7 +248,7 @@ export class Shell {
 	private setCapabilityRule(rule: Rule, agent: Agent, action: Action, target: string) {
 		const subjectName = withoutCapsPrefix(target);
 		const { cap: capName, projection: projectionName } = parseCapabilityRef(subjectName ?? '');
-		const cap = this.runtime.caps.get(capName);
+		const cap = this.gate.caps.get(capName);
 		if (subjectName === undefined || !cap || (projectionName !== undefined && !(projectionName in cap.projections))) {
 			return this.say(`No capability or projection "${target}". See: /ls caps`);
 		}
@@ -312,7 +312,7 @@ export class Shell {
 	}
 
 	private listGroup(path: string, group: string) {
-		const caps = [...this.runtime.caps.values()].filter((cap) => cap.group === group);
+		const caps = [...this.gate.caps.values()].filter((cap) => cap.group === group);
 		if (caps.length === 0) {
 			return this.say(`/ls: ${path}: no such group. See: /ls caps`);
 		}
@@ -356,7 +356,7 @@ export class Shell {
 			return this.say('The input is not valid JSON.');
 		}
 
-		const run = await this.runtime.collect({ who: USER, owner, name, input });
+		const run = await collect(this.gate, { who: USER, owner, name, input });
 		// The user sees the error whatever it carries.
 		if (run.ending.kind === 'failed') {
 			return this.say(`/run: ${errorMessage(run.ending.error)}`);
@@ -387,7 +387,7 @@ export class Shell {
 
 	/** For `/cat caps/...`: the capability's flags and schema, as an agent sees it. */
 	private describeCap(name: string): string | undefined {
-		const cap = this.runtime.caps.get(name);
+		const cap = this.gate.caps.get(name);
 		if (!cap) {
 			return undefined;
 		}

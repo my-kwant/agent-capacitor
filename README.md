@@ -313,7 +313,7 @@ Next, roughly in order (see [design.md](design.md)):
 
 | Path | What it is |
 |---|---|
-| `packages/core` | The kernel: the capability contract, registry, programs, QuickJS sandbox, runtime, policy and taint |
+| `packages/core` | The kernel: the capability contract, registry, agents, programs, QuickJS sandbox, the gate, sinks, policy and taint |
 | `packages/agents` | The agent loop and its tools, the router, an OpenAI-compatible client, view compilation |
 | `packages/protocol` | What the page and server exchange, as zod schemas |
 | `apps/server` | The app's server: shell, conversations, terminal, HTTP (Hono), scripted model ([apps/README.md](apps/README.md)) |

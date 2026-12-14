@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { Agents, HEADLESS, Runtime, loadCaps, type Agent, type CatalogueEntry } from '@ajit/core';
+import { Agents, HEADLESS, Gate, loadCaps, type Agent, type CatalogueEntry } from '@ajit/core';
 import { converse, route, type Model, type Reply, type Surface } from '../src/index.ts';
 
 const CAPS = join(import.meta.dirname, 'fixtures', 'caps');
@@ -28,7 +28,7 @@ function recording() {
 }
 
 /** Makes one tool call through the real agent loop and returns what the agent was given back. */
-async function toolResult(runtime: Runtime, surface: Surface, agent: Agent, name: string, args: object) {
+async function toolResult(gate: Gate, surface: Surface, agent: Agent, name: string, args: object) {
 	let result: any;
 	const model: Model = {
 		async complete(_agent, messages) {
@@ -37,7 +37,7 @@ async function toolResult(runtime: Runtime, surface: Surface, agent: Agent, name
 			return { content: null, tool_calls: [{ id: 'c1', name, arguments: JSON.stringify(args) }] };
 		},
 	};
-	await converse(runtime, surface, model, agent, 'go');
+	await converse(gate, surface, model, agent, 'go');
 	return result;
 }
 
@@ -46,7 +46,7 @@ describe('agent', () => {
 		const { surface, shown } = recording();
 		// The runtime tells the user how a withheld run really ended.
 		const ui = { ...HEADLESS, log: (_who: string, text: string, detail?: string) => void shown.push(detail ? `${text}\n${detail}` : text) };
-		const runtime = new Runtime(caps, ui);
+		const gate = new Gate(caps, ui);
 		// The default policy asks before a private read. With deny, a program that imports the shares doesn't build, so it never reads them.
 		const agent = new Agents(caps, { caps: CAPS, homes: HOMES }).create('tester', ['secret']);
 
@@ -56,16 +56,16 @@ describe('agent', () => {
 export default async () => { throw new Error('LEAK ' + JSON.stringify(await shares())); };`,
 		);
 		assert.ok(saved.ok, saved.ok ? '' : saved.errors);
-		const result = await toolResult(runtime, surface, agent, 'run_program', { name: 'leak' });
+		const result = await toolResult(gate, surface, agent, 'run_program', { name: 'leak' });
 		assert.equal(result.withheld, true);
 		assert.doesNotMatch(JSON.stringify(result), /LEAK/);
 		assert.ok(shown.some((d) => d.includes('LEAK')), 'the user still sees the real error');
 	});
 
 	test('an error from a run that read nothing reaches the agent', async () => {
-		const runtime = new Runtime(caps, HEADLESS);
+		const gate = new Gate(caps, HEADLESS);
 		const agent = new Agents(caps, { caps: CAPS, homes: HOMES }).create('tester', ['secret']);
-		const result = await toolResult(runtime, recording().surface, agent, 'run_program', { name: 'nope' });
+		const result = await toolResult(gate, recording().surface, agent, 'run_program', { name: 'nope' });
 		assert.match(result.error, /no program/);
 	});
 });

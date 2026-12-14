@@ -143,8 +143,8 @@ See "Programs are Observables" below.
 
 ### Invokable
 
-What a sink consumes. The runtime resolves a name for a principal,
-`runtime.resolve(who, owner, name)`, and hands back a handle:
+What a sink consumes. The gate resolves a name for a principal,
+`gate.resolve(who, owner, name)`, and hands back a handle:
 
 ```ts
 type Invokable = {
@@ -154,11 +154,11 @@ type Invokable = {
 ```
 
 - A sink opens it without knowing whether it was given a capability or a
-  program. Three exist. `runtime.deliver` is the agent sink: it decides what
+  program. Three exist. `deliver(gate, agent, …)` is the agent sink: it decides what
   an agent's conversation receives from a run (output, done, an error, or
   one `withheld` result for every ending) and records what it now holds;
   `run_program` words its result, and a trigger's wake would call the same
-  method. `runtime.collect` gathers values for the user's `/run`. A view is
+  function. `collect(gate, …)` gathers values for the user's `/run`. A view is
   the third, in the surface.
 - `values` is an Observable, the host's one stream type. Subscribing starts
   the run and unsubscribing ends it, so a sink needs no signal of its own.
@@ -212,10 +212,11 @@ it with another source: the prompt names both, and "once" allows that run. The u
 directly, reads everything and is asked before a change. (Decided
 2026-12-14, closing finding 7.)
 
-**A conversation keeps what it read.** Taint used to belong to a run, so the
-runtime forgot what an agent's conversation already held. Now each agent has
-a context: the labels (`sensitive`, `untrusted`) and sources of every output
-it has read. A run withheld from it adds nothing. Every run the agent starts
+**A conversation keeps what it read.** Taint used to belong to a run, so
+what an agent's conversation already held was forgotten. Now each agent's
+conversation holds the labels (`sensitive`, `untrusted`) and sources of
+every output it has read, beside its messages; the agent carries it, and the
+gate asks the agent what it holds. A run withheld from it adds nothing. Every run the agent starts
 holds its context's labels as well as its own, for two flow rules:
 
 - Holding private data, any call to an `external` capability asks, with or

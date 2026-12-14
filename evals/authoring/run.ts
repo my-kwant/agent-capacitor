@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { parseArgs } from 'node:util';
 import { firstValueFrom, take, takeUntil, timer, toArray } from 'rxjs';
-import { Agents, DEFAULT_POLICY, Runtime, loadCaps, type RuntimeUi } from '@ajit/core';
+import { Agents, DEFAULT_POLICY, Gate, loadCaps, type GateUi } from '@ajit/core';
 import { converse, fixedClock, openaiModel, type Message, type Model, type Surface, type ViewSetup } from '@ajit/agents';
 import { scriptedModel } from '@ajit/server/demo';
 import { withRecording, type CallRecord } from './fixtures.ts';
@@ -107,14 +107,14 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 	const approvals: string[] = [];
 	const shown: NonNullable<Episode['shown']> = [];
 	// Changes are approved, so a task can check what was done; nothing here asks to read.
-	const ui: RuntimeUi = {
+	const ui: GateUi = {
 		ask: async (approval) => (approvals.push(approval.text), 'once'),
 		show: (title, value, readBy) => void shown.push({ title, value, ...(readBy ? { readBy } : {}) }),
 		say: () => { },
 		log: () => { },
 	};
 	const recorded = withRecording(evalCaps, calls);
-	const runtime = new Runtime(recorded, ui);
+	const gate = new Gate(recorded, ui);
 	const agent = new Agents(recorded, { caps: CAPS, homes: HOMES }).create(`agent${++agentIds}`, task.groups, { ...DEFAULT_POLICY, ...task.policy });
 
 	const replies: string[] = [];
@@ -158,7 +158,7 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 	};
 
 	try {
-		for (const text of task.messages) await converse(runtime, { ...surface, say: (who, line) => (who === 'system' && /failed:/.test(line) ? (crashed = line) : surface.say(who, line)) }, model, agent, text, { clock: FIXTURE_CLOCK, views: viewSetup });
+		for (const text of task.messages) await converse(gate, { ...surface, say: (who, line) => (who === 'system' && /failed:/.test(line) ? (crashed = line) : surface.say(who, line)) }, model, agent, text, { clock: FIXTURE_CLOCK, views: viewSetup });
 	} catch (err) {
 		crashed = err instanceof Error ? err.message : String(err);
 	}
