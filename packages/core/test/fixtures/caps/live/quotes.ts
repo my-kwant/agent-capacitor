@@ -7,18 +7,18 @@ const open = ((globalThis as { __quotesOpen?: { count: number } }).__quotesOpen 
 
 /** Polls with a wait that the signal cuts short: the abort ends it at once. */
 export default stream({
-  description: 'Prices every 10 ms, polled',
-  external: false,
-  output: z.object({ price: z.number() }),
-  run: async function* (_, { signal }) {
-    open.count++;
-    try {
-      for (let price = 100; ; price++) {
-        yield { price };
-        await wait(10, undefined, { signal });
-      }
-    } finally {
-      open.count--;
-    }
-  },
+	description: 'Prices every 10 ms, polled',
+	external: false,
+	output: z.object({ price: z.number() }),
+	run: async function* (_, { signal }) {
+		open.count++;
+		try {
+			for (let price = 100; ; price++) {
+				yield { price };
+				await wait(10, undefined, { signal });
+			}
+		} finally {
+			open.count--;
+		}
+	},
 });

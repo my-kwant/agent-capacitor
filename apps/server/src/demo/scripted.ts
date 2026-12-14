@@ -10,12 +10,12 @@ type Script = { match: RegExp; steps: Step[] };
 let toolCallCount = 0;
 
 function tool(name: string, args: unknown): Reply {
-  toolCallCount += 1;
-  return { content: null, tool_calls: [{ id: `call_${toolCallCount}`, name, arguments: JSON.stringify(args) }] };
+	toolCallCount += 1;
+	return { content: null, tool_calls: [{ id: `call_${toolCallCount}`, name, arguments: JSON.stringify(args) }] };
 }
 
 function say(content: string): Reply {
-  return { content };
+	return { content };
 }
 
 const DIGEST = `import braveWebSearch from 'caps/brave/web-search';
@@ -137,212 +137,212 @@ export default async function ({ symbol }: z.infer<typeof input>) {
 
 /** "+1.2%", "-0.4%". */
 function percent(value: number): string {
-  const sign = value > 0 ? '+' : '';
-  return `${sign}${value.toFixed(1)}%`;
+	const sign = value > 0 ? '+' : '';
+	return `${sign}${value.toFixed(1)}%`;
 }
 
 /** The error a tool result carries, if it failed. */
 function failure(result: any): string | undefined {
-  return result?.error ?? result?.errors;
+	return result?.error ?? result?.errors;
 }
 
 type MoverRow = { symbol: string; changePercent: number; headline: string; source: string };
 type ShareRow = { name: string; percent: number; freeGB: number };
 
 function answerDigest(result: any): Reply {
-  if (result.error) {
-    return say(`The digest failed: ${result.error}`);
-  }
-  if (result.withheld) {
-    return say("It's on your screen, but I'm not allowed to read it, so I can't point out catalysts.");
-  }
-  const rows = result.output.movers as MoverRow[];
-  const risingCount = rows.filter((row) => row.changePercent > 0).length;
-  const lines = rows.map((row) => {
-    return `  ${row.symbol.padEnd(6)} ${percent(row.changePercent).padStart(6)}  ${row.headline} (${row.source})`;
-  });
-  return say(
-    `${risingCount} of the ${rows.length} biggest movers are up this morning.\n` +
-      lines.join('\n') +
-      `\nThe largest move is ${rows[0]!.symbol}; its headline is the first catalyst to check.`,
-  );
+	if (result.error) {
+		return say(`The digest failed: ${result.error}`);
+	}
+	if (result.withheld) {
+		return say("It's on your screen, but I'm not allowed to read it, so I can't point out catalysts.");
+	}
+	const rows = result.output.movers as MoverRow[];
+	const risingCount = rows.filter((row) => row.changePercent > 0).length;
+	const lines = rows.map((row) => {
+		return `  ${row.symbol.padEnd(6)} ${percent(row.changePercent).padStart(6)}  ${row.headline} (${row.source})`;
+	});
+	return say(
+		`${risingCount} of the ${rows.length} biggest movers are up this morning.\n` +
+		lines.join('\n') +
+		`\nThe largest move is ${rows[0]!.symbol}; its headline is the first catalyst to check.`,
+	);
 }
 
 function answerQuote(result: any): Reply {
-  if (!result.output) {
-    return say(`That didn't work: ${result.error ?? 'withheld'}`);
-  }
-  const { symbol, price, changePercent } = result.output;
-  return say(`${symbol} is at ${price} (${percent(changePercent)} today).`);
+	if (!result.output) {
+		return say(`That didn't work: ${result.error ?? 'withheld'}`);
+	}
+	const { symbol, price, changePercent } = result.output;
+	return say(`${symbol} is at ${price} (${percent(changePercent)} today).`);
 }
 
 function answerShares(result: any): Reply {
-  if (result.error) {
-    return say(`That failed: ${result.error}`);
-  }
-  if (result.withheld) {
-    return say("Your NAS shares are on screen. I can't read them, so I can't say which needs attention.");
-  }
-  const [fullest, next] = result.output.shares as ShareRow[];
-  return say(`${fullest!.name} is ${fullest!.percent}% full, with ${fullest!.freeGB} GB left. ${next!.name} is next at ${next!.percent}%.`);
+	if (result.error) {
+		return say(`That failed: ${result.error}`);
+	}
+	if (result.withheld) {
+		return say("Your NAS shares are on screen. I can't read them, so I can't say which needs attention.");
+	}
+	const [fullest, next] = result.output.shares as ShareRow[];
+	return say(`${fullest!.name} is ${fullest!.percent}% full, with ${fullest!.freeGB} GB left. ${next!.name} is next at ${next!.percent}%.`);
 }
 
 /** The symbol the user picked when asked; the quote script runs with it. */
 let pendingSymbol = 'NVDA';
 
 const SCRIPTS: Script[] = [
-  {
-    match: /digest|catalyst|morning|market/i,
-    steps: [
-      () => tool('write_program', { name: 'digest', source: DIGEST }),
-      (result) => {
-        if (failure(result)) {
-          return say(`I couldn't write the program: ${failure(result)}`);
-        }
-        return tool('run_program', { name: 'digest' });
-      },
-      answerDigest,
-    ],
-  },
-  {
-    match: /quote|price/i,
-    steps: [
-      () => tool('ask', { question: 'Which symbol?', choices: ['NVDA', 'AAPL', 'MSFT', 'TSLA'] }),
-      () => tool('write_program', { name: 'quote', source: QUOTE }),
-      () => tool('run_program', { name: 'quote', input: { symbol: pendingSymbol } }),
-      answerQuote,
-    ],
-  },
-  {
-    match: /full|shares|space|storage|disk/i,
-    steps: [
-      () => tool('write_program', { name: 'shares', source: SHARES }),
-      () => tool('run_program', { name: 'shares' }),
-      answerShares,
-    ],
-  },
-  {
-    // Run directly: a program that only forwards one capability isn't worth writing.
-    match: /restart|reboot/i,
-    steps: [
-      () => tool('run_program', { name: 'caps/nas/restart' }),
-      (result) => {
-        if (result.error) {
-          return say(`Not restarted: ${result.error}`);
-        }
-        return say('The NAS restarted.');
-      },
-    ],
-  },
-  {
-    match: /show|going on|computer|monitor|watch|health/i,
-    steps: [
-      () => tool('write_program', { name: 'health', source: HEALTH }),
-      (result) => {
-        if (failure(result)) {
-          return say(`I couldn't write the program: ${failure(result)}`);
-        }
-        return tool('show_view', { program: 'health', title: 'computer and NAS', source: HEALTH_VIEW });
-      },
-      (result) => {
-        if (result.ok) {
-          return say("Here's a live view of both. I can't see the numbers myself.");
-        }
-        return say(`The view failed: ${failure(result)}`);
-      },
-    ],
-  },
+	{
+		match: /digest|catalyst|morning|market/i,
+		steps: [
+			() => tool('write_program', { name: 'digest', source: DIGEST }),
+			(result) => {
+				if (failure(result)) {
+					return say(`I couldn't write the program: ${failure(result)}`);
+				}
+				return tool('run_program', { name: 'digest' });
+			},
+			answerDigest,
+		],
+	},
+	{
+		match: /quote|price/i,
+		steps: [
+			() => tool('ask', { question: 'Which symbol?', choices: ['NVDA', 'AAPL', 'MSFT', 'TSLA'] }),
+			() => tool('write_program', { name: 'quote', source: QUOTE }),
+			() => tool('run_program', { name: 'quote', input: { symbol: pendingSymbol } }),
+			answerQuote,
+		],
+	},
+	{
+		match: /full|shares|space|storage|disk/i,
+		steps: [
+			() => tool('write_program', { name: 'shares', source: SHARES }),
+			() => tool('run_program', { name: 'shares' }),
+			answerShares,
+		],
+	},
+	{
+		// Run directly: a program that only forwards one capability isn't worth writing.
+		match: /restart|reboot/i,
+		steps: [
+			() => tool('run_program', { name: 'caps/nas/restart' }),
+			(result) => {
+				if (result.error) {
+					return say(`Not restarted: ${result.error}`);
+				}
+				return say('The NAS restarted.');
+			},
+		],
+	},
+	{
+		match: /show|going on|computer|monitor|watch|health/i,
+		steps: [
+			() => tool('write_program', { name: 'health', source: HEALTH }),
+			(result) => {
+				if (failure(result)) {
+					return say(`I couldn't write the program: ${failure(result)}`);
+				}
+				return tool('show_view', { program: 'health', title: 'computer and NAS', source: HEALTH_VIEW });
+			},
+			(result) => {
+				if (result.ok) {
+					return say("Here's a live view of both. I can't see the numbers myself.");
+				}
+				return say(`The view failed: ${failure(result)}`);
+			},
+		],
+	},
 ];
 
 const HELP_TEXT =
-  '(scripted demo) Try: "morning digest", "show me my computer and NAS", "how full are my shares?", "a quote", or "restart the NAS". Set AJIT_MODEL to use a real model.';
+	'(scripted demo) Try: "morning digest", "show me my computer and NAS", "how full are my shares?", "a quote", or "restart the NAS". Set AJIT_MODEL to use a real model.';
 
 /** Picks a script by the latest user message and plays it step by step. */
 export function scriptedModel(): Model {
-  const playing = new Map<string, { script: Script; nextStep: number }>();
-  return {
-    async complete(agent, messages: Message[]) {
-      await new Promise((resolve) => setTimeout(resolve, 350));
-      if (agent.name === ROUTER) {
-        return scriptedRoute(messages);
-      }
+	const playing = new Map<string, { script: Script; nextStep: number }>();
+	return {
+		async complete(agent, messages: Message[]) {
+			await new Promise((resolve) => setTimeout(resolve, 350));
+			if (agent.name === ROUTER) {
+				return scriptedRoute(messages);
+			}
 
-      const lastMessage = messages[messages.length - 1]!;
-      if (lastMessage.role === 'user') {
-        const script = SCRIPTS.find((candidate) => candidate.match.test(lastMessage.content));
-        if (!script) {
-          return say(HELP_TEXT);
-        }
-        playing.set(agent.name, { script, nextStep: 0 });
-      }
+			const lastMessage = messages[messages.length - 1]!;
+			if (lastMessage.role === 'user') {
+				const script = SCRIPTS.find((candidate) => candidate.match.test(lastMessage.content));
+				if (!script) {
+					return say(HELP_TEXT);
+				}
+				playing.set(agent.name, { script, nextStep: 0 });
+			}
 
-      const state = playing.get(agent.name);
-      if (!state) {
-        return say('…');
-      }
+			const state = playing.get(agent.name);
+			if (!state) {
+				return say('…');
+			}
 
-      let toolResult: any;
-      if (lastMessage.role === 'tool') {
-        toolResult = JSON.parse(lastMessage.content);
-      }
-      if (toolResult?.answer) {
-        pendingSymbol = toolResult.answer;
-      }
+			let toolResult: any;
+			if (lastMessage.role === 'tool') {
+				toolResult = JSON.parse(lastMessage.content);
+			}
+			if (toolResult?.answer) {
+				pendingSymbol = toolResult.answer;
+			}
 
-      const step = state.script.steps[state.nextStep];
-      state.nextStep += 1;
-      if (!step) {
-        return say('Done.');
-      }
-      return step(toolResult);
-    },
-  };
+			const step = state.script.steps[state.nextStep];
+			state.nextStep += 1;
+			if (!step) {
+				return say('Done.');
+			}
+			return step(toolResult);
+		},
+	};
 }
 
 const SYNONYMS: Record<string, string> = {
-  computer: 'machine',
-  load: 'load',
-  forecast: 'weather',
-  price: 'quote',
-  stock: 'stocks',
-  market: 'stocks',
-  headlines: 'news',
+	computer: 'machine',
+	load: 'load',
+	forecast: 'weather',
+	price: 'quote',
+	stock: 'stocks',
+	market: 'stocks',
+	headlines: 'news',
 };
 
 /** Words of four letters or more, lowercased. */
 function words(text: string): Set<string> {
-  return new Set(text.toLowerCase().match(/[a-z]{4,}/g) ?? []);
+	return new Set(text.toLowerCase().match(/[a-z]{4,}/g) ?? []);
 }
 
 /** Routes by shared words between the message and each agent's capabilities; a follow-up stays put. */
 function scriptedRoute(messages: Message[]): Reply {
-  const systemPrompt = messages[0]!.content ?? '';
-  const userMessage = messages[messages.length - 1]!.content ?? '';
-  const lastAgent = userMessage.match(/answered last: ([\w-]+)/)?.[1];
+	const systemPrompt = messages[0]!.content ?? '';
+	const userMessage = messages[messages.length - 1]!.content ?? '';
+	const lastAgent = userMessage.match(/answered last: ([\w-]+)/)?.[1];
 
-  // The router's note about who answered last is in parentheses on the first line.
-  const askedWords = words(userMessage.replace(/^\(.*\)\n/, ''));
-  for (const word of [...askedWords]) {
-    const synonym = SYNONYMS[word];
-    if (synonym) {
-      askedWords.add(synonym);
-    }
-  }
+	// The router's note about who answered last is in parentheses on the first line.
+	const askedWords = words(userMessage.replace(/^\(.*\)\n/, ''));
+	for (const word of [...askedWords]) {
+		const synonym = SYNONYMS[word];
+		if (synonym) {
+			askedWords.add(synonym);
+		}
+	}
 
-  let bestAgent = lastAgent ?? 'none';
-  let bestScore = 0;
-  for (const line of systemPrompt.split('\n')) {
-    const agentLine = line.match(/^- ([\w-]+): (.*)$/);
-    if (!agentLine) {
-      continue;
-    }
-    const [, agentName, capabilities] = agentLine;
-    const agentWords = words(`${agentName} ${capabilities}`);
-    const score = [...agentWords].filter((word) => askedWords.has(word)).length;
-    if (score > bestScore) {
-      bestAgent = agentName!;
-      bestScore = score;
-    }
-  }
-  return tool('route', { agent: bestAgent });
+	let bestAgent = lastAgent ?? 'none';
+	let bestScore = 0;
+	for (const line of systemPrompt.split('\n')) {
+		const agentLine = line.match(/^- ([\w-]+): (.*)$/);
+		if (!agentLine) {
+			continue;
+		}
+		const [, agentName, capabilities] = agentLine;
+		const agentWords = words(`${agentName} ${capabilities}`);
+		const score = [...agentWords].filter((word) => askedWords.has(word)).length;
+		if (score > bestScore) {
+			bestAgent = agentName!;
+			bestScore = score;
+		}
+	}
+	return tool('route', { agent: bestAgent });
 }

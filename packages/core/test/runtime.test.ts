@@ -7,10 +7,10 @@ import { DEFAULT_POLICY, ROOT, Runtime, bundleProgram, checkView, configure, loa
 
 /** The error a run failed with, or undefined if it didn't fail. */
 function failureOf(run: CollectResult): unknown {
-  if (run.ending.kind === 'failed') {
-    return run.ending.error;
-  }
-  return undefined;
+	if (run.ending.kind === 'failed') {
+		return run.ending.error;
+	}
+	return undefined;
 }
 
 // The guarantees the rest of a-jit relies on, checked through the real
@@ -27,388 +27,388 @@ let reply: { answer: (approval: Approval) => string; after: number };
 let prompts: Approval[];
 
 before(async () => {
-  configure({ caps: CAPS, homes: HOMES });
-  caps = await loadCaps(CAPS);
+	configure({ caps: CAPS, homes: HOMES });
+	caps = await loadCaps(CAPS);
 });
 after(() => rm(HOMES, { recursive: true, force: true }));
 
 beforeEach(() => {
-  prompts = [];
-  reply = { answer: () => 'once', after: 0 };
-  runtime = new Runtime(caps, {
-    ask: (approval) => {
-      prompts.push(approval);
-      return new Promise((resolve) => setTimeout(() => resolve(reply.answer(approval)), reply.after));
-    },
-    show: () => {},
-    say: () => {},
-    log: () => {},
-  });
-  agent = { name: 'tester', groups: ['secret', 'act', 'slow', 'out', 'live'], policy: { ...DEFAULT_POLICY } };
-  runtime.agents.set(agent.name, agent);
+	prompts = [];
+	reply = { answer: () => 'once', after: 0 };
+	runtime = new Runtime(caps, {
+		ask: (approval) => {
+			prompts.push(approval);
+			return new Promise((resolve) => setTimeout(() => resolve(reply.answer(approval)), reply.after));
+		},
+		show: () => { },
+		say: () => { },
+		log: () => { },
+	});
+	agent = { name: 'tester', groups: ['secret', 'act', 'slow', 'out', 'live'], policy: { ...DEFAULT_POLICY } };
+	runtime.agents.set(agent.name, agent);
 });
 
 /** Saves a program and fails the test if it doesn't typecheck. */
 async function program(name: string, source: string) {
-  const result = await saveProgram(agent.name, agent.groups, name, source);
-  assert.ok(result.ok, result.ok ? '' : result.errors);
+	const result = await saveProgram(agent.name, agent.groups, name, source);
+	assert.ok(result.ok, result.ok ? '' : result.errors);
 }
 
 describe('approvals', () => {
-  test('wait for the user, whatever the time limit', async () => {
-    reply.after = 600;
-    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'caps/act/restart', maxValues: 10, limit: 300 });
-    assert.equal(run.ending.kind, 'complete');
-    assert.deepEqual(run.values, [{ restarted: true }]);
-    assert.equal(prompts.length, 1);
-    assert.equal(prompts[0]!.voice, false, 'a change must need a key or a click');
-  });
+	test('wait for the user, whatever the time limit', async () => {
+		reply.after = 600;
+		const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'caps/act/restart', maxValues: 10, limit: 300 });
+		assert.equal(run.ending.kind, 'complete');
+		assert.deepEqual(run.values, [{ restarted: true }]);
+		assert.equal(prompts.length, 1);
+		assert.equal(prompts[0]!.voice, false, 'a change must need a key or a click');
+	});
 
-  test('a refusal stops the run and is recorded as safe to show', async () => {
-    reply.answer = () => 'no';
-    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'caps/act/restart' });
-    assert.ok(run.ending.kind === 'failed' && run.ending.error instanceof Error);
-    assert.equal(run.taint.declined.length, 1);
-    assert.match(run.taint.declined[0]!, /declined/);
-  });
+	test('a refusal stops the run and is recorded as safe to show', async () => {
+		reply.answer = () => 'no';
+		const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'caps/act/restart' });
+		assert.ok(run.ending.kind === 'failed' && run.ending.error instanceof Error);
+		assert.equal(run.taint.declined.length, 1);
+		assert.match(run.taint.declined[0]!, /declined/);
+	});
 
-  test('"always" changes the policy, so the next run does not ask', async () => {
-    reply.answer = () => 'always';
-    await runtime.collect({ who: agent.name, owner: agent.name, name: 'caps/act/restart' });
-    await runtime.collect({ who: agent.name, owner: agent.name, name: 'caps/act/restart' });
-    assert.equal(prompts.length, 1);
-    assert.equal(agent.policy.mutating, 'allow');
-  });
+	test('"always" changes the policy, so the next run does not ask', async () => {
+		reply.answer = () => 'always';
+		await runtime.collect({ who: agent.name, owner: agent.name, name: 'caps/act/restart' });
+		await runtime.collect({ who: agent.name, owner: agent.name, name: 'caps/act/restart' });
+		assert.equal(prompts.length, 1);
+		assert.equal(agent.policy.mutating, 'allow');
+	});
 });
 
 describe('taint', () => {
-  test('derived data keeps its origin', async () => {
-    await program(
-      'total',
-      `import { call } from 'a-jit';
+	test('derived data keeps its origin', async () => {
+		await program(
+			'total',
+			`import { call } from 'a-jit';
 import shares from 'caps/secret/shares';
 export default async () => (await call(shares)).shares.reduce((sum, s) => sum + s.usedGB, 0);`,
-    );
-    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'total' });
-    assert.deepEqual(run.values, [2742]);
-    assert.equal(run.taint.sensitive, true);
-    assert.equal(runtime.readable(agent.name, run.taint), false);
-  });
+		);
+		const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'total' });
+		assert.deepEqual(run.values, [2742]);
+		assert.equal(run.taint.sensitive, true);
+		assert.equal(runtime.readable(agent.name, run.taint), false);
+	});
 
-  test('an error from a tainted run carries the data, so it must not be readable', async () => {
-    await program(
-      'leak',
-      `import { call } from 'a-jit';
+	test('an error from a tainted run carries the data, so it must not be readable', async () => {
+		await program(
+			'leak',
+			`import { call } from 'a-jit';
 import shares from 'caps/secret/shares';
 export default async () => { throw new Error('LEAK ' + JSON.stringify(await call(shares))); };`,
-    );
-    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'leak' });
-    assert.match(String(failureOf(run)), /LEAK/);
-    assert.equal(runtime.readable(agent.name, run.taint), false);
-  });
+		);
+		const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'leak' });
+		assert.match(String(failureOf(run)), /LEAK/);
+		assert.equal(runtime.readable(agent.name, run.taint), false);
+	});
 
-  test('a run that read nothing is readable whatever the policy', async () => {
-    agent.policy.read = 'deny';
-    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'missing' });
-    assert.ok(run.ending.kind === 'failed' && run.ending.error instanceof Error);
-    assert.equal(runtime.readable(agent.name, run.taint), true);
-  });
+	test('a run that read nothing is readable whatever the policy', async () => {
+		agent.policy.read = 'deny';
+		const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'missing' });
+		assert.ok(run.ending.kind === 'failed' && run.ending.error instanceof Error);
+		assert.equal(runtime.readable(agent.name, run.taint), true);
+	});
 
-  test('private data going off the network always asks, and not by voice', async () => {
-    agent.policy.readSensitive = 'allow';
-    await program(
-      'send',
-      `import { call } from 'a-jit';
+	test('private data going off the network always asks, and not by voice', async () => {
+		agent.policy.readSensitive = 'allow';
+		await program(
+			'send',
+			`import { call } from 'a-jit';
 import shares from 'caps/secret/shares';
 import send from 'caps/out/send';
 export default async () => call(send, { text: JSON.stringify(await call(shares)) });`,
-    );
-    reply.answer = () => 'no';
-    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'send' });
-    assert.ok(run.ending.kind === 'failed' && run.ending.error instanceof Error);
-    assert.equal(prompts.length, 1);
-    assert.match(prompts[0]!.text, /leaves your network/);
-    assert.equal(prompts[0]!.voice, false);
-  });
+		);
+		reply.answer = () => 'no';
+		const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'send' });
+		assert.ok(run.ending.kind === 'failed' && run.ending.error instanceof Error);
+		assert.equal(prompts.length, 1);
+		assert.match(prompts[0]!.text, /leaves your network/);
+		assert.equal(prompts[0]!.voice, false);
+	});
 
-  test('a capability outside the agent\'s groups is refused', async () => {
-    agent.groups = ['act'];
-    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'caps/secret/shares' });
-    assert.match(String(failureOf(run)), /isn't available/);
-    assert.equal(run.taint.caps.size, 0);
-  });
+	test('a capability outside the agent\'s groups is refused', async () => {
+		agent.groups = ['act'];
+		const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'caps/secret/shares' });
+		assert.match(String(failureOf(run)), /isn't available/);
+		assert.equal(run.taint.caps.size, 0);
+	});
 });
 
 describe('imports', () => {
-  test('a program may import from its own home', async () => {
-    const home = join(HOMES, agent.name);
-    await mkdir(home, { recursive: true });
-    await writeFile(join(home, 'helper.ts'), 'export const two = 2;');
-    await program('uses-helper', `import { two } from './helper';\nexport default async () => two;`);
-    const run = await runtime.collect({ who: ROOT, owner: agent.name, name: 'uses-helper' });
-    assert.deepEqual(run.values, [2]);
-  });
+	test('a program may import from its own home', async () => {
+		const home = join(HOMES, agent.name);
+		await mkdir(home, { recursive: true });
+		await writeFile(join(home, 'helper.ts'), 'export const two = 2;');
+		await program('uses-helper', `import { two } from './helper';\nexport default async () => two;`);
+		const run = await runtime.collect({ who: ROOT, owner: agent.name, name: 'uses-helper' });
+		assert.deepEqual(run.values, [2]);
+	});
 
-  test('a program may not import outside its home', async () => {
-    const home = join(HOMES, agent.name);
-    await mkdir(home, { recursive: true });
-    await writeFile(join(home, 'escape.ts'), `import pkg from '../../../package.json';\nexport default async () => pkg;`);
-    await assert.rejects(bundleProgram(agent.name, 'escape', caps), /can import only/);
-  });
+	test('a program may not import outside its home', async () => {
+		const home = join(HOMES, agent.name);
+		await mkdir(home, { recursive: true });
+		await writeFile(join(home, 'escape.ts'), `import pkg from '../../../package.json';\nexport default async () => pkg;`);
+		await assert.rejects(bundleProgram(agent.name, 'escape', caps), /can import only/);
+	});
 });
 
 describe('time limits', () => {
-  test('a request that gives nothing in time is flagged, even if it ignores its signal', async () => {
-    const started = Date.now();
-    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'caps/slow/thing', maxValues: 10, limit: 300 });
-    assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
-    assert.equal(run.ending.kind, 'timed-out');
-    assert.deepEqual(run.values, []);
-  });
+	test('a request that gives nothing in time is flagged, even if it ignores its signal', async () => {
+		const started = Date.now();
+		const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'caps/slow/thing', maxValues: 10, limit: 300 });
+		assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
+		assert.equal(run.ending.kind, 'timed-out');
+		assert.deepEqual(run.values, []);
+	});
 
-  test('a long stream keeps flowing', async () => {
-    await program(
-      'ticks',
-      `import { sleep } from 'a-jit';
+	test('a long stream keeps flowing', async () => {
+		await program(
+			'ticks',
+			`import { sleep } from 'a-jit';
 export default async function* () { for (let i = 0; ; i++) { await sleep(1); yield i; } }`,
-    );
-    const run = await runtime.collect({ who: ROOT, owner: agent.name, name: 'ticks', maxValues: 500, limit: 10_000 });
-    assert.equal(run.ending.kind, 'complete');
-    assert.equal(run.values.length, 500);
-    assert.equal(run.values[499], 499);
-  });
+		);
+		const run = await runtime.collect({ who: ROOT, owner: agent.name, name: 'ticks', maxValues: 500, limit: 10_000 });
+		assert.equal(run.ending.kind, 'complete');
+		assert.equal(run.values.length, 500);
+		assert.equal(run.values[499], 499);
+	});
 });
 
 describe('plain functions', () => {
-  test('a request capability is an async function, still checked and tainted', async () => {
-    await program('count', `import shares from 'caps/secret/shares';\nexport default async function () { return (await shares()).shares.length; }`);
-    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'count' });
-    assert.equal(run.ending.kind, 'complete');
-    assert.deepEqual(run.values, [2]);
-    assert.equal(run.taint.sensitive, true);
-  });
+	test('a request capability is an async function, still checked and tainted', async () => {
+		await program('count', `import shares from 'caps/secret/shares';\nexport default async function () { return (await shares()).shares.length; }`);
+		const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'count' });
+		assert.equal(run.ending.kind, 'complete');
+		assert.deepEqual(run.values, [2]);
+		assert.equal(run.taint.sensitive, true);
+	});
 
-  test('a stream capability gives values to for await, and a generator program yields them', async () => {
-    await program('doubled', `import ticks from 'caps/live/ticks';\nexport default async function* () { for await (const t of ticks()) yield t.n * 2; }`);
-    const run = await runtime.collect({ who: ROOT, owner: agent.name, name: 'doubled', maxValues: 3 });
-    assert.deepEqual(run.values, [0, 2, 4]);
-  });
+	test('a stream capability gives values to for await, and a generator program yields them', async () => {
+		await program('doubled', `import ticks from 'caps/live/ticks';\nexport default async function* () { for await (const t of ticks()) yield t.n * 2; }`);
+		const run = await runtime.collect({ who: ROOT, owner: agent.name, name: 'doubled', maxValues: 3 });
+		assert.deepEqual(run.values, [0, 2, 4]);
+	});
 
-  test('a change called as a function still asks', async () => {
-    await program('restart', `import restart from 'caps/act/restart';\nexport default async function () { return restart(); }`);
-    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'restart' });
-    assert.deepEqual(run.values, [{ restarted: true }]);
-    assert.equal(prompts.length, 1);
-  });
+	test('a change called as a function still asks', async () => {
+		await program('restart', `import restart from 'caps/act/restart';\nexport default async function () { return restart(); }`);
+		const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'restart' });
+		assert.deepEqual(run.values, [{ restarted: true }]);
+		assert.equal(prompts.length, 1);
+	});
 
-  test('an exported input schema checks the input before the program runs', async () => {
-    await program(
-      'twice',
-      `import { z } from 'zod';\nexport const input = z.object({ n: z.number() });\nexport default async function ({ n }: z.infer<typeof input>) { return n * 2; }`,
-    );
-    assert.deepEqual((await runtime.collect({ who: ROOT, owner: agent.name, name: 'twice', input: { n: 4 } })).values, [8]);
-    assert.equal((await runtime.collect({ who: ROOT, owner: agent.name, name: 'twice', input: { n: 'four' } })).ending.kind, 'failed');
-  });
+	test('an exported input schema checks the input before the program runs', async () => {
+		await program(
+			'twice',
+			`import { z } from 'zod';\nexport const input = z.object({ n: z.number() });\nexport default async function ({ n }: z.infer<typeof input>) { return n * 2; }`,
+		);
+		assert.deepEqual((await runtime.collect({ who: ROOT, owner: agent.name, name: 'twice', input: { n: 4 } })).values, [8]);
+		assert.equal((await runtime.collect({ who: ROOT, owner: agent.name, name: 'twice', input: { n: 'four' } })).ending.kind, 'failed');
+	});
 
-  test('a capability\'s schemas stay on it for reuse', async () => {
-    await program('reuse', `import { z } from 'zod';\nimport shares from 'caps/secret/shares';\nconst List = z.array(shares.output);\nexport default async function (): Promise<z.infer<typeof List>> { return [await shares()]; }`);
-  });
+	test('a capability\'s schemas stay on it for reuse', async () => {
+		await program('reuse', `import { z } from 'zod';\nimport shares from 'caps/secret/shares';\nconst List = z.array(shares.output);\nexport default async function (): Promise<z.infer<typeof List>> { return [await shares()]; }`);
+	});
 
-  test('the typecheck catches a wrong field, and a wrong argument', async () => {
-    const field = await saveProgram(agent.name, agent.groups, 'bad-field', `import shares from 'caps/secret/shares';\nexport default async function () { return (await shares()).nope; }`);
-    assert.ok(!field.ok && /nope/.test(field.errors));
-    const arg = await saveProgram(agent.name, agent.groups, 'bad-arg', `import send from 'caps/out/send';\nexport default async function () { return send({ txt: 'x' }); }`);
-    assert.ok(!arg.ok && /txt/.test(arg.errors));
-  });
+	test('the typecheck catches a wrong field, and a wrong argument', async () => {
+		const field = await saveProgram(agent.name, agent.groups, 'bad-field', `import shares from 'caps/secret/shares';\nexport default async function () { return (await shares()).nope; }`);
+		assert.ok(!field.ok && /nope/.test(field.errors));
+		const arg = await saveProgram(agent.name, agent.groups, 'bad-arg', `import send from 'caps/out/send';\nexport default async function () { return send({ txt: 'x' }); }`);
+		assert.ok(!arg.ok && /txt/.test(arg.errors));
+	});
 
-  test('a view is checked against what a plain program returns', async () => {
-    await program('summary', `export default async function () { return { count: 3 }; }`);
-    assert.ok((await checkView(agent.name, agent.groups, 'summary', `export default function V({ latest }: ViewProps) { return <div>{latest?.count}</div>; }`)).ok);
-    const bad = await checkView(agent.name, agent.groups, 'summary', `export default function V({ latest }: ViewProps) { return <div>{latest?.total}</div>; }`);
-    assert.ok(!bad.ok && /total/.test(bad.errors));
-  });
+	test('a view is checked against what a plain program returns', async () => {
+		await program('summary', `export default async function () { return { count: 3 }; }`);
+		assert.ok((await checkView(agent.name, agent.groups, 'summary', `export default function V({ latest }: ViewProps) { return <div>{latest?.count}</div>; }`)).ok);
+		const bad = await checkView(agent.name, agent.groups, 'summary', `export default function V({ latest }: ViewProps) { return <div>{latest?.total}</div>; }`);
+		assert.ok(!bad.ok && /total/.test(bad.errors));
+	});
 
-  test('a view is checked as React, hooks included', async () => {
-    await program('items', `export default async function () { return { items: [1, 2, 3] }; }`);
-    const ok = await checkView(agent.name, agent.groups, 'items', `import { useState } from 'react';\nexport default function V({ latest }: ViewProps) { const [i, setI] = useState(0); return <div onClick={() => setI(i + 1)} style={{ height: 8 }}>{latest?.items[i]}</div>; }`);
-    assert.ok(ok.ok, ok.ok ? '' : ok.errors);
-  });
+	test('a view is checked as React, hooks included', async () => {
+		await program('items', `export default async function () { return { items: [1, 2, 3] }; }`);
+		const ok = await checkView(agent.name, agent.groups, 'items', `import { useState } from 'react';\nexport default function V({ latest }: ViewProps) { const [i, setI] = useState(0); return <div onClick={() => setI(i + 1)} style={{ height: 8 }}>{latest?.items[i]}</div>; }`);
+		assert.ok(ok.ok, ok.ok ? '' : ok.errors);
+	});
 
-  test('ViewProps takes a type argument, but fields are still checked against the real output', async () => {
-    await program('pair', `export default async function () { return { count: 3 }; }`);
-    const given = await checkView(agent.name, agent.groups, 'pair', `type Row = { count: number };\nexport default function V({ latest }: ViewProps<Row>) { return <div>{latest?.count}</div>; }`);
-    assert.ok(given.ok, given.ok ? '' : given.errors);
-    const wrong = await checkView(agent.name, agent.groups, 'pair', `type Row = { total: number };\nexport default function V({ latest }: ViewProps<Row>) { return <div>{latest?.total}</div>; }`);
-    assert.ok(!wrong.ok && /total/.test(wrong.errors));
-  });
+	test('ViewProps takes a type argument, but fields are still checked against the real output', async () => {
+		await program('pair', `export default async function () { return { count: 3 }; }`);
+		const given = await checkView(agent.name, agent.groups, 'pair', `type Row = { count: number };\nexport default function V({ latest }: ViewProps<Row>) { return <div>{latest?.count}</div>; }`);
+		assert.ok(given.ok, given.ok ? '' : given.errors);
+		const wrong = await checkView(agent.name, agent.groups, 'pair', `type Row = { total: number };\nexport default function V({ latest }: ViewProps<Row>) { return <div>{latest?.total}</div>; }`);
+		assert.ok(!wrong.ok && /total/.test(wrong.errors));
+	});
 
-  test('ViewProps imported from react is the same type', async () => {
-    await program('one', `export default async function () { return { count: 3 }; }`);
-    const ok = await checkView(agent.name, agent.groups, 'one', `import { useState, type ViewProps } from 'react';\nexport default function V({ latest }: ViewProps) { const [n] = useState(0); return <div>{n + (latest?.count ?? 0)}</div>; }`);
-    assert.ok(ok.ok, ok.ok ? '' : ok.errors);
-    const wrong = await checkView(agent.name, agent.groups, 'one', `import type { ViewProps } from 'react';\nexport default function V({ latest }: ViewProps) { return <div>{latest?.total}</div>; }`);
-    assert.ok(!wrong.ok && /total/.test(wrong.errors));
-  });
+	test('ViewProps imported from react is the same type', async () => {
+		await program('one', `export default async function () { return { count: 3 }; }`);
+		const ok = await checkView(agent.name, agent.groups, 'one', `import { useState, type ViewProps } from 'react';\nexport default function V({ latest }: ViewProps) { const [n] = useState(0); return <div>{n + (latest?.count ?? 0)}</div>; }`);
+		assert.ok(ok.ok, ok.ok ? '' : ok.errors);
+		const wrong = await checkView(agent.name, agent.groups, 'one', `import type { ViewProps } from 'react';\nexport default function V({ latest }: ViewProps) { return <div>{latest?.total}</div>; }`);
+		assert.ok(!wrong.ok && /total/.test(wrong.errors));
+	});
 
-  test('a program exporting its input schema checks, destructured as the prompt shows', async () => {
-    await program('sym', `import { z } from 'zod';\nexport const input = z.object({ symbols: z.array(z.string()) });\nexport default async function ({ symbols }: z.infer<typeof input>) { return symbols.length; }`);
-    assert.deepEqual((await runtime.collect({ who: ROOT, owner: agent.name, name: 'sym', input: { symbols: ['A', 'B'] } })).values, [2]);
-  });
+	test('a program exporting its input schema checks, destructured as the prompt shows', async () => {
+		await program('sym', `import { z } from 'zod';\nexport const input = z.object({ symbols: z.array(z.string()) });\nexport default async function ({ symbols }: z.infer<typeof input>) { return symbols.length; }`);
+		assert.deepEqual((await runtime.collect({ who: ROOT, owner: agent.name, name: 'sym', input: { symbols: ['A', 'B'] } })).values, [2]);
+	});
 
-  test('a run waits as long for a stream\'s first value as for one value, then samples it', async () => {
-    const limit = { one: 3000, many: 150 };
-    await program('slow-one', `import { sleep } from 'a-jit';\nexport default async function () { await sleep(400); return 1; }`);
-    await program('slow-many', `import { sleep } from 'a-jit';\nexport default async function* () { await sleep(400); yield 1; }`);
-    const one = await runtime.collect({ who: ROOT, owner: agent.name, name: 'slow-one', maxValues: 10, limit });
-    assert.deepEqual([one.values, one.ending.kind, one.limit], [[1], 'complete', 3000]);
-    // A first value later than the sampling window still arrives: a reduced stream gives its one value late.
-    const many = await runtime.collect({ who: ROOT, owner: agent.name, name: 'slow-many', maxValues: 10, limit });
-    assert.deepEqual([many.values, many.ending.kind], [[1], 'complete']);
+	test('a run waits as long for a stream\'s first value as for one value, then samples it', async () => {
+		const limit = { one: 3000, many: 150 };
+		await program('slow-one', `import { sleep } from 'a-jit';\nexport default async function () { await sleep(400); return 1; }`);
+		await program('slow-many', `import { sleep } from 'a-jit';\nexport default async function* () { await sleep(400); yield 1; }`);
+		const one = await runtime.collect({ who: ROOT, owner: agent.name, name: 'slow-one', maxValues: 10, limit });
+		assert.deepEqual([one.values, one.ending.kind, one.limit], [[1], 'complete', 3000]);
+		// A first value later than the sampling window still arrives: a reduced stream gives its one value late.
+		const many = await runtime.collect({ who: ROOT, owner: agent.name, name: 'slow-many', maxValues: 10, limit });
+		assert.deepEqual([many.values, many.ending.kind], [[1], 'complete']);
 
-    // A stream that keeps giving is cut off `many` after its first value.
-    const started = Date.now();
-    const ticks = await runtime.collect({ who: ROOT, owner: agent.name, name: 'caps/live/ticks', maxValues: 1000, limit });
-    assert.equal(ticks.ending.kind, 'timed-out');
-    assert.ok(ticks.values.length > 3 && Date.now() - started < 1000, `${ticks.values.length} values in ${Date.now() - started} ms`);
+		// A stream that keeps giving is cut off `many` after its first value.
+		const started = Date.now();
+		const ticks = await runtime.collect({ who: ROOT, owner: agent.name, name: 'caps/live/ticks', maxValues: 1000, limit });
+		assert.equal(ticks.ending.kind, 'timed-out');
+		assert.ok(ticks.values.length > 3 && Date.now() - started < 1000, `${ticks.values.length} values in ${Date.now() - started} ms`);
 
-    // With no value within `one`, it times out at `one`.
-    const late = await runtime.collect({ who: ROOT, owner: agent.name, name: 'slow-many', maxValues: 10, limit: { one: 200, many: 50 } });
-    assert.deepEqual([late.values, late.ending.kind, late.limit], [[], 'timed-out', 200]);
-  });
+		// With no value within `one`, it times out at `one`.
+		const late = await runtime.collect({ who: ROOT, owner: agent.name, name: 'slow-many', maxValues: 10, limit: { one: 200, many: 50 } });
+		assert.deepEqual([late.values, late.ending.kind, late.limit], [[], 'timed-out', 200]);
+	});
 
-  test('a run reports the schemas it declares, printed from the schemas', async () => {
-    await program('typed', `import { z } from 'zod';\nconst Row = z.object({ n: z.number() });\nexport const input = z.object({ rows: z.array(Row) });\nexport default async function ({ rows }: z.infer<typeof input>) { return rows.length; }`);
-    const run = await runtime.collect({ who: ROOT, owner: agent.name, name: 'typed', input: { rows: [{ n: 1 }] } });
-    assert.deepEqual(run.values, [1]);
-    assert.equal(run.schema, 'input: z.object({\n  rows: z.array(z.object({\n    n: z.number(),\n  })),\n})');
-    assert.match((await runtime.collect({ who: ROOT, owner: agent.name, name: 'caps/live/ticks', maxValues: 1 })).schema ?? '', /^output: z\.object/m);
-  });
+	test('a run reports the schemas it declares, printed from the schemas', async () => {
+		await program('typed', `import { z } from 'zod';\nconst Row = z.object({ n: z.number() });\nexport const input = z.object({ rows: z.array(Row) });\nexport default async function ({ rows }: z.infer<typeof input>) { return rows.length; }`);
+		const run = await runtime.collect({ who: ROOT, owner: agent.name, name: 'typed', input: { rows: [{ n: 1 }] } });
+		assert.deepEqual(run.values, [1]);
+		assert.equal(run.schema, 'input: z.object({\n  rows: z.array(z.object({\n    n: z.number(),\n  })),\n})');
+		assert.match((await runtime.collect({ who: ROOT, owner: agent.name, name: 'caps/live/ticks', maxValues: 1 })).schema ?? '', /^output: z\.object/m);
+	});
 
-  test('a view of a stream capability gets one value per item', async () => {
-    assert.ok((await checkView(agent.name, agent.groups, 'caps/live/ticks', `export default function V({ latest }: ViewProps) { return <div>{latest?.n}</div>; }`)).ok);
-  });
+	test('a view of a stream capability gets one value per item', async () => {
+		assert.ok((await checkView(agent.name, agent.groups, 'caps/live/ticks', `export default function V({ latest }: ViewProps) { return <div>{latest?.n}</div>; }`)).ok);
+	});
 });
 
 describe('shared runs', () => {
-  const ticks = (maxValues: number) =>
-    runtime.collect({ who: agent.name, owner: agent.name, name: 'caps/live/ticks', maxValues, limit: 5000 });
+	const ticks = (maxValues: number) =>
+		runtime.collect({ who: agent.name, owner: agent.name, name: 'caps/live/ticks', maxValues, limit: 5000 });
 
-  test('readers of the same stream share one run, and a late one starts from the latest value', async () => {
-    const first = ticks(10);
-    await new Promise((resolve) => setTimeout(resolve, 45));
-    assert.equal(runtime.shared.size, 1);
-    const second = await ticks(2);
-    const firstRun = await first;
-    // A run of its own would start at 0.
-    assert.ok((second.values[0] as { n: number }).n >= 2, JSON.stringify(second.values));
-    assert.equal(firstRun.values.length, 10);
-    assert.equal(runtime.shared.size, 0);
-  });
+	test('readers of the same stream share one run, and a late one starts from the latest value', async () => {
+		const first = ticks(10);
+		await new Promise((resolve) => setTimeout(resolve, 45));
+		assert.equal(runtime.shared.size, 1);
+		const second = await ticks(2);
+		const firstRun = await first;
+		// A run of its own would start at 0.
+		assert.ok((second.values[0] as { n: number }).n >= 2, JSON.stringify(second.values));
+		assert.equal(firstRun.values.length, 10);
+		assert.equal(runtime.shared.size, 0);
+	});
 
-  test('a stream read again after everyone left starts over', async () => {
-    await ticks(3);
-    const again = await ticks(1);
-    assert.deepEqual(again.values, [{ n: 0 }]);
-  });
+	test('a stream read again after everyone left starts over', async () => {
+		await ticks(3);
+		const again = await ticks(1);
+		assert.deepEqual(again.values, [{ n: 0 }]);
+	});
 
-  test('a change is never shared: asked for twice, it runs twice', async () => {
-    const restart = () => runtime.collect({ who: agent.name, owner: agent.name, name: 'caps/act/restart' });
-    const runs = await Promise.all([restart(), restart()]);
-    assert.deepEqual(runs.map((run) => run.values), [[{ restarted: true }], [{ restarted: true }]]);
-    assert.equal(prompts.length, 2);
-    assert.equal(runtime.shared.size, 0);
-  });
+	test('a change is never shared: asked for twice, it runs twice', async () => {
+		const restart = () => runtime.collect({ who: agent.name, owner: agent.name, name: 'caps/act/restart' });
+		const runs = await Promise.all([restart(), restart()]);
+		assert.deepEqual(runs.map((run) => run.values), [[{ restarted: true }], [{ restarted: true }]]);
+		assert.equal(prompts.length, 2);
+		assert.equal(runtime.shared.size, 0);
+	});
 
-  test('each reader of a shared run is checked and tainted on its own', async () => {
-    const outsider: Agent = { name: 'outsider', groups: [], policy: { ...DEFAULT_POLICY } };
-    runtime.agents.set(outsider.name, outsider);
-    const inside = ticks(5);
-    const outside = await runtime.collect({ who: outsider.name, owner: outsider.name, name: 'caps/live/ticks', maxValues: 1 });
-    const insideRun = await inside;
-    assert.equal(outside.ending.kind, 'failed');
-    assert.deepEqual(outside.values, []);
-    assert.ok(insideRun.taint.caps.has('live/ticks'));
-    assert.equal(outside.taint.caps.size, 0);
-  });
+	test('each reader of a shared run is checked and tainted on its own', async () => {
+		const outsider: Agent = { name: 'outsider', groups: [], policy: { ...DEFAULT_POLICY } };
+		runtime.agents.set(outsider.name, outsider);
+		const inside = ticks(5);
+		const outside = await runtime.collect({ who: outsider.name, owner: outsider.name, name: 'caps/live/ticks', maxValues: 1 });
+		const insideRun = await inside;
+		assert.equal(outside.ending.kind, 'failed');
+		assert.deepEqual(outside.values, []);
+		assert.ok(insideRun.taint.caps.has('live/ticks'));
+		assert.equal(outside.taint.caps.size, 0);
+	});
 });
 
 describe('inferred kinds', () => {
-  const counter = (name: string) => (globalThis as unknown as Record<string, { count: number } | undefined>)[name]?.count ?? 0;
-  const read = (name: string, maxValues: number) =>
-    runtime.collect({ who: agent.name, owner: agent.name, name: `caps/${name}`, maxValues, limit: 5000 });
-  /** Whether a run said it gives many values, as the time limit hears it. */
-  async function shapeOf(name: string): Promise<boolean | undefined> {
-    let many: boolean | undefined;
-    const controller = new AbortController();
-    const run = runtime.run({ who: ROOT, owner: agent.name, name, signal: controller.signal, taint: { caps: new Set(), sensitive: false, declined: [] }, onStart: (shape) => (many = shape.many) });
-    await run.next();
-    controller.abort();
-    await run.return(undefined);
-    return many;
-  }
+	const counter = (name: string) => (globalThis as unknown as Record<string, { count: number } | undefined>)[name]?.count ?? 0;
+	const read = (name: string, maxValues: number) =>
+		runtime.collect({ who: agent.name, owner: agent.name, name: `caps/${name}`, maxValues, limit: 5000 });
+	/** Whether a run said it gives many values, as the time limit hears it. */
+	async function shapeOf(name: string): Promise<boolean | undefined> {
+		let many: boolean | undefined;
+		const controller = new AbortController();
+		const run = runtime.run({ who: ROOT, owner: agent.name, name, signal: controller.signal, taint: { caps: new Set(), sensitive: false, declined: [] }, onStart: (shape) => (many = shape.many) });
+		await run.next();
+		controller.abort();
+		await run.return(undefined);
+		return many;
+	}
 
-  test('the loader reads one or many from gives', () => {
-    assert.equal(caps.get('secret/shares')!.many, false);
-    assert.equal(caps.get('live/ticks')!.many, true);
-    assert.equal(caps.get('live/quotes')!.many, true);
-    assert.equal(caps.get('live/alerts')!.many, true);
-    assert.equal(caps.get('live/mistaken')!.many, true);
-  });
+	test('the loader reads one or many from gives', () => {
+		assert.equal(caps.get('secret/shares')!.many, false);
+		assert.equal(caps.get('live/ticks')!.many, true);
+		assert.equal(caps.get('live/quotes')!.many, true);
+		assert.equal(caps.get('live/alerts')!.many, true);
+		assert.equal(caps.get('live/mistaken')!.many, true);
+	});
 
-  test('a polling run gives its values, and leaving ends it through its signal', async () => {
-    const run = await read('live/quotes', 3);
-    assert.deepEqual(run.values, [{ price: 100 }, { price: 101 }, { price: 102 }]);
-    assert.equal(run.ending.kind, 'complete');
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(counter('__quotesOpen'), 0);
-  });
+	test('a polling run gives its values, and leaving ends it through its signal', async () => {
+		const run = await read('live/quotes', 3);
+		assert.deepEqual(run.values, [{ price: 100 }, { price: 101 }, { price: 102 }]);
+		assert.equal(run.ending.kind, 'complete');
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		assert.equal(counter('__quotesOpen'), 0);
+	});
 
-  test('an event emitter read with on() gives its events, and leaving ends it', async () => {
-    const run = await read('live/alerts', 2);
-    assert.deepEqual(run.values, [{ level: 'info' }, { level: 'warn' }]);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(counter('__alertsOpen'), 0);
-  });
+	test('an event emitter read with on() gives its events, and leaving ends it', async () => {
+		const run = await read('live/alerts', 2);
+		assert.deepEqual(run.values, [{ level: 'info' }, { level: 'warn' }]);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		assert.equal(counter('__alertsOpen'), 0);
+	});
 
-  test('a run that rejects because its signal aborted has ended, not failed', async () => {
-    const controller = new AbortController();
-    const values = invoke(caps.get('live/alerts')!.invokable, undefined, controller.signal);
-    assert.deepEqual((await values.next()).value, { level: 'info' });
-    // Waiting inside on() for the next alert, which the abort rejects with an AbortError.
-    const waiting = values.next();
-    controller.abort();
-    assert.deepEqual(await waiting, { done: true, value: undefined });
-    assert.equal(counter('__alertsOpen'), 0);
+	test('a run that rejects because its signal aborted has ended, not failed', async () => {
+		const controller = new AbortController();
+		const values = invoke(caps.get('live/alerts')!.invokable, undefined, controller.signal);
+		assert.deepEqual((await values.next()).value, { level: 'info' });
+		// Waiting inside on() for the next alert, which the abort rejects with an AbortError.
+		const waiting = values.next();
+		controller.abort();
+		assert.deepEqual(await waiting, { done: true, value: undefined });
+		assert.equal(counter('__alertsOpen'), 0);
 
-    const timed = await runtime.collect({ who: agent.name, owner: agent.name, name: 'caps/live/quotes', maxValues: 1000, limit: { one: 1000, many: 60 } });
-    assert.equal(timed.ending.kind, 'timed-out');
-    assert.ok(timed.values.length > 1);
-  });
+		const timed = await runtime.collect({ who: agent.name, owner: agent.name, name: 'caps/live/quotes', maxValues: 1000, limit: { one: 1000, many: 60 } });
+		assert.equal(timed.ending.kind, 'timed-out');
+		assert.ok(timed.values.length > 1);
+	});
 
-  test('a run that returns the other kind than its gives says fails, saying why', async () => {
-    const run = await read('live/mistaken', 1);
-    assert.equal(run.ending.kind, 'failed');
-    assert.match(String(failureOf(run)), /gives is "many", so run must return an async iterable/);
-  });
+	test('a run that returns the other kind than its gives says fails, saying why', async () => {
+		const run = await read('live/mistaken', 1);
+		assert.equal(run.ending.kind, 'failed');
+		assert.match(String(failureOf(run)), /gives is "many", so run must return an async iterable/);
+	});
 
-  test('a program awaits a capability that gives one value and iterates one that gives many', async () => {
-    await program(
-      'both',
-      `import shares from 'caps/secret/shares';
+	test('a program awaits a capability that gives one value and iterates one that gives many', async () => {
+		await program(
+			'both',
+			`import shares from 'caps/secret/shares';
 import quotes from 'caps/live/quotes';
 export default async function* () {
   const { shares: list } = await shares();
   for await (const quote of quotes()) { yield list.length + quote.price; }
 }`,
-    );
-    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'both', maxValues: 2 });
-    assert.deepEqual(run.values, [102, 103]);
-  });
+		);
+		const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'both', maxValues: 2 });
+		assert.deepEqual(run.values, [102, 103]);
+	});
 
-  test('a capability call works as a Promise: then, catch and finally', async () => {
-    await program(
-      'chained',
-      `import shares from 'caps/secret/shares';
+	test('a capability call works as a Promise: then, catch and finally', async () => {
+		await program(
+			'chained',
+			`import shares from 'caps/secret/shares';
 import send from 'caps/out/send';
 export default async function () {
   let settled = false;
@@ -416,85 +416,85 @@ export default async function () {
   const refused = await send({ text: 'x' }).catch(() => 'refused');
   return { count, settled, refused };
 }`,
-    );
-    reply.answer = (approval) => (approval.text.includes('send') ? 'no' : 'once');
-    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'chained' });
-    assert.deepEqual(run.values, [{ count: 2, settled: true, refused: 'refused' }]);
-  });
+		);
+		reply.answer = (approval) => (approval.text.includes('send') ? 'no' : 'once');
+		const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'chained' });
+		assert.deepEqual(run.values, [{ count: 2, settled: true, refused: 'refused' }]);
+	});
 
-  test('awaiting a capability that gives many is a type error', async () => {
-    const result = await saveProgram(agent.name, agent.groups, 'wrong-await', `import quotes from 'caps/live/quotes';\nexport default async function () { return (await quotes()).price; }`);
-    assert.equal(result.ok, false);
-  });
+	test('awaiting a capability that gives many is a type error', async () => {
+		const result = await saveProgram(agent.name, agent.groups, 'wrong-await', `import quotes from 'caps/live/quotes';\nexport default async function () { return (await quotes()).price; }`);
+		assert.equal(result.ok, false);
+	});
 
-  test('a program made with capability() gives one value or many, as its gives says', async () => {
-    await program('one', `import { capability } from 'a-jit';\nimport { z } from 'zod';\nexport default capability({ description: 'seven', output: z.number(), gives: 'one', run: async () => 7 });`);
-    await program('many', `import { capability } from 'a-jit';\nimport { z } from 'zod';\nexport default capability({ description: 'one, two', output: z.number(), gives: 'many', run: async function* () { yield 1; yield 2; } });`);
-    assert.deepEqual((await runtime.collect({ who: ROOT, owner: agent.name, name: 'one' })).values, [7]);
-    assert.deepEqual((await runtime.collect({ who: ROOT, owner: agent.name, name: 'many', maxValues: 5 })).values, [1, 2]);
-    assert.equal(await shapeOf('one'), false);
-    assert.equal(await shapeOf('many'), true);
-  });
+	test('a program made with capability() gives one value or many, as its gives says', async () => {
+		await program('one', `import { capability } from 'a-jit';\nimport { z } from 'zod';\nexport default capability({ description: 'seven', output: z.number(), gives: 'one', run: async () => 7 });`);
+		await program('many', `import { capability } from 'a-jit';\nimport { z } from 'zod';\nexport default capability({ description: 'one, two', output: z.number(), gives: 'many', run: async function* () { yield 1; yield 2; } });`);
+		assert.deepEqual((await runtime.collect({ who: ROOT, owner: agent.name, name: 'one' })).values, [7]);
+		assert.deepEqual((await runtime.collect({ who: ROOT, owner: agent.name, name: 'many', maxValues: 5 })).values, [1, 2]);
+		assert.equal(await shapeOf('one'), false);
+		assert.equal(await shapeOf('many'), true);
+	});
 
-  test('a plain-function program that returns a capability call streams it', async () => {
-    await program('relay', `import quotes from 'caps/live/quotes';\nexport default () => quotes();`);
-    assert.equal(await shapeOf('relay'), true);
-    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'relay', maxValues: 2 });
-    assert.deepEqual(run.values, [{ price: 100 }, { price: 101 }]);
-  });
+	test('a plain-function program that returns a capability call streams it', async () => {
+		await program('relay', `import quotes from 'caps/live/quotes';\nexport default () => quotes();`);
+		assert.equal(await shapeOf('relay'), true);
+		const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'relay', maxValues: 2 });
+		assert.deepEqual(run.values, [{ price: 100 }, { price: 101 }]);
+	});
 });
 
 describe('RxJS programs', () => {
-  test('a program may return an Observable over capabilities', async () => {
-    runtime.programStyle = 'rxjs';
-    await program(
-      'merged',
-      `import { combineLatest, map, take } from 'rxjs';
+	test('a program may return an Observable over capabilities', async () => {
+		runtime.programStyle = 'rxjs';
+		await program(
+			'merged',
+			`import { combineLatest, map, take } from 'rxjs';
 import ticks from 'caps/live/ticks';
 import quotes from 'caps/live/quotes';
 export default () => combineLatest({ tick: ticks(), quote: quotes() }).pipe(map(({ tick, quote }) => tick.n + quote.price), take(3));`,
-    );
-    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'merged', maxValues: 5 });
-    assert.equal(run.ending.kind, 'complete', String(failureOf(run)));
-    assert.equal(run.values.length, 3);
-    assert.ok(run.values.every((value) => typeof value === 'number'));
-  });
+		);
+		const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'merged', maxValues: 5 });
+		assert.equal(run.ending.kind, 'complete', String(failureOf(run)));
+		assert.equal(run.values.length, 3);
+		assert.ok(run.values.every((value) => typeof value === 'number'));
+	});
 
-  test('time operators work: the sandbox has timers in RxJS mode', async () => {
-    runtime.programStyle = 'rxjs';
-    await program('counted', `import { interval, map, take } from 'rxjs';\nexport default () => interval(10).pipe(map((n) => n * 2), take(3));`);
-    const run = await runtime.collect({ who: ROOT, owner: agent.name, name: 'counted', maxValues: 5 });
-    assert.deepEqual(run.values, [0, 2, 4]);
-  });
+	test('time operators work: the sandbox has timers in RxJS mode', async () => {
+		runtime.programStyle = 'rxjs';
+		await program('counted', `import { interval, map, take } from 'rxjs';\nexport default () => interval(10).pipe(map((n) => n * 2), take(3));`);
+		const run = await runtime.collect({ who: ROOT, owner: agent.name, name: 'counted', maxValues: 5 });
+		assert.deepEqual(run.values, [0, 2, 4]);
+	});
 
-  test('a request capability is a promise RxJS reads as one value', async () => {
-    runtime.programStyle = 'rxjs';
-    await program('share-count', `import { from, map } from 'rxjs';\nimport shares from 'caps/secret/shares';\nexport default () => from(shares()).pipe(map((s) => s.shares.length));`);
-    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'share-count', maxValues: 5 });
-    assert.deepEqual(run.values, [2]);
-    assert.equal(run.taint.sensitive, true);
-  });
+	test('a request capability is a promise RxJS reads as one value', async () => {
+		runtime.programStyle = 'rxjs';
+		await program('share-count', `import { from, map } from 'rxjs';\nimport shares from 'caps/secret/shares';\nexport default () => from(shares()).pipe(map((s) => s.shares.length));`);
+		const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'share-count', maxValues: 5 });
+		assert.deepEqual(run.values, [2]);
+		assert.equal(run.taint.sensitive, true);
+	});
 
-  test('an Observable exported as it is runs, and a view of it is typed by what it emits', async () => {
-    runtime.programStyle = 'rxjs';
-    await program('bare', `import { from, map, take } from 'rxjs';\nimport ticks from 'caps/live/ticks';\nexport default from(ticks()).pipe(map((t) => ({ doubled: t.n * 2 })), take(2));`);
-    const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'bare', maxValues: 5 });
-    assert.deepEqual(run.values, [{ doubled: 0 }, { doubled: 2 }]);
-    const view = await checkView(agent.name, agent.groups, 'bare', `export default function View({ latest }: ViewProps) { return <div>{latest?.doubled}</div>; }`);
-    assert.ok(view.ok, view.ok ? '' : view.errors);
-  });
+	test('an Observable exported as it is runs, and a view of it is typed by what it emits', async () => {
+		runtime.programStyle = 'rxjs';
+		await program('bare', `import { from, map, take } from 'rxjs';\nimport ticks from 'caps/live/ticks';\nexport default from(ticks()).pipe(map((t) => ({ doubled: t.n * 2 })), take(2));`);
+		const run = await runtime.collect({ who: agent.name, owner: agent.name, name: 'bare', maxValues: 5 });
+		assert.deepEqual(run.values, [{ doubled: 0 }, { doubled: 2 }]);
+		const view = await checkView(agent.name, agent.groups, 'bare', `export default function View({ latest }: ViewProps) { return <div>{latest?.doubled}</div>; }`);
+		assert.ok(view.ok, view.ok ? '' : view.errors);
+	});
 
-  test('a view of a program returning an Observable is typed by what it emits', async () => {
-    await program('emits', `import { from, map } from 'rxjs';\nimport ticks from 'caps/live/ticks';\nexport default () => from(ticks()).pipe(map((t) => ({ doubled: t.n * 2 })));`);
-    const view = await checkView(agent.name, agent.groups, 'emits', `export default function View({ latest }: ViewProps) { return <div>{latest?.doubled}</div>; }`);
-    assert.ok(view.ok, view.ok ? '' : view.errors);
-  });
+	test('a view of a program returning an Observable is typed by what it emits', async () => {
+		await program('emits', `import { from, map } from 'rxjs';\nimport ticks from 'caps/live/ticks';\nexport default () => from(ticks()).pipe(map((t) => ({ doubled: t.n * 2 })));`);
+		const view = await checkView(agent.name, agent.groups, 'emits', `export default function View({ latest }: ViewProps) { return <div>{latest?.doubled}</div>; }`);
+		assert.ok(view.ok, view.ok ? '' : view.errors);
+	});
 
-  test('with generators, a program may not import RxJS', async () => {
-    runtime.programStyle = 'generators';
-    await program('rx-anyway', `import { of } from 'rxjs';\nexport default () => of(1);`);
-    const run = await runtime.collect({ who: ROOT, owner: agent.name, name: 'rx-anyway' });
-    assert.equal(run.ending.kind, 'failed');
-    assert.match(String(failureOf(run)), /can import only "a-jit", "zod", "caps/);
-  });
+	test('with generators, a program may not import RxJS', async () => {
+		runtime.programStyle = 'generators';
+		await program('rx-anyway', `import { of } from 'rxjs';\nexport default () => of(1);`);
+		const run = await runtime.collect({ who: ROOT, owner: agent.name, name: 'rx-anyway' });
+		assert.equal(run.ending.kind, 'failed');
+		assert.match(String(failureOf(run)), /can import only "a-jit", "zod", "caps/);
+	});
 });

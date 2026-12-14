@@ -1,0 +1,31 @@
+{
+	"hard_tabs": true,
+	"tab_size": 4,
+	"languages": {
+		"JavaScript": {
+			"prettier": {
+				"allowed": false
+			}
+		},
+		"TypeScript": {
+			"prettier": {
+				"allowed": false
+			}
+		},
+		"TSX": {
+			"prettier": {
+				"allowed": false
+			}
+		},
+		"HTML": {
+			"prettier": {
+				"allowed": false
+			}
+		},
+		"CSS": {
+			"prettier": {
+				"allowed": false
+			}
+		}
+	}
+}

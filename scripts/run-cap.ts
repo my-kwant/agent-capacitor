@@ -17,32 +17,32 @@ import { invoke, type Invokable } from '@ajit/core';
 
 const [name, limit = '10000'] = process.argv.slice(2);
 if (!name || !/^[a-z][\w-]*[./][a-z][\w-]*$/.test(name)) {
-  console.error('usage: npm run cap -- <group>/<name> [ms]');
-  process.exit(1);
+	console.error('usage: npm run cap -- <group>/<name> [ms]');
+	process.exit(1);
 }
 
 if (existsSync('.env')) {
-  loadEnvFile();
+	loadEnvFile();
 }
 
 const file = `${join(resolve('caps'), ...name.split(/[./]/))}.ts`;
 if (!existsSync(file)) {
-  console.error(`${name}: no ${file}`);
-  process.exit(1);
+	console.error(`${name}: no ${file}`);
+	process.exit(1);
 }
 const cap = (await import(pathToFileURL(file).href)).default as Invokable;
 
 const mockFile = file.replace(/\.ts$/, '.mock.ts');
 let mock: unknown;
 if (existsSync(mockFile)) {
-  mock = (await import(pathToFileURL(mockFile).href)).default;
+	mock = (await import(pathToFileURL(mockFile).href)).default;
 }
 let input: unknown = mock;
 if (typeof mock === 'function') {
-  input = await mock();
+	input = await mock();
 }
 if (cap.input && input === undefined) {
-  console.warn(`${name} takes input and has no ${mockFile}; trying it with none.`);
+	console.warn(`${name} takes input and has no ${mockFile}; trying it with none.`);
 }
 console.info(`${name} (${cap.type}) with`, input ?? '(no input)');
 
@@ -51,21 +51,21 @@ const timer = setTimeout(() => controller.abort(), Number(limit));
 const started = Date.now();
 let count = 0;
 try {
-  for await (const value of invoke(cap, input, controller.signal)) {
-    count += 1;
-    const elapsedSeconds = ((Date.now() - started) / 1000).toFixed(1);
-    console.log(`[${elapsedSeconds} s]`, JSON.stringify(value, null, 2));
-  }
+	for await (const value of invoke(cap, input, controller.signal)) {
+		count += 1;
+		const elapsedSeconds = ((Date.now() - started) / 1000).toFixed(1);
+		console.log(`[${elapsedSeconds} s]`, JSON.stringify(value, null, 2));
+	}
 } catch (error) {
-  if (!controller.signal.aborted) {
-    console.error(error instanceof Error ? error.message : error);
-    process.exitCode = 1;
-  }
+	if (!controller.signal.aborted) {
+		console.error(error instanceof Error ? error.message : error);
+		process.exitCode = 1;
+	}
 } finally {
-  clearTimeout(timer);
+	clearTimeout(timer);
 }
 if (controller.signal.aborted) {
-  console.info(`stopped after ${limit} ms, ${count} value(s)`);
+	console.info(`stopped after ${limit} ms, ${count} value(s)`);
 } else {
-  console.info(`done, ${count} value(s)`);
+	console.info(`done, ${count} value(s)`);
 }
