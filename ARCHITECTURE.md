@@ -65,7 +65,7 @@ Agents, `@ajit/agents` (`packages/agents/src/`):
 
 | File | Role |
 |---|---|
-| `agent.ts` | The system prompt (capabilities with copyable usage lines and zod source, and an "How to answer" order: direct runs, then `show_view`, then programs), the four tools, the conversation loop (`converse` reads the agent's messages and keeps what the turn added), and tool dispatch. It reaches the user through `Surface`: `say`, `note`, `busy`, `ask`, `startView`. `show_view` gives the surface a `ViewCall`: what the view calls is resolved by the gate for a principal with the agent's reach and rules, the view's own taint, and nowhere to keep an "always". Errors from runs the agent may not read go to the user only. `CallOptions` lets a side request set reasoning, a token cap and temperature. A run the agent may not read gives one `withheld()` result however it ended; the user sees the real ending. `run_program` calls `deliver` and only words the `Delivery` as a tool result. |
+| `agent.ts` | The system prompt (capabilities with copyable usage lines and zod source, and an "How to answer" order: direct runs, then `show_view`, then programs), the four tools, the conversation loop (`converse` reads the agent's messages and keeps what the turn added), and tool dispatch. It reaches the user through `Surface`: `say`, `note`, `busy`, `ask`, `startView`. `show_view` gives the surface a `ViewCall`: what the view calls is resolved by the gate for a principal with the agent's reach and rules, holding what the agent held when it wrote the view and what the view has read, and nowhere to keep an "always". Errors from runs the agent may not read go to the user only. `CallOptions` lets a side request set reasoning, a token cap and temperature. A run the agent may not read gives one `withheld()` result however it ended; the user sees the real ending. `run_program` calls `deliver` and only words the `Delivery` as a tool result. |
 | `clock.ts` | Puts the date, time and zone on each user message, since models don't know the date. Not in the system prompt, which stays byte-identical so it stays cached. `AJIT_TIME_ZONE` names the user's zone when the machine's differs; the authoring eval uses a fixed clock matching its dated fixtures. |
 | `router.ts` | Picks the agent for a message without `@`. Its prompt lists each agent and what it can do. It never sees data. |
 | `openai.ts` | An OpenAI-compatible client; passes `reasoning_effort`, `max_tokens`, `temperature` when asked. |
@@ -400,11 +400,6 @@ Still open:
 - A stream that calls a mutating or external capability in a loop prompts every
   time (design open question #2).
 - `Terminal`'s history grows without bound.
-- **A view's calls drop what its agent holds.** An agent that has read private
-  data can send it out through a view with no prompt, and after outside text a
-  view can make an allowed change unasked (`viewPrincipal` in
-  `agents/src/agent.ts`). Reproduced 2026-12-14, before interactive views were
-  committed.
 - **`/fresh` keeps programs.** Private data written into a program as a constant
   comes back with no label once the conversation starts over. Reproduced
   2026-12-14.

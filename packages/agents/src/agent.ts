@@ -1,4 +1,4 @@
-import { NOTHING_HELD, PROGRAM_NAME, deliver, newTaint, targetLabel, type Observable, type Agent, type Choice, type Gate, type Principal } from '@ajit/core';
+import { PROGRAM_NAME, deliver, newTaint, targetLabel, type Observable, type Agent, type Choice, type Gate, type Held, type Principal } from '@ajit/core';
 import { stamped, systemClock, type Clock } from './clock.ts';
 import { systemPrompt } from './prompt.ts';
 import { DEFAULT_VIEWS, compileView, viewImports, type ViewSetup } from './views.ts';
@@ -246,27 +246,25 @@ async function showView(gate: Gate, surface: Surface, agent: Agent, args: Record
   const title = String(args.title ?? program);
   const taint = newTaint();
   const { values } = source.open(input, { taint });
-  // What the view calls runs for the view: its agent's reach and rules, holding what the view has read so far.
-  const view = viewPrincipal(agent, title);
+  const view = viewPrincipal(agent, title, agent.conversation.holds);
   const call: ViewCall = (name, callInput) => gate.resolve(view, undefined, name).open(callInput, { taint }).values;
   const id = surface.startView(agent.name, title, compiled.html, values, call);
   return { ok: true, id };
 }
 
 /**
- * Who a view's calls are for. It reaches what its agent reaches and follows
- * its agent's rules. It holds nothing of its own: what the view has read is
- * the taint its calls are opened with, not what the agent's conversation
- * holds. It has nowhere to keep an "always", so one is never offered: a
- * script in the view could otherwise press the button from then on.
+ * Who a view's calls are for: its agent's reach and rules. The agent may have
+ * written anything it held into the view, so the view holds that too, besides
+ * what it reads itself (the taint its calls are opened with).
  */
-function viewPrincipal(agent: Agent, title: string): Principal {
+function viewPrincipal(agent: Agent, title: string, heldWhenWritten: Held): Principal {
   const shortTitle = title.replace(/\s+/g, ' ').trim().slice(0, 40);
   return {
     name: `${agent.name}'s view "${shortTitle}"`,
     reaches: (cap) => agent.reaches(cap),
     ruleFor: (subjectName, action) => agent.ruleFor(subjectName, action),
-    holds: NOTHING_HELD,
+    holds: heldWhenWritten,
+    // No "always": a script in the view could press the button from then on.
     rules: undefined,
   };
 }

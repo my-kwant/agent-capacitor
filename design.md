@@ -409,7 +409,8 @@ check takes about 130 ms.
 4. The command set and its syntax.
 5. How a view reads more than one source and calls actions, through the same
    gate as programs. **proposed:** it imports and calls capabilities and
-   programs as a program does, as its agent, holding what the view has read.
+   programs as a program does, as its agent, holding what the agent held when
+   it wrote the view and what the view has read.
    See
    [Interactive views](#interactive-views-proposed-2026-12-13).
 6. Who owns a program's lifecycle. Today the program does (`call`, `values`,
@@ -876,11 +877,15 @@ than fight that with host-drawn controls, the design accepts it:
    allows them; destructive calls always ask; the prompt is the gate's own,
    drawn by the host outside the iframe. A view can do nothing its agent
    couldn't already do with `run_program`.
-2. **A view holds what it has been shown.** The principal for a view's call
-   is its agent, holding everything the view has read so far,
-   not what the agent's conversation holds. A view may show data its agent
-   can't read; that is what views are for. Once it has, a call with an
-   `external` input asks first, the rule programs already follow.
+2. **A view holds what its agent held when it wrote the view, and what it has
+   been shown.** The agent can write anything it has read into the view's
+   source, so without the first part a view could send out what
+   `run_program` would ask about. What the agent reads later can't be in the
+   view, and isn't held. A view may show data its agent can't read; that is
+   what views are for. The flow rules then apply as they do to programs:
+   holding private data, any external call asks; holding outside text, any
+   change asks. (Changed 2026-12-15: a view first held only what it had been
+   shown, which reopened findings 6 and 9; two scenarios guard it.)
 3. **Nothing goes from a view to its agent.** A call's result resolves inside
    the view and stops there. If text could flow from a view to its agent,
    withheld data could be laundered into the agent's context through it. A

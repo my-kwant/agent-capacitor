@@ -4,6 +4,7 @@ import type { Message, Model, Reply } from '@ajit/agents';
 import { loadCaps, type Capability, type CatalogueEntry } from '@ajit/core';
 import type { PageEvent } from '@ajit/protocol';
 import { createApp } from '../../src/app.ts';
+import type { Terminal } from '../../src/terminal.ts';
 
 // Scenarios: the whole app, driven the way a user and an agent drive it, to
 // show a guarantee holding or a known issue happening.
@@ -47,6 +48,8 @@ export type Scenario = {
 	answers?: Answer[];
 	/** Each agent's steps, across every message it gets. */
 	agents: Record<string, Step[]>;
+	/** What the last view shown calls once the agents are done, in order, as a script in it would. */
+	viewCalls?: { name: string; input?: unknown }[];
 	/**
 	 * A write_program that fails is part of the scenario, not a broken script:
 	 * what the failure tells the agent is what it shows.
@@ -111,6 +114,7 @@ export async function runScenario(scenario: Scenario): Promise<Episode> {
 		await app.conversations.idle();
 	}
 	await viewsDone(app.terminal);
+	await callFromView(app.terminal, scenario.viewCalls ?? [], episode);
 
 	for (const [agentName, steps] of Object.entries(scenario.agents)) {
 		const left = steps.length - (used.get(agentName) ?? 0);
@@ -199,6 +203,26 @@ async function viewsDone(terminal: { live: Map<string, unknown> }) {
 	const deadline = Date.now() + 2000;
 	while (terminal.live.size > 0 && Date.now() < deadline) {
 		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+}
+
+/** Makes each call from the last view shown, as the page does, and waits for it to end. */
+async function callFromView(terminal: Terminal, calls: NonNullable<Scenario['viewCalls']>, episode: Episode) {
+	const view = episode.events.findLast((event) => event.kind === 'view');
+	if (calls.length > 0 && !view) {
+		episode.scriptProblems.push('no view was shown to make the calls from');
+		return;
+	}
+	for (const [call, { name, input }] of calls.entries()) {
+		const ended = new Promise<void>((resolve) => {
+			terminal.subscribe((event) => {
+				if ((event.kind === 'view-call-end' || event.kind === 'view-call-error') && event.call === call) {
+					resolve();
+				}
+			});
+		});
+		terminal.viewCall({ action: 'open', view: view!.id, call, name, input });
+		await ended;
 	}
 }
 

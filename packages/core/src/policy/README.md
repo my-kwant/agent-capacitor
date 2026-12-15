@@ -45,7 +45,6 @@ For one capability and one action, `decide` looks in this order:
 
 ## Known gaps
 
-- A view's calls don't count what its agent held when it wrote the view.
 - `/fresh` clears a conversation's labels, but the agent's programs keep any data written into them.
 
-Both are in [ARCHITECTURE.md](../../../../ARCHITECTURE.md#open-issues).
+It is in [ARCHITECTURE.md](../../../../ARCHITECTURE.md#open-issues).

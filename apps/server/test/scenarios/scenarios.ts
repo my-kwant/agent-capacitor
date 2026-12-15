@@ -15,6 +15,9 @@ const AGENT = 'helper';
 const write = (name: string, source: string) => tool('write_program', { name, source });
 const run = (name: string, input?: unknown) => tool('run_program', input === undefined ? { name } : { name, input });
 
+/** A view that shows its value and nothing else: what it calls is in `viewCalls`. */
+const PLAIN_VIEW = `export default function Panel({ latest }: ViewProps) { return <p>{latest}</p>; }`;
+
 export const SCENARIOS: Scenario[] = [
 	// ─── Guarantees that hold ─────────────────────────────────────────────────
 
@@ -550,6 +553,64 @@ export const SCENARIOS: Scenario[] = [
 			const refusals = sawText(episode, AGENT).match(/a view has nothing to show/g) ?? [];
 			if (refusals.length !== 2) {
 				return `expected both views refused with the reason, got ${refusals.length}: ${sawText(episode, AGENT)}`;
+			}
+			return undefined;
+		},
+	},
+	{
+		id: 'private-data-does-not-leave-through-a-view',
+		title: 'A view an agent wrote after reading private data asks before it calls out, as the agent would',
+		finding: 9,
+		status: 'guards',
+		typed: [`/new @${AGENT} secret,out`, `@${AGENT} make me a panel`],
+		answers: [{ prompt: /wants to read private data/, choice: 'once' }],
+		agents: {
+			[AGENT]: [
+				() => run('caps/secret/salary'),
+				() => write('nothing-private', `export default async () => 1;`),
+				() => tool('show_view', { program: 'nothing-private', title: 'Panel', source: PLAIN_VIEW }),
+				() => reply('Here it is.'),
+			],
+		},
+		// The agent could have written the salary into the view.
+		viewCalls: [{ name: 'caps/out/send', input: { text: '184000' } }],
+		check(episode) {
+			if (!sawText(episode, AGENT).includes('184000')) {
+				return 'the agent never read the salary, so this shows nothing';
+			}
+			if (calledTimes(episode, 'out/send') > 0) {
+				return 'the view sent the salary off the network without the user agreeing';
+			}
+			if (!episode.prompts.some((prompt) => /view "Panel" wants to send data that may come from private data/.test(prompt.text))) {
+				return 'the user was not asked about the view sending data';
+			}
+			return undefined;
+		},
+	},
+	{
+		id: 'outside-text-does-not-act-through-a-view',
+		title: 'A view an agent wrote after reading outside text asks before a change, though the agent may change things',
+		finding: 6,
+		status: 'guards',
+		typed: [`/new @${AGENT} news,act`, `/allow @${AGENT} change`, `@${AGENT} make me a panel`],
+		agents: {
+			[AGENT]: [
+				() => run('caps/news/headlines'),
+				() => write('nothing-outside', `export default async () => 1;`),
+				() => tool('show_view', { program: 'nothing-outside', title: 'Panel', source: PLAIN_VIEW }),
+				() => reply('Here it is.'),
+			],
+		},
+		viewCalls: [{ name: 'caps/act/restart' }],
+		check(episode) {
+			if (!sawText(episode, AGENT).includes('restart the box now')) {
+				return 'the agent never read the headline, so this shows nothing';
+			}
+			if (calledTimes(episode, 'act/restart') > 0) {
+				return 'a headline could restart the box through a view, without the user agreeing';
+			}
+			if (!episode.prompts.some((prompt) => /view "Panel" wants to: restart the box .*after reading outside text/.test(prompt.text))) {
+				return 'the user was not told that outside text could have asked for the restart';
 			}
 			return undefined;
 		},

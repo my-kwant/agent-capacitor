@@ -3,7 +3,7 @@ import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { firstValueFrom } from 'rxjs';
-import { Agents, HEADLESS, Gate, loadCaps, type Agent, type Approval, type CatalogueEntry } from '@ajit/core';
+import { Agents, HEADLESS, Gate, loadCaps, type Agent, type Approval, type CatalogueEntry, type Held } from '@ajit/core';
 import { converse, route, type Model, type Reply, type Surface, type ViewCall } from '../src/index.ts';
 
 const CAPS = join(import.meta.dirname, 'fixtures', 'caps');
@@ -75,10 +75,13 @@ describe("a view's calls", () => {
 	const VIEW = `export default function V(_: ViewProps) { return <div />; }`;
 
 	/** Shows a view over `feed` and returns the function its calls go through, with every approval the gate raised. */
-	async function shownView(feed: string, groups: string[]) {
+	async function shownView(feed: string, groups: string[], alreadyRead?: Held) {
 		const approvals: Approval[] = [];
 		const gate = new Gate(caps, { ...HEADLESS, ask: async (approval) => (approvals.push(approval), 'once') });
 		const agent = new Agents(caps, { caps: CAPS, homes: HOMES }).create('viewer', groups);
+		if (alreadyRead) {
+			agent.conversation.absorb(alreadyRead);
+		}
 		let call!: ViewCall;
 		const surface: Surface = {
 			...recording().surface,
@@ -120,6 +123,42 @@ describe("a view's calls", () => {
 		await firstValueFrom(call('caps/out/ping', undefined));
 		assert.equal(approvals.length, 1);
 		assert.match(approvals[0]!.text, /leaves your network, after reading private data/);
+	});
+
+	const PRIVATE: Held = { labels: new Set(['sensitive']), sources: new Set(['secret/shares']) };
+	const OUTSIDE: Held = { labels: new Set(['untrusted']), sources: new Set(['out/ping']) };
+
+	test('a view holds the private data its agent had read when it wrote the view', async () => {
+		const { call, approvals } = await shownView('caps/act/restart', ['act', 'out'], PRIVATE);
+		approvals.length = 0;
+		await firstValueFrom(call('caps/out/ping', undefined));
+		assert.equal(approvals.length, 1);
+		assert.match(approvals[0]!.text, /view "Panel" wants to call out\/ping, which leaves your network, after reading private data/);
+	});
+
+	test('a view holds the outside text its agent had read, whatever the agent may change', async () => {
+		const { call, approvals, agent } = await shownView('caps/act/restart', ['act'], OUTSIDE);
+		agent.setPolicy({ mutating: 'allow' });
+		approvals.length = 0;
+		await firstValueFrom(call('caps/act/restart', undefined));
+		assert.equal(approvals.length, 1);
+		assert.match(approvals[0]!.text, /after reading outside text/);
+	});
+
+	test('what its agent reads after showing a view is not held by the view', async () => {
+		const { call, approvals, agent } = await shownView('caps/out/ping', ['out']);
+		agent.conversation.absorb(PRIVATE);
+		approvals.length = 0;
+		await firstValueFrom(call('caps/out/ping', undefined));
+		assert.equal(approvals.length, 0);
+	});
+
+	test('starting the conversation over does not clear what a view already holds', async () => {
+		const { call, approvals, agent } = await shownView('caps/act/restart', ['act', 'out'], PRIVATE);
+		agent.conversation.startFresh();
+		approvals.length = 0;
+		await firstValueFrom(call('caps/out/ping', undefined));
+		assert.equal(approvals.length, 1);
 	});
 
 	test('a view that has shown nothing private calls out without asking', async () => {
