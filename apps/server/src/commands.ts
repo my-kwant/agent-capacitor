@@ -1,4 +1,4 @@
-import { CAPS_PREFIX, PROGRAM_NAME, USER, collect, parseCapabilityRef, withoutCapsPrefix, type Action, type Agent, type Agents, type Rule, type Gate } from '@ajit/core';
+import { CAPS_PREFIX, NO_RECORD, PROGRAM_NAME, USER, collect, parseCapabilityRef, withoutCapsPrefix, type Action, type Agent, type Agents, type Rule, type Gate } from '@ajit/core';
 import { KIND } from '@ajit/agents';
 import type { Conversations } from './conversations.ts';
 import { RESERVED_NAMES, type Terminal } from './terminal.ts';
@@ -18,7 +18,8 @@ Commands start with "/":
   /new @<agent> <group,group>     make an agent that can use those capability groups
   /agents                         agents, their rules, and rules set for single capabilities
   /fresh @<agent>                 start its conversation over: it forgets what it read, so
-                                  private data or outside text no longer makes its calls ask
+                                  private data or outside text no longer makes its calls ask.
+                                  Programs it wrote from them still do
   /allow, /ask, /deny @<agent> <read|change|send> [sensitive | caps/<group>/<name>]
                                   the agent's rule for reads, sensitive reads (read sensitive),
                                   changes, or sending private data off your network.
@@ -285,7 +286,7 @@ export class Shell {
 		if (held.size === 0) {
 			return '';
 		}
-		const sources = [...held].sort().map((source) => `${CAPS_PREFIX}${source}`);
+		const sources = [...held].sort().map((source) => (source === NO_RECORD ? source : `${CAPS_PREFIX}${source}`));
 		return `. Its conversation still holds what it read from ${sources.join(', ')}: /fresh @${agent.name} starts it over.`;
 	}
 

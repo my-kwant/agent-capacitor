@@ -400,12 +400,13 @@ Still open:
 - A stream that calls a mutating or external capability in a loop prompts every
   time (design open question #2).
 - `Terminal`'s history grows without bound.
-- **`/fresh` keeps programs.** Private data written into a program as a constant
-  comes back with no label once the conversation starts over. Reproduced
-  2026-12-14.
 - **Two views of one source, checked together, share a working file**, so one
   gets the other's verdict (`programs/view-check.ts`). Reproduced
   2026-12-14.
+- **Stored data loses its labels.** Private data an agent saves to a local
+  capability comes back with only the labels that capability's developer gave it.
+  One option: ask before private data goes into any change, unless its output is
+  marked `sensitive`. Not decided; it would prompt more.
 - Conversations are never trimmed, and a tool result can be any size.
 - `external` implies `untrusted`, so reading even a forecast makes every later
   change ask until `/fresh`.

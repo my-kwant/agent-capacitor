@@ -1,8 +1,8 @@
 import { CapabilityRules } from './capability-rules.ts';
 import { DEFAULT_POLICY, decide, judgedWithin, subjectOf, type Policy } from '../policy/decide.ts';
 import type { Principal } from '../policy/principal.ts';
-import type { Action, Rule } from '../policy/rule.ts';
-import { NOTHING_HELD, merged, type Held } from '../policy/taint.ts';
+import { strictest, type Action, type Rule } from '../policy/rule.ts';
+import { NOTHING_HELD, NO_RECORD, holdsAll, merged, type Held } from '../policy/taint.ts';
 import { Programs } from '../programs/programs.ts';
 import type { Dirs } from '../programs/workspace.ts';
 import type { CatalogueEntry } from '../capability/catalogue.ts';
@@ -64,7 +64,7 @@ class Agent implements Principal {
 	) {
 		this.conversation = new Conversation(shared.store, record.name);
 		this.rules = new CapabilityRules(shared.store.overrides, record.name);
-		this.programs = new Programs(shared.dirs, shared.store.programs, shared.caps, this);
+		this.programs = new Programs(shared.dirs, shared.store, shared.caps, this);
 	}
 
 	get name(): string {
@@ -101,9 +101,23 @@ class Agent implements Principal {
 		return this.conversation.holds;
 	}
 
+	takeIn(held: Held): boolean {
+		if (holdsAll(this.holds, held)) {
+			return true;
+		}
+		if (strictest(this.readRules(held).map(({ rule }) => rule)) !== 'allow') {
+			return false;
+		}
+		this.conversation.absorb(held);
+		return true;
+	}
+
 	/** Each source in `held`, with its rule for reading it there. One the catalogue doesn't have is denied. */
 	readRules(held: Held): { source: string; rule: Rule }[] {
 		return [...held.sources].map((source) => {
+			if (source === NO_RECORD) {
+				return { source, rule: this.record.policy.readSensitive };
+			}
 			const subject = subjectOf(this.shared.caps, source);
 			if (!subject) {
 				return { source, rule: 'deny' as const };

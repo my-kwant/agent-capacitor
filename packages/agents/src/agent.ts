@@ -246,6 +246,7 @@ async function showView(gate: Gate, surface: Surface, agent: Agent, args: Record
   const title = String(args.title ?? program);
   const taint = newTaint();
   const { values } = source.open(input, { taint });
+  // Taken after the check, which adds what the view's program carries.
   const view = viewPrincipal(agent, title, agent.conversation.holds);
   const call: ViewCall = (name, callInput) => gate.resolve(view, undefined, name).open(callInput, { taint }).values;
   const id = surface.startView(agent.name, title, compiled.html, values, call);
@@ -326,7 +327,7 @@ function withheldResult(schema: string | undefined, instead: string[]) {
   const result: Record<string, unknown> = {
     withheld: true,
     reason: 'It read data you may not read. The user saw how it ended: its output, or its error.',
-    schema: schema || 'It declares no schemas: its output is whatever your code returns.',
+    schema: schema || 'None to show: its output is whatever your code returns.',
     next: 'You cannot read this. To combine or reshape it anyway, write a program; to present it, use show_view.',
   };
   if (instead.length > 0) {

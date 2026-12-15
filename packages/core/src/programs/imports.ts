@@ -51,6 +51,11 @@ function isProgramInHome(path: string, home: string): boolean {
 	return dirname(withoutExtension) === home && PROGRAM_NAME.test(basename(withoutExtension));
 }
 
+/** The names of the programs in `home` among `files`. */
+export function programsAmong(files: readonly string[], home: string): string[] {
+	return files.filter((file) => isProgramInHome(file, home)).map((file) => basename(file, '.ts'));
+}
+
 /** Every import in `source`, by matching text. One in a comment or string counts: missing one is worse. */
 export function importSpecifiers(source: string): string[] {
 	const withoutComments = source.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ');

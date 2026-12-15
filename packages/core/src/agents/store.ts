@@ -22,7 +22,7 @@ export type AgentRecord = { name: string; groups: string[]; policy: Policy };
 /** Subject name → action → rule. */
 export type SubjectRules = Record<string, Partial<Record<Action, Rule>>>;
 
-/** Keyed by agent name, except `programs`. */
+/** Keyed by agent name, except the last two: "<agent>/<program>". */
 export interface Store {
 	agents: Table<AgentRecord>;
 	/** Each agent's rules for single capabilities. */
@@ -31,8 +31,10 @@ export interface Store {
 	contexts: Table<Held>;
 	/** Each agent's messages with its model. */
 	conversations: Table<unknown[]>;
-	/** What each program's last save found, keyed "<agent>/<name>". */
+	/** What each program's last save found. */
 	programs: Table<ProgramRecord>;
+	/** What the agent held when it wrote each program. */
+	authored: Table<Held>;
 }
 
 /** A store that lasts as long as the process. */
@@ -43,5 +45,6 @@ export function memoryStore(): Store {
 		contexts: new Map(),
 		conversations: new Map(),
 		programs: new Map(),
+		authored: new Map(),
 	};
 }

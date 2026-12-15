@@ -234,7 +234,8 @@ the agent, never allowed outright.
 is a sink too: when it runs off the machine (`AJIT_MODEL_LOCATION`, external
 by default for a real model), the prompt to read private data says so. Stored
 state still launders labels: a value written to a local capability comes back
-clean. (Decided 2026-12-14.)
+clean. (Decided 2026-12-14.) A saved program doesn't: it keeps what its agent
+held when writing it, also after `/fresh`. (Added 2026-12-15.)
 
 - Only the user changes a policy. The agent never asks for access; the runtime
   asks when policy says `ask`.

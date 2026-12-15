@@ -47,7 +47,8 @@ Only runs that change nothing are shared. Each call is still checked for whoever
 
 `withheld` is the same however the run ended, and is built from what was known
 before it ran: its schemas, and the projections of what it imports. Otherwise a
-program could signal a secret through how it ends.
+program could signal a secret through how it ends. The schemas are left out if the
+program was written from data the conversation doesn't hold.
 
 ## Time limits
 

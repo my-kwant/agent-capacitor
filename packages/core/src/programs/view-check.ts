@@ -2,18 +2,18 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseTarget } from '../capability/target.ts';
 import { importsRefused } from './imports.ts';
-import { typecheck, type CheckResult } from './typecheck.ts';
+import { typecheck, type Checked } from './typecheck.ts';
 import { writeTsconfig, type Workspace } from './workspace.ts';
 
 /** What a view may import besides React. `declarations`: types for `modules` that have none of their own. */
 export type ViewImports = { modules: readonly string[]; calls: 'none' | 'capabilities'; declarations?: string };
 
 /** Typechecks a view against the real output type of `target`, a program or "caps/…". */
-export async function checkView(workspace: Workspace, target: string, source: string, imports: ViewImports): Promise<CheckResult> {
+export async function checkView(workspace: Workspace, target: string, source: string, imports: ViewImports): Promise<Checked> {
 	const { home } = workspace;
 	const refused = importsRefused(source, home, { kind: 'view', modules: imports.modules, calls: imports.calls });
 	if (refused.length > 0) {
-		return { ok: false, errors: refused.join('\n') };
+		return { result: { ok: false, errors: refused.join('\n') }, programs: [] };
 	}
 
 	const name = `view.${target.replace(/\//g, '-')}`;

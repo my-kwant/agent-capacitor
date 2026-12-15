@@ -13,8 +13,8 @@ function asItIs<Value>(): Codec<Value> {
 }
 
 /** Held labels and sources are Sets, which JSON has no form for. */
-const CONTEXT: Codec<Held> = {
-	encode: (context) => ({ labels: [...context.labels], sources: [...context.sources] }),
+const HELD: Codec<Held> = {
+	encode: (held) => ({ labels: [...held.labels], sources: [...held.sources] }),
 	decode: (json) => {
 		const stored = json as { labels: Label[]; sources: string[] };
 		return { labels: new Set(stored.labels), sources: new Set(stored.sources) };
@@ -74,9 +74,10 @@ export function sqliteStore(path: string): SqliteStore {
 	return {
 		agents: tableIn(statements, 'agents', asItIs()),
 		overrides: tableIn(statements, 'overrides', asItIs()),
-		contexts: tableIn(statements, 'contexts', CONTEXT),
+		contexts: tableIn(statements, 'contexts', HELD),
 		conversations: tableIn(statements, 'conversations', asItIs()),
 		programs: tableIn(statements, 'programs', asItIs()),
+		authored: tableIn(statements, 'authored', HELD),
 		close: () => database.close(),
 	};
 }

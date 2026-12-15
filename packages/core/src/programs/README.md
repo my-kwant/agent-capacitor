@@ -34,6 +34,13 @@ the gate in [runs](../runs/README.md).
 3. If it passes, two probes run together: `kindFromTypes` for what it gives, and `declaredSchemas`, which loads the program without calling it.
 4. The record is `checked` or `broken`. A broken program doesn't run.
 
+What the agent held when it wrote the program is kept beside the record, and added to
+each run ([policy](../policy/README.md), rule 3).
+
+A type error can give away a constant in a file it read. So a program or view can be
+built on an older program only if the agent may hold what that one was written from.
+Otherwise it is told to run the older one first, where the user can decide.
+
 ## Running
 
 1. `bundleProgram` builds one script. Capability imports become calls to the host.

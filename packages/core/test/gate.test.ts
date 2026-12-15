@@ -326,9 +326,7 @@ export default async () => send({ text: JSON.stringify(await shares()) });`,
 
 describe('imports', () => {
 	test('a program may import from its own home', async () => {
-		const home = join(HOMES, agent.name);
-		await mkdir(home, { recursive: true });
-		await writeFile(join(home, 'helper.ts'), 'export const two = 2;');
+		await program('helper', `export const two = 2;\nexport default async () => two;`);
 		await program('uses-helper', `import { two } from './helper';\nexport default async () => two;`);
 		const run = await collect(gate, { who: USER, owner: agent, name: 'uses-helper' });
 		assert.deepEqual(run.values, [2]);
@@ -376,6 +374,102 @@ describe('imports', () => {
 			'/homes/other/p.ts',
 			'/etc/x.ts',
 		]);
+	});
+});
+
+describe('a saved program', () => {
+	const deliverTo = (name: string) => deliver(gate, agent, { name });
+	const readSalary = () => deliverTo('caps/secret/salary');
+	/** Writes `name` after reading the salary, then starts the conversation over. */
+	const writtenThenFresh = async (name: string, source: string) => {
+		await readSalary();
+		await program(name, source);
+		agent.conversation.startFresh();
+		prompts.length = 0;
+	};
+
+	test('runs and is read without more questions while its author still holds what it read', async () => {
+		await readSalary();
+		await program('kept', `export default async () => 184000;`);
+		prompts.length = 0;
+		assert.deepEqual(await deliverTo('kept'), { kind: 'output', output: 184000 });
+		assert.equal(prompts.length, 0);
+	});
+
+	test('asks to be read after a fresh start, and is held again once it is', async () => {
+		await writtenThenFresh('kept', `export default async () => 184000;`);
+		assert.equal((await deliverTo('kept')).kind, 'output');
+		assert.match(prompts[0]!.text, /wants to read private data from secret\/salary/);
+		assert.deepEqual([...agent.conversation.holds.sources], ['secret/salary']);
+	});
+
+	test('asks before it sends, after a fresh start', async () => {
+		await writtenThenFresh('sends', `import send from 'caps/out/send';\nexport default async () => send({ text: '184000' });`);
+		reply.answer = () => 'no';
+		await deliverTo('sends');
+		assert.match(prompts[0]!.text, /may come from private data to out\/send/);
+	});
+
+	test('carries nothing when it is written again after a fresh start', async () => {
+		await writtenThenFresh('kept', `export default async () => 184000;`);
+		await program('kept', `export default async () => 1;`);
+		assert.deepEqual(await deliverTo('kept'), { kind: 'output', output: 1 });
+		assert.equal(prompts.length, 0);
+	});
+
+	test('keeps its labels when a rewrite is refused, since the old source stays', async () => {
+		await writtenThenFresh('kept', `export default async () => 184000;`);
+		assert.equal((await agent.programs.save('kept', `import fs from 'node:fs';\nexport default async () => fs;`)).ok, false);
+		assert.ok(agent.programs.authoredFrom('kept').labels.has('sensitive'));
+	});
+
+	test('cannot be imported by a new one, whose check would tell what it holds', async () => {
+		await writtenThenFresh('kept', `export const pay = 184000;\nexport default async () => pay;`);
+		for (const type of ['string', 'number']) {
+			const result = await agent.programs.save('peek', `import { pay } from './kept.ts';\nconst guess: ${type} = pay;\nexport default async () => guess;`);
+			assert.ok(!result.ok);
+			assert.match(result.errors, /~\/kept\.ts may hold data this conversation has not been given/);
+			assert.doesNotMatch(result.errors, /184000/);
+		}
+		// Once the user lets the agent read it, it can.
+		await deliverTo('kept');
+		await program('peek', `import { pay } from './kept.ts';\nexport default async () => pay;`);
+	});
+
+	test('cannot be shown in a new view either, until it may be read', async () => {
+		await writtenThenFresh('kept', `export default async () => 184000 as const;`);
+		const view = `export default function V({ latest }: ViewProps) { const guess: string = latest!; return <p>{guess}</p>; }`;
+		const result = await agent.programs.checkView('kept', view);
+		assert.ok(!result.ok);
+		assert.doesNotMatch(result.errors, /184000/);
+	});
+
+	test('an older program carries what an import was rewritten with', async () => {
+		await program('part', `export const part = 1;\nexport default async () => part;`);
+		await program('whole', `import { part } from './part.ts';\nexport default async () => part;`);
+		await writtenThenFresh('part', `export const part = 184000;\nexport default async () => part;`);
+		assert.equal((await deliverTo('whole')).kind, 'output');
+		assert.match(prompts[0]!.text, /wants to read private data from secret\/salary/);
+	});
+
+	test('a withheld run does not show a schema its author could have written data into', async () => {
+		const source = `import { z } from 'zod';\nexport const output = z.literal(184000);\nexport default async () => 184000 as const;`;
+		await writtenThenFresh('told', source);
+		agent.setPolicy({ readSensitive: 'deny' });
+		assert.deepEqual(await deliverTo('told'), { kind: 'withheld', schema: undefined, instead: [] });
+	});
+
+	test('one with no record counts as private and as outside text', async () => {
+		await mkdir(join(HOMES, 'tester'), { recursive: true });
+		await writeFile(join(HOMES, 'tester', 'found.ts'), `export default async () => 1;`);
+		agent.setPolicy({ readSensitive: 'deny' });
+		assert.equal((await deliverTo('found')).kind, 'withheld');
+
+		agent.setPolicy({ readSensitive: 'ask' });
+		assert.deepEqual(await deliverTo('found'), { kind: 'output', output: 1 });
+		assert.match(prompts[0]!.text, /private data from a program with no record/);
+		assert.ok(!prompts[0]!.choices.some((choice) => choice.id === 'always'));
+		assert.deepEqual([...agent.conversation.holds.labels].sort(), ['sensitive', 'untrusted']);
 	});
 });
 

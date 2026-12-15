@@ -1,10 +1,10 @@
 import { createRequire } from 'node:module';
-import { dirname, join, sep } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import * as esbuild from 'esbuild';
 import type { CatalogueEntry, Schemas } from '../capability/catalogue.ts';
 import type { Gives } from '../capability/define.ts';
 import { capabilityRefText } from '../capability/target.ts';
-import { importRefusal, type ImportRule } from './imports.ts';
+import { importRefusal, programsAmong, type ImportRule } from './imports.ts';
 
 const HERE = import.meta.dirname;
 const RUNTIME = join(HERE, 'sandbox', 'runtime.ts');
@@ -12,8 +12,11 @@ const require = createRequire(import.meta.url);
 /** The node_modules that holds zod and rxjs. */
 const MODULES = dirname(dirname(require.resolve('zod/package.json')));
 
+/** `programs`: every program in the home that went into `script`, imports included. */
+export type Built = { script: string; programs: string[] };
+
 /** Bundles a saved program with the sandbox runtime into one script for QuickJS. */
-export async function bundleProgram(home: string, name: string, caps: ReadonlyMap<string, CatalogueEntry>): Promise<string> {
+export async function bundleProgram(home: string, name: string, caps: ReadonlyMap<string, CatalogueEntry>): Promise<Built> {
 	const entry = join(home, `${name}.ts`);
 	const rule: ImportRule = { kind: 'program', home };
 
@@ -70,8 +73,9 @@ export async function bundleProgram(home: string, name: string, caps: ReadonlyMa
 		logLevel: 'silent',
 	};
 	try {
-		const result = await esbuild.build({ ...options, write: false });
-		return result.outputFiles[0]!.text;
+		const result = await esbuild.build({ ...options, write: false, metafile: true });
+		const files = Object.keys(result.metafile.inputs).map((file) => resolve(file));
+		return { script: result.outputFiles[0]!.text, programs: programsAmong(files, home) };
 	} catch (error) {
 		// esbuild's message for a refused import is the rule's own.
 		const messages = (error as { errors?: { text: string }[] }).errors ?? [];

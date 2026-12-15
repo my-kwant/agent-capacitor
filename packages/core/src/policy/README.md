@@ -12,15 +12,82 @@ these functions, then acts on the answer.
 | `taint.ts` | What data carries: its labels and sources |
 | `principal.ts` | Who is asking: the user, an agent, or a view |
 
+## The three rules
+
+Everything here is a pipe: something goes in, something comes out, and labels say
+what went in. Check every new feature against these.
+
+1. **Private data in: calls outside ask.** Even a call with no input, since whether it is made can give something away.
+2. **Outside text in: changes ask.** Even where the agent may change things unasked, since the text could have asked for it.
+3. **What is written carries what its writer held.** Otherwise storing something and picking it up again would wash the labels off.
+
+The agent is a way out too, since its model may run off this machine. What reaches it
+has a rule of its own, `read`.
+
 ## Words
 
 - **Label**: `sensitive` (private data) or `untrusted` (outside text that could carry instructions).
-- **Held**: the labels and sources something is derived from. A run gathers its own (`Taint`), and a conversation keeps what the agent has read.
+- **Held**: the labels and sources something is derived from. The table below says who holds what.
 - **Subject**: a capability, or one projection of it, as far as policy cares.
 - **Rule**: `allow`, `ask` or `deny`. Where several apply, the strictest wins.
 - **Action**: `read` a run's output, start a `change`, or `send` (call outside while holding private data).
 
-## The rules
+## Where labels travel
+
+| From | To | Kept by |
+|---|---|---|
+| a capability | the run that called it | `recordRead` |
+| a run | the conversation that received its result | `Conversation.absorb` |
+| a conversation | the agent's next runs | `Agent.holds` |
+| a conversation | a view the agent writes | `viewPrincipal`, in `@ajit/agents` |
+| a conversation | a program the agent writes | `Programs.save` |
+| a program | its runs, and programs that import it | `Programs.bundle` |
+
+A program with no record, such as one saved before these were kept, counts as holding
+both labels. Reading it follows the agent's rule for private data, and saving it again
+gives it a record.
+
+## Decision tree: may this call start?
+
+"Holding" means the run and whoever it is for, together.
+
+```mermaid
+flowchart TD
+    call([A capability is called]) --> reach{Does the caller reach it?}
+    reach -- no --> refuse([Refused])
+    reach -- yes --> sends{"Is it external, while<br/>holding private data?"}
+    sends -- no --> changes{"Does it change something,<br/>or always need approval?"}
+    sends -- yes --> sendRule{Rule for send}
+    sendRule -- deny --> refuse
+    sendRule -- ask --> askSend[/Ask the user/]
+    askSend -- no --> refuse
+    askSend -- once --> changes
+    changes -- no --> run([It runs, and the run holds its labels])
+    changes -- yes --> changeRule{Rule for change}
+    changeRule -- deny --> refuse
+    changeRule -- ask --> askChange[/Ask the user/]
+    changeRule -- allow --> floor{"Is it destructive, always approved,<br/>or after outside text?"}
+    floor -- yes --> askChange
+    floor -- no --> run
+    askChange -- no --> refuse
+    askChange -- yes --> run
+```
+
+## Decision tree: what does the agent get?
+
+```mermaid
+flowchart TD
+    ended([A run ends]) --> rule{"Strictest read rule<br/>across its sources"}
+    rule -- deny --> withheld([Withheld: the user sees how it ended])
+    rule -- allow --> given([The agent gets it,<br/>and its conversation holds the labels])
+    rule -- ask --> output{Did it give a value?}
+    output -- no --> withheld
+    output -- yes --> ask[/Ask the user/]
+    ask -- no --> withheld
+    ask -- yes --> given
+```
+
+## The rules in code
 
 | Action | When it applies | Rule | Function |
 |---|---|---|---|
@@ -45,6 +112,6 @@ For one capability and one action, `decide` looks in this order:
 
 ## Known gaps
 
-- `/fresh` clears a conversation's labels, but the agent's programs keep any data written into them.
+- **Capabilities that store data.** a-jit can't see inside one, so private data saved to a local capability comes back with only the labels its developer gave it. Mark such a capability `sensitive`, and `untrusted` if it can hold outside text.
 
-It is in [ARCHITECTURE.md](../../../../ARCHITECTURE.md#open-issues).
+Open issues across the project are in [ARCHITECTURE.md](../../../../ARCHITECTURE.md#open-issues).

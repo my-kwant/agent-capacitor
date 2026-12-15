@@ -2,6 +2,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Gives } from '../capability/define.ts';
 import type { CatalogueEntry } from '../capability/catalogue.ts';
+import { NOTHING_HELD, UNKNOWN_HELD, merged, type Held } from '../policy/taint.ts';
 import { bundleProgram } from './bundle.ts';
 import { importsRefused } from './imports.ts';
 import { kindFromTypes } from './kind.ts';
@@ -15,8 +16,20 @@ export type ProgramRecord =
 	| { state: 'broken' }
 	| { state: 'checked'; gives?: Gives; schema?: string };
 
-/** Where records are kept, as "<agent>/<name>". */
-type ProgramRecords = { get(key: string): ProgramRecord | undefined; set(key: string, record: ProgramRecord): void };
+type Kept<Value> = { get(key: string): Value | undefined; set(key: string, value: Value): void };
+
+/** Both keyed "<agent>/<name>". `authored`: what the agent held when it wrote the program. */
+type ProgramTables = { readonly programs: Kept<ProgramRecord>; readonly authored: Kept<Held> };
+
+/** Who writes the programs. */
+export type Author = ProgramsOwner & {
+	readonly holds: Held;
+	/** Adds `held` to what it holds, if it may without asking; says whether it did. */
+	takeIn(held: Held): boolean;
+};
+
+/** A program ready to run. `carries`: what it and the programs it imports were written from. */
+export type Bundle = { script: string; carries: Held };
 
 /** Excludes the working files a check leaves in the home, such as x.kind.ts. */
 const PROGRAM_FILE = /^[a-z][a-z0-9-]*\.ts$/;
@@ -27,18 +40,59 @@ const REACT_ONLY: ViewImports = { modules: [], calls: 'none' };
 export class Programs {
 	constructor(
 		private readonly dirs: Dirs,
-		private readonly records: ProgramRecords,
+		private readonly tables: ProgramTables,
 		private readonly caps: ReadonlyMap<string, CatalogueEntry>,
-		private readonly owner: ProgramsOwner,
+		private readonly owner: Author,
 	) { }
 
-	/** Writes a program, typechecks it, and records what was found. */
+	/** Writes a program, typechecks it, and records what was found and what its author held. */
 	async save(name: string, source: string): Promise<CheckResult> {
+		const held = this.owner.holds;
 		const workspace = await openWorkspace(this.dirs, this.owner);
-		const result = await writeAndCheck(workspace, name, source);
+		const refused = importsRefused(source, workspace.home, { kind: 'program', home: workspace.home });
+		if (refused.length > 0) {
+			// Nothing is written, so no tool reads what it names, and the old source keeps its labels.
+			return this.record(name, { ok: false, errors: refused.join('\n') }, workspace);
+		}
+
+		// Until the new source is in place and checked, it counts as both.
+		this.tables.authored.set(this.keyOf(name), merged(this.authoredFrom(name), held));
+		await writeTsconfig(workspace, name, [`${name}.ts`]);
+		await writeFile(join(workspace.home, `${name}.ts`), source);
+		const { result, programs } = await typecheck(workspace, name);
+		const imported = programs.filter((program) => program !== name);
+		const buildable = this.buildOn(imported);
+		this.tables.authored.set(this.keyOf(name), merged(held, this.carriedBy(imported)));
+		return this.record(name, buildable.ok ? result : buildable, workspace);
+	}
+
+	private async record(name: string, result: CheckResult, workspace: Workspace): Promise<CheckResult> {
 		const record: ProgramRecord = result.ok ? await this.inspect(workspace, name) : { state: 'broken' };
-		this.records.set(this.keyOf(name), record);
+		this.tables.programs.set(this.keyOf(name), record);
 		return result;
+	}
+
+	/** What the agent held when it wrote `name`. */
+	authoredFrom(name: string): Held {
+		return this.tables.authored.get(this.keyOf(name)) ?? UNKNOWN_HELD;
+	}
+
+	private carriedBy(names: readonly string[]): Held {
+		return names.map((name) => this.authoredFrom(name)).reduce(merged, NOTHING_HELD);
+	}
+
+	/**
+	 * Whether the agent may build on `names`. A check's result can give away a
+	 * constant in what it read, so the agent takes in what those carry, or gets
+	 * this refusal in place of the result.
+	 */
+	private buildOn(names: readonly string[]): CheckResult {
+		const refused = names.filter((name) => !this.owner.takeIn(this.authoredFrom(name)));
+		if (refused.length === 0) {
+			return { ok: true };
+		}
+		const files = refused.map((name) => `~/${name}.ts`).join(', ');
+		return { ok: false, errors: `${files} may hold data this conversation has not been given. Run it first, so the user can decide, or write what you need again.` };
 	}
 
 	/** What a checked program gives, from its types, and the schemas it declares, from loading it. */
@@ -46,7 +100,7 @@ export class Programs {
 		const [gives, schema] = await Promise.all([
 			kindFromTypes(workspace, name),
 			// One that fails to load declares nothing here; running it says why.
-			this.bundle(name).then(declaredSchemas).catch(() => undefined),
+			this.bundle(name).then(({ script }) => declaredSchemas(script)).catch(() => undefined),
 		]);
 		const record: ProgramRecord = { state: 'checked' };
 		if (gives !== undefined) {
@@ -82,12 +136,15 @@ export class Programs {
 	}
 
 	async checkView(target: string, source: string, imports: ViewImports = REACT_ONLY): Promise<CheckResult> {
-		return checkView(await openWorkspace(this.dirs, this.owner), target, source, imports);
+		const { result, programs } = await checkView(await openWorkspace(this.dirs, this.owner), target, source, imports);
+		const buildable = this.buildOn(programs);
+		return buildable.ok ? result : buildable;
 	}
 
-	async bundle(name: string): Promise<string> {
+	async bundle(name: string): Promise<Bundle> {
 		const { home } = await openWorkspace(this.dirs, this.owner);
-		return bundleProgram(home, name, this.caps);
+		const { script, programs } = await bundleProgram(home, name, this.caps);
+		return { script, carries: this.carriedBy(programs) };
 	}
 
 	private keyOf(name: string): string {
@@ -95,18 +152,6 @@ export class Programs {
 	}
 
 	private recordOf(name: string): ProgramRecord | undefined {
-		return this.records.get(this.keyOf(name));
+		return this.tables.programs.get(this.keyOf(name));
 	}
-}
-
-/** Refuses a bad import before anything is written, so no tool reads what it names. */
-async function writeAndCheck(workspace: Workspace, name: string, source: string): Promise<CheckResult> {
-	const { home } = workspace;
-	const refused = importsRefused(source, home, { kind: 'program', home });
-	if (refused.length > 0) {
-		return { ok: false, errors: refused.join('\n') };
-	}
-	await writeTsconfig(workspace, name, [`${name}.ts`]);
-	await writeFile(join(home, `${name}.ts`), source);
-	return typecheck(workspace, name);
 }

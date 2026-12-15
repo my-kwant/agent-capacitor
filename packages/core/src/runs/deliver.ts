@@ -1,5 +1,6 @@
 import type { Agent } from '../agents/agents.ts';
-import { targetLabel } from '../capability/target.ts';
+import { parseTarget, targetLabel } from '../capability/target.ts';
+import { holdsAll } from '../policy/taint.ts';
 import { collect, type Limit } from './collect.ts';
 import type { Gate } from './gate.ts';
 import { readableInstead } from './instead.ts';
@@ -36,7 +37,8 @@ export async function deliver(gate: Gate, agent: Agent, request: DeliverRequest)
 	const mayReadIt = readable(agent, run.taint);
 	// Built from what was known before it ran, so how the run ended can't signal a secret.
 	const withheld = async (): Promise<Delivery> => {
-		const schema = invokable.shape ? invokable.shape.schema : run.schema;
+		const declared = invokable.shape ? invokable.shape.schema : run.schema;
+		const schema = mayKnowSource(agent, name) ? declared : undefined;
 		return { kind: 'withheld', schema, instead: await readableInstead(agent, name) };
 	};
 
@@ -73,6 +75,12 @@ export async function deliver(gate: Gate, agent: Agent, request: DeliverRequest)
 		return { kind: 'output', output, cutShortAfterMs: run.limit };
 	}
 	return { kind: 'output', output };
+}
+
+/** A schema can hold a constant its author had read, so it is shown only where that is already held. */
+function mayKnowSource(agent: Agent, name: string): boolean {
+	const target = parseTarget(name);
+	return target.kind === 'capability' || holdsAll(agent.holds, agent.programs.authoredFrom(target.name));
 }
 
 function errorText(error: unknown): string {

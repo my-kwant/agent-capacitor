@@ -1,7 +1,7 @@
 import type { Agent } from '../agents/agents.ts';
 import { strictest, type Rule } from '../policy/rule.ts';
-import type { Held } from '../policy/taint.ts';
-import type { Approval, GateUi } from './ui.ts';
+import { NO_RECORD, type Held } from '../policy/taint.ts';
+import type { Approval, Choice, GateUi } from './ui.ts';
 
 /** Whether `agent` may read output derived from `held`: the strictest rule across its sources. */
 export function readRule(agent: Agent, held: Held): Rule {
@@ -51,13 +51,15 @@ function readQuestion(agent: Agent, held: Held, asking: string[], allowed: strin
 	// What is already allowed is named too: the question is about the output, which mixes them.
 	const mixedWith = allowed.length > 0 ? `, mixed with ${allowed.join(', ')}, which it may already read` : '';
 	const offMachine = isPrivate && agent.model === 'external' ? ' Its model runs off this machine, so reading it sends it there.' : '';
+	const choices: Choice[] = [{ id: 'once', label: 'once' }];
+	// With no record, nothing says what an "always" would cover.
+	if (!asking.includes(NO_RECORD)) {
+		choices.push({ id: 'always', label: `always, from ${sources}` });
+	}
+	choices.push({ id: 'no', label: 'no' });
 	return {
 		text: `${agent.name} wants to read ${what} from ${sources}${mixedWith}.${offMachine}`,
-		choices: [
-			{ id: 'once', label: 'once' },
-			{ id: 'always', label: `always, from ${sources}` },
-			{ id: 'no', label: 'no' },
-		],
+		choices,
 		// Reading changes nothing, so a spoken answer may settle it.
 		voice: true,
 	};

@@ -1,7 +1,7 @@
 import type { Observable } from 'rxjs';
 import type { Agent } from '../agents/agents.ts';
 import type { Principal } from '../policy/principal.ts';
-import { recordRead, type Taint } from '../policy/taint.ts';
+import { holdsAll, recordHeld, recordRead, type Taint } from '../policy/taint.ts';
 import { runInSandbox, type Shape } from '../programs/sandbox/quickjs.ts';
 import { joinSchemas, type CatalogueEntry } from '../capability/catalogue.ts';
 import { capabilityRefText, parseCapabilityRef, parseTarget } from '../capability/target.ts';
@@ -125,9 +125,13 @@ export class Gate {
 		const log = (text: string) => {
 			this.ui.log(who.name, `~/${name}.ts: ${text.slice(0, 500)}`);
 		};
-		const bundle = await owner.programs.bundle(name);
+		const { script, carries } = await owner.programs.bundle(name);
+		// What `who` holds already is judged with the run anyway, and needs no second question to read.
+		if (!holdsAll(who.holds, carries)) {
+			recordHeld(run.taint, carries);
+		}
 		const host = { open: (target: string, capInput: unknown) => this.openCapability(who, target, capInput, run), log, started };
-		yield* runInSandbox(bundle, input, host, signal);
+		yield* runInSandbox(script, input, host, signal);
 	}
 
 	private openCapability(who: Principal, target: string, capInput: unknown, run: OpenOptions): Observable<unknown> {

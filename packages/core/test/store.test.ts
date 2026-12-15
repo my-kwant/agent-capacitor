@@ -55,6 +55,7 @@ function recordingStore(memory: Store): { store: Store; writes: string[] } {
 		contexts: recorded('contexts', memory.contexts),
 		conversations: recorded('conversations', memory.conversations),
 		programs: recorded('programs', memory.programs),
+		authored: recorded('authored', memory.authored),
 	};
 	return { store, writes };
 }
@@ -95,6 +96,21 @@ describe(`the store, ${where}`, () => {
 		assert.equal(run.ending.kind, 'failed');
 	});
 
+	test('a second registry on the same store knows what each program was written from', async () => {
+		const store = newStore();
+		const agent = newAgent(registry('authored', store));
+		const taint = newTaint();
+		taint.labels.add('sensitive');
+		taint.sources.add('secret/salary');
+		agent.conversation.absorb(taint);
+		assert.ok((await agent.programs.save('kept', `export default async () => 184000;`)).ok);
+		agent.conversation.startFresh();
+
+		const restored = registry('authored', store).get(agent.name)!;
+		assert.equal(restored.conversation.holds.labels.size, 0);
+		assert.deepEqual(restored.programs.authoredFrom('kept'), { labels: new Set(['sensitive']), sources: new Set(['secret/salary']) });
+	});
+
 	test('every change reaches the store as a write', async () => {
 		const { store, writes } = recordingStore(newStore());
 		const agent = newAgent(registry('recorded', store));
@@ -114,7 +130,12 @@ describe(`the store, ${where}`, () => {
 			'set overrides/tester',
 			'set contexts/tester',
 			'set conversations/tester',
+			// Each save: cautious labels before the file is written, exact ones after the check.
+			'set authored/tester/bad',
+			'set authored/tester/bad',
 			'set programs/tester/bad',
+			'set authored/tester/bad',
+			'set authored/tester/bad',
 			'set programs/tester/bad',
 			'delete conversations/tester',
 			'delete contexts/tester',
