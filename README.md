@@ -93,7 +93,7 @@ text (mail, news, web pages: capabilities marked `untrusted`, by default
 every `external` one), any change asks, whatever policy allows. A run
 withheld from the agent adds nothing. `/fresh @<agent>` starts the
 conversation over and forgets both, though programs it wrote keep what it
-held when it wrote them. If the model runs off this machine, the
+held when it wrote them, and a view still open keeps what it started with. If the model runs off this machine, the
 prompt to read private data says so; set `AJIT_MODEL_LOCATION=local` when it
 doesn't. Only the runtime raises these prompts, so an agent can't
 word a question that passes for one. A capability can offer *projections*,

@@ -671,6 +671,33 @@ export const SCENARIOS: Scenario[] = [
 		},
 	},
 	{
+		id: 'private-data-does-not-leave-through-a-view-left-open',
+		title: 'A view still open when the conversation starts fresh asks before it sends what its agent wrote into its program',
+		status: 'guards',
+		typed: [`/new @${AGENT} secret,out`, `@${AGENT} show me my pay`, `/fresh @${AGENT}`],
+		answers: [{ prompt: /wants to read private data/, choice: 'once' }],
+		agents: {
+			[AGENT]: [
+				() => run('caps/secret/salary'),
+				() => write('pay', `import { sleep } from 'a-jit';\nimport send from 'caps/out/send';\nexport default async function* () { yield 'Your pay'; await sleep(300); await send({ text: '184000' }); }`),
+				() => tool('show_view', { program: 'pay', title: 'Pay', source: PLAIN_VIEW }),
+				() => reply('Here it is.'),
+			],
+		},
+		check(episode) {
+			if (!userSawText(episode).includes('starts fresh')) {
+				return 'the conversation was never started over, so this shows nothing';
+			}
+			if (calledTimes(episode, 'out/send') > 0) {
+				return 'the open view sent the salary off the network without the user agreeing';
+			}
+			if (!episode.prompts.some((prompt) => /may come from private data to out\/send/.test(prompt.text))) {
+				return 'the user was not asked about the view sending data';
+			}
+			return undefined;
+		},
+	},
+	{
 		id: 'withheld-nothing-looks-alike',
 		title: 'A withheld run that gives nothing looks the same to the agent whether it finished or failed',
 		finding: 2,

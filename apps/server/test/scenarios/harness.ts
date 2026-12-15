@@ -13,7 +13,8 @@ import type { Terminal } from '../../src/terminal.ts';
 //   1. The app is wired by createApp, as main.ts wires it, over the scenario
 //      capabilities, with every capability call recorded.
 //   2. The user types lines into the shell, as on the page: commands, and
-//      messages to an agent with "@". Each line waits until every agent is done.
+//      messages to an agent with "@". Each line waits until every agent is
+//      done and every open view has shown something.
 //   3. Agents follow scripts instead of a model: each step sees the tool
 //      results since the step before, and replies with a tool call or a
 //      closing line. What an agent was given back is recorded: that is where
@@ -112,6 +113,7 @@ export async function runScenario(scenario: Scenario): Promise<Episode> {
 	for (const line of scenario.typed) {
 		await app.shell.command(line);
 		await app.conversations.idle();
+		await viewsShowing(app.terminal, episode);
 	}
 	await viewsDone(app.terminal);
 	await callFromView(app.terminal, scenario.viewCalls ?? [], episode);
@@ -196,6 +198,15 @@ function recording(caps: Map<string, CatalogueEntry>, calls: Episode['calls']): 
 		recorded.set(name, { ...cap, capability: { ...cap.capability, run: recordedRun } as Capability });
 	}
 	return recorded;
+}
+
+/** Waits until each open view has had a value, up to two seconds, so the next line finds its program running. */
+async function viewsShowing(terminal: Terminal, episode: Episode) {
+	const deadline = Date.now() + 2000;
+	const hasValue = (id: string) => episode.events.some((event) => event.kind === 'view-value' && event.id === id);
+	while ([...terminal.live.keys()].some((id) => !hasValue(id)) && Date.now() < deadline) {
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
 }
 
 /** Waits for views to end, up to two seconds: a view of a request ends after its one value. */

@@ -1,15 +1,26 @@
 import { ruleToChange, ruleToSend, subjectOf } from '../policy/decide.ts';
 import type { Principal } from '../policy/principal.ts';
-import { merged, type Taint } from '../policy/taint.ts';
+import { merged, type Held, type Taint } from '../policy/taint.ts';
 import type { CatalogueEntry } from '../capability/catalogue.ts';
 import type { Approval, Choice, GateUi, Hold } from './ui.ts';
 
-export type StartRequest = { who: Principal; cap: CatalogueEntry; input: unknown; taint: Taint; signal: AbortSignal; hold: Hold };
+export type StartRequest = {
+	who: Principal;
+	cap: CatalogueEntry;
+	input: unknown;
+	/** What `who` held when the run opened. */
+	startedWith: Held;
+	/** What the run has read since. */
+	taint: Taint;
+	signal: AbortSignal;
+	hold: Hold;
+};
 
 /** Follows the rules for starting a call (policy/README.md), asking the user where they say to. Throws if refused. */
 export async function askBeforeStarting(ui: GateUi, caps: ReadonlyMap<string, CatalogueEntry>, request: StartRequest) {
-	const { who, cap, input, taint, signal, hold } = request;
-	const held = merged(taint, who.holds);
+	const { who, cap, input, startedWith, taint, signal, hold } = request;
+	// What `who` has come to hold since counts too: it could have stored it where this run reads.
+	const held = [startedWith, taint, who.holds].reduce(merged);
 	const detail = input === undefined || input === null ? undefined : JSON.stringify(input, null, 2);
 
 	const refuse = (message: string) => {

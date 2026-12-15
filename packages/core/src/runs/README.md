@@ -29,7 +29,7 @@ user, starts the run, and hands over the result.
 
 ## A run
 
-1. A sink calls `gate.resolve(who, owner, name)` and opens the result. Nothing starts until it subscribes to the values.
+1. A sink calls `gate.resolve(who, owner, name)` and opens the result. The run keeps what `who` held at that moment. Nothing starts until the sink subscribes to the values.
 2. A program is bundled and run in the sandbox, and each capability it calls comes back to the gate. A capability goes there directly.
 3. For each call, the gate checks that `who` reaches the capability, asks where a rule says to, starts or joins the run, and records the read on the run's taint.
 4. Unsubscribing aborts the run. Nobody waits for it to stop, so a capability that ignores its signal can't hold things up.

@@ -38,7 +38,7 @@ has a rule of its own, `read`.
 |---|---|---|
 | a capability | the run that called it | `recordRead` |
 | a run | the conversation that received its result | `Conversation.absorb` |
-| a conversation | the agent's next runs | `Agent.holds` |
+| a conversation | the runs it starts, which keep the labels if it starts over | `startedWith`, in `Gate` |
 | a conversation | a view the agent writes | `viewPrincipal`, in `@ajit/agents` |
 | a conversation | a program the agent writes | `Programs.save` |
 | a program | its runs, and programs that import it | `Programs.bundle` |
@@ -106,7 +106,7 @@ For one capability and one action, `decide` looks in this order:
 ## Order of a call
 
 1. The gate checks that the principal reaches the capability.
-2. `ruleToSend`, then `ruleToChange`, each judged on what the run and its principal hold together.
+2. `ruleToSend`, then `ruleToChange`, each judged on what the run started with, what it has read, and what its principal holds now.
 3. The read is recorded on the run's taint.
 4. When the run ends, `deliver` applies the read rule. Output the agent receives is added to its conversation; a withheld run adds nothing.
 

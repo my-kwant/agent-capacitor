@@ -501,6 +501,38 @@ describe('a saved program', () => {
 	});
 });
 
+describe('a run still open when the conversation starts over', () => {
+	/** Opens `name` as a view does, starts the conversation over once it is running, and waits for it to end. */
+	const openedThenFresh = async (name: string) => {
+		prompts.length = 0;
+		const { values } = gate.resolve(agent, agent, name).open(undefined, { taint: newTaint() });
+		await new Promise<void>((resolve) => {
+			values.subscribe({ next: () => agent.conversation.startFresh(), error: () => resolve(), complete: () => resolve() });
+		});
+		assert.equal(agent.conversation.holds.labels.size, 0, 'the conversation was started over');
+	};
+	/** Gives a value, so the test knows it is running, then makes its call. */
+	const runningThen = (call: string) => `import { sleep } from 'a-jit';\nexport default async function* () { yield 'running'; await sleep(50); await ${call}; }`;
+
+	test('still asks before it sends what its agent had written into it', async () => {
+		await deliver(gate, agent, { name: 'caps/secret/salary' });
+		await program('sends', `import send from 'caps/out/send';\n${runningThen(`send({ text: '184000' })`)}`);
+		await openedThenFresh('sends');
+		assert.equal(prompts.length, 1);
+		assert.match(prompts[0]!.text, /may come from private data to out\/send/);
+	});
+
+	test('still asks before a change, if its agent had read outside text', async () => {
+		agent.setPolicy({ mutating: 'allow' });
+		await deliver(gate, agent, { name: 'caps/live/headlines', maxValues: 1 });
+		assert.ok(agent.conversation.holds.labels.has('untrusted'));
+		await program('restarts', `import restart from 'caps/act/restart';\n${runningThen('restart()')}`);
+		await openedThenFresh('restarts');
+		assert.equal(prompts.length, 1);
+		assert.match(prompts[0]!.text, /after reading outside text/);
+	});
+});
+
 describe('projections', () => {
 	test('one marked not sensitive is readable where its capability is not', async () => {
 		agent.setPolicy({ readSensitive: 'deny' });
