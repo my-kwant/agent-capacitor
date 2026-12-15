@@ -1,7 +1,7 @@
 {
   "name": "ajit",
   "version": "1.0.0",
-  "description": "a-jit: a local-first runtime that turns what you ask for into small, permissioned programs over capabilities you write",
+  "description": "Agents don't need to see your data to be useful with it. A local-first runtime where agents write typed programs over capabilities you write.",
   "scripts": {
     "start": "npm start -w @ajit/server",
     "test": "npm test --workspaces --if-present",
@@ -12,7 +12,18 @@
     "scenarios": "tsx apps/server/test/scenarios/report.ts",
     "cap": "tsx scripts/run-cap.ts"
   },
-  "keywords": [],
+  "keywords": [
+    "ai-agents",
+    "local-first",
+    "privacy",
+    "agent-security",
+    "information-flow-control",
+    "capabilities",
+    "sandbox",
+    "local-llm",
+    "generative-ui",
+    "typescript"
+  ],
   "author": "my-kwant",
   "license": "Apache-2.0",
   "type": "module",

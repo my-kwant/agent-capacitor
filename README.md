@@ -1,21 +1,54 @@
 # a-jit
 
-**A local-first runtime that turns what you ask for into small, permissioned
-programs over capabilities you write.** Agents write typed code, not tool
-calls, and can act on data they're never allowed to read.
+**Agents don't need to see your data to be useful with it.**
 
-You write **capabilities**: typed functions that reach your world (a NAS, a
-market feed, a camera, your calendar). You create **agents**, each given a few
-groups of them. When you ask for something, by typing or by voice, an agent
-answers by running capabilities directly, by writing a TypeScript **program**
-that composes them, or by showing the result in a **view** it writes. Every
-call goes through a policy you set, and the runtime, not the agent, decides
-what the agent gets to see.
+a-jit is a local-first runtime where agents write small, typed programs over
+capabilities you write. The programs run on your machine, the results go to your
+screen, and you decide what reaches the model.
 
-It is built for **small, local models**: the numbers below are from a
-3B-active model running on the same machine.
+> **"Show me the front door camera."**
+> The agent writes the screen and the code behind it. You get live video. The model is
+> told that the view opened, and never sees the picture.
 
 ![The a-jit terminal. An agent writes and runs a program combining computer and NAS telemetry and shows it as a live two-panel view; the runtime then asks before the agent may read that telemetry itself.](image.png)
+
+### Write capabilities, not plugins
+
+A plugin gives an agent access. A capability is a typed function that also says what
+its data is: private or not, and whether it leaves your machine. You write it once, and
+any agent you give it to can combine it with the others, under the same rules.
+
+### Decide where your data goes
+
+Private data doesn't reach the model until you allow it. Once an agent has read
+some, every call that leaves your network asks you first. Once it has read outside
+text, such as a web page, every change asks. The runtime enforces this, not the prompt.
+
+### Get software, not a chain of tool calls
+
+The agent writes real TypeScript and React, typechecked before it runs. Data passes
+from one capability to the next without going through the model.
+
+### Run it on a small, local model
+
+The [numbers below](#evals) are from a 3B-active model on the same machine. Hosted
+models work too; they see what you type and whatever you let the agent read.
+
+## What you can ask for
+
+| You ask | The agent writes | The model sees |
+|---|---|---|
+| "Show me the front door camera" | a live view over the camera | that the view opened |
+| "How full is the NAS?" | a total over every share | the total, if you allow it |
+| "Chart AAPL and NVDA live" | one live view over two symbols | that the view opened |
+| "Restart the NAS" | a call to one capability | the result, once you approve the restart |
+
+The NAS and market examples run on the demo data that ships with a-jit. The camera is
+one you add: none is included yet, and live video has only been tried with a generated
+feed.
+
+The guarantees rest on labels, so a capability marked wrongly can leak. See
+[Security](#security) for what a-jit does and doesn't protect.
 
 ## Primitives
 
@@ -285,6 +318,11 @@ was replaced by something models already know.
 - Approvals are raised only by the runtime and look different from an agent's
   questions, so an agent can't word one that passes for an approval. Spoken
   answers can't approve changes.
+
+- The runtime trusts your labels. A private capability not marked `sensitive`, or a
+  projection wrongly marked `sensitive: false`, reaches the agent without asking.
+- With a hosted model, the provider sees what you type or say, and whatever you let the
+  agent read.
 
 This is a prototype: run it on a machine you trust, with capabilities you
 wrote.
