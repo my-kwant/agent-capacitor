@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { Agents, HEADLESS, Gate, loadCaps, type Agent, type CatalogueEntry } from '@ajit/core';
-import { converse, route, type Model, type Reply, type Surface } from '../src/index.ts';
+import { firstValueFrom } from 'rxjs';
+import { Agents, HEADLESS, Gate, loadCaps, type Agent, type Approval, type CatalogueEntry } from '@ajit/core';
+import { converse, route, type Model, type Reply, type Surface, type ViewCall } from '../src/index.ts';
 
 const CAPS = join(import.meta.dirname, 'fixtures', 'caps');
 const HOMES = join(import.meta.dirname, '..', '..', '..', '.proto-home', `test-agents-${process.pid}`);
@@ -67,6 +68,65 @@ export default async () => { throw new Error('LEAK ' + JSON.stringify(await shar
 		const agent = new Agents(caps, { caps: CAPS, homes: HOMES }).create('tester', ['secret']);
 		const result = await toolResult(gate, recording().surface, agent, 'run_program', { name: 'nope' });
 		assert.match(result.error, /no program/);
+	});
+});
+
+describe("a view's calls", () => {
+	const VIEW = `export default function V(_: ViewProps) { return <div />; }`;
+
+	/** Shows a view over `feed` and returns the function its calls go through, with every approval the gate raised. */
+	async function shownView(feed: string, groups: string[]) {
+		const approvals: Approval[] = [];
+		const gate = new Gate(caps, { ...HEADLESS, ask: async (approval) => (approvals.push(approval), 'once') });
+		const agent = new Agents(caps, { caps: CAPS, homes: HOMES }).create('viewer', groups);
+		let call!: ViewCall;
+		const surface: Surface = {
+			...recording().surface,
+			// The surface subscribes, as the page does: the view reads its feed.
+			startView: (_who, _title, _html, values, viewCall) => (values.subscribe({ error: () => { } }), (call = viewCall), 'v1'),
+		};
+		const result = await toolResult(gate, surface, agent, 'show_view', { program: feed, title: 'Panel', source: VIEW });
+		assert.equal(result.ok, true, JSON.stringify(result));
+		return { call, approvals, agent };
+	}
+
+	test('a change asks in the name of the view, and offers no "always"', async () => {
+		const { call, approvals } = await shownView('caps/act/restart', ['act']);
+		approvals.length = 0;
+		assert.deepEqual(await firstValueFrom(call('caps/act/restart', undefined)), { restarted: true });
+		assert.equal(approvals.length, 1);
+		assert.match(approvals[0]!.text, /viewer's view "Panel" wants to: restart the box/);
+		assert.deepEqual(approvals[0]!.choices.map((choice) => choice.id), ['once', 'no']);
+	});
+
+	test('a rule the user gave the agent holds for its view', async () => {
+		const { call, approvals, agent } = await shownView('caps/act/restart', ['act']);
+		agent.rules.set('act/restart', 'change', 'allow');
+		approvals.length = 0;
+		await firstValueFrom(call('caps/act/restart', undefined));
+		assert.equal(approvals.length, 0);
+	});
+
+	test('a view reaches only what its agent reaches', async () => {
+		const { call } = await shownView('caps/secret/shares', ['secret']);
+		await assert.rejects(firstValueFrom(call('caps/act/restart', undefined)));
+	});
+
+	test('after showing private data, a call that leaves the network asks', async () => {
+		const { call, approvals } = await shownView('caps/secret/shares', ['secret', 'out']);
+		// The feed has been read by now: the view holds private data.
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		approvals.length = 0;
+		await firstValueFrom(call('caps/out/ping', undefined));
+		assert.equal(approvals.length, 1);
+		assert.match(approvals[0]!.text, /leaves your network, after reading private data/);
+	});
+
+	test('a view that has shown nothing private calls out without asking', async () => {
+		const { call, approvals } = await shownView('caps/out/ping', ['out']);
+		approvals.length = 0;
+		await firstValueFrom(call('caps/out/ping', undefined));
+		assert.equal(approvals.length, 0);
 	});
 });
 

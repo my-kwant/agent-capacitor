@@ -16,11 +16,7 @@ The kernel is [`packages/core`](../packages/core) (`@ajit/core`), the agents [`p
 
 | Path | What it is |
 |---|---|
-| `packages/core/src/define.ts` | `request` / `stream` / `event`: one contract for capabilities and programs. Capabilities import it as `@ajit/core/define`. |
-| `packages/core/src/registry.ts` | Loads `caps/`, and slices out the zod source agents read |
-| `packages/core/src/programs.ts` | Saves, typechecks and bundles programs and views. `configure({ caps, homes })` says where both live. |
-| `packages/core/src/sandbox/` | Runs a program in QuickJS; capabilities are reached through a host object |
-| `packages/core/src/runtime.ts` | `Runtime`: agents, policy, taint and runs. Reaches the user through `RuntimeUi`. |
+| `packages/core/src/` | The kernel, in five groups: `capability/`, `policy/`, `programs/`, `agents/` and `runs/`. Each has a README. Capabilities import `@ajit/core/define`. |
 | `packages/agents/src/agent.ts` | The agent's prompt and its four tools: `run_program`, `write_program`, `show_view`, `ask`. Reaches the user through `Surface`. |
 | `packages/agents/src/router.ts` | Picks the agent for a message without `@` |
 | `packages/agents/src/openai.ts` | Any OpenAI-compatible model |

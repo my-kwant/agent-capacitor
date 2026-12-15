@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 import { compile as compileTailwind } from 'tailwindcss';
-import { importRefusal } from '@ajit/core';
+import { CAPS_PREFIX, importRefusal, type ViewImports } from '@ajit/core';
 
 // A view is a React component the agent writes. It gets the values of one
 // program as props and renders inside a sandboxed iframe with no network.
@@ -28,9 +28,21 @@ export type ViewLibrary = 'recharts' | 'tailwind' | 'lucide';
  * What views are built with: the React they run on, and the libraries they
  * may use. The default is Preact and none; the authoring eval compares others.
  */
-export type ViewSetup = { runtime: 'preact' | 'react'; libraries: readonly ViewLibrary[] };
+export type ViewSetup = { runtime: 'preact' | 'react'; libraries: readonly ViewLibrary[]; calls: ViewCalls };
 
-export const DEFAULT_VIEWS: ViewSetup = { runtime: 'preact', libraries: [] };
+/**
+ * Whether a view may call capabilities (design.md, "Interactive views").
+ * - `none`: a view has its one feed and calls nothing.
+ * - `capabilities`: a view imports capabilities and calls them as a program
+ *   does, and `useValue` from "a-jit" binds a stream's value to a setter.
+ *   The app's default.
+ */
+export type ViewCalls = 'none' | 'capabilities';
+
+export const DEFAULT_VIEWS: ViewSetup = { runtime: 'preact', libraries: [], calls: 'capabilities' };
+
+/** The module a view imports its hook from. */
+const HOOK_MODULE = 'a-jit';
 
 /** The module each library adds to what a view may import. Tailwind adds none: it is classes. */
 const MODULES: Record<ViewLibrary, string | undefined> = {
@@ -41,6 +53,212 @@ const MODULES: Record<ViewLibrary, string | undefined> = {
 
 /** What a view may import besides React, for the prompt and for the build. */
 export const viewModules = (setup: ViewSetup) => setup.libraries.map((library) => MODULES[library]).filter((module) => module !== undefined);
+
+/** What `useValue` is to the typecheck. */
+const HOOK_TYPES = `
+declare module '${HOOK_MODULE}' {
+  /**
+   * The latest value of a stream capability, and a setter. The setter shows
+   * the new value at once and calls \`write\` with it; if that fails, the
+   * stream's value comes back. Without \`write\` the setter only changes
+   * what is shown until the stream's next value.
+   */
+  export function useValue<Value>(
+    stream: () => AsyncIterable<Value>,
+    write?: (next: Value) => Promise<unknown>,
+  ): [value: Value | undefined, setValue: (next: Value) => void, status: 'idle' | 'pending' | 'error'];
+}`;
+
+/** For a view that keeps a capability's value in state: \`useState<ValueOf<typeof x>>()\`. */
+const VALUE_OF = `
+declare global {
+  /** What a capability gives: one value of a stream, or what a request resolves with. */
+  type ValueOf<Cap> = Cap extends (...input: any[]) => AsyncIterable<infer Value> ? Value : Cap extends (...input: any[]) => Promise<infer Value> ? Value : never;
+}`;
+
+/** What a view may import besides React, for its typecheck. */
+export function viewImports(setup: ViewSetup): ViewImports {
+  if (setup.calls === 'none') {
+    return { modules: viewModules(setup), calls: 'none' };
+  }
+  return { modules: [...viewModules(setup), HOOK_MODULE], calls: 'capabilities', declarations: `${VALUE_OF}${HOOK_TYPES}` };
+}
+
+/**
+ * The messages a view posts to call a capability, and the functions its
+ * imports become. A view posts \`call-open\` and \`call-close\`; the host
+ * answers with \`call-value\`, \`call-end\` and \`call-error\`, by id.
+ */
+const CHANNEL = `
+const handlers = new Map();
+let nextId = 1;
+addEventListener('message', (event) => {
+  const message = event.data;
+  if (!message || (message.type !== 'call-value' && message.type !== 'call-end' && message.type !== 'call-error')) return;
+  const handler = handlers.get(message.id);
+  if (handler) handler(message);
+});
+const open = (name, input, handler) => {
+  const id = nextId++;
+  handlers.set(id, handler);
+  parent.postMessage({ type: 'call-open', id, name, input }, '*');
+  return id;
+};
+const close = (id) => {
+  if (handlers.delete(id)) parent.postMessage({ type: 'call-close', id }, '*');
+};
+
+/** One value, or none: a promise. */
+export const one = (name, input) =>
+  new Promise((resolve, reject) => {
+    const id = open(name, input, (message) => {
+      if (message.type === 'call-error') {
+        handlers.delete(id);
+        reject(new Error(message.error));
+        return;
+      }
+      if (message.type === 'call-value') close(id);
+      else handlers.delete(id);
+      resolve(message.value);
+    });
+  });
+
+/** Many values: an async iterable, opened when first read and closed when left. */
+export const many = (name, input) => {
+  const queue = [];
+  let id;
+  let state = 'new';
+  let error;
+  let wake = () => {};
+  const iterator = {
+    [Symbol.asyncIterator]: () => iterator,
+    async next() {
+      if (state === 'new') {
+        state = 'open';
+        id = open(name, input, (message) => {
+          if (message.type === 'call-value') queue.push(message.value);
+          else {
+            handlers.delete(id);
+            state = 'ended';
+            if (message.type === 'call-error') error = new Error(message.error);
+          }
+          wake();
+        });
+      }
+      while (queue.length === 0 && state === 'open') await new Promise((resolve) => (wake = resolve));
+      if (queue.length > 0) return { value: queue.shift(), done: false };
+      if (error) throw error;
+      return { value: undefined, done: true };
+    },
+    async return() {
+      if (state === 'open') close(id);
+      state = 'ended';
+      wake();
+      return { value: undefined, done: true };
+    },
+  };
+  return iterator;
+};
+`;
+
+/**
+ * `useValue`: a stream's latest value in state for as long as the component
+ * is mounted, and a setter that writes through.
+ */
+const HOOK = `
+import { useEffect, useRef, useState } from 'react';
+
+export function useValue(stream, write) {
+  const [live, setLive] = useState(undefined);
+  // What the setter last showed, until the stream says otherwise.
+  const [shown, setShown] = useState(undefined);
+  const [status, setStatus] = useState('idle');
+  const writes = useRef(0);
+  useEffect(() => {
+    const reading = stream()[Symbol.asyncIterator]();
+    let stopped = false;
+    (async () => {
+      try {
+        while (!stopped) {
+          const result = await reading.next();
+          if (result.done || stopped) return;
+          setLive(result.value);
+          // A value that arrives while a write is going is from before it.
+          if (writes.current === 0) setShown(undefined);
+        }
+      } catch { /* a stream that fails keeps its last value */ }
+    })();
+    return () => {
+      stopped = true;
+      if (reading.return) reading.return();
+    };
+  }, [stream]);
+  const setValue = (next) => {
+    setShown({ value: next });
+    if (!write) return;
+    writes.current++;
+    setStatus('pending');
+    Promise.resolve()
+      .then(() => write(next))
+      .then(
+        () => {
+          writes.current--;
+          if (writes.current === 0) setStatus('idle');
+        },
+        () => {
+          writes.current--;
+          setShown(undefined);
+          setStatus('error');
+        },
+      );
+  };
+  return [shown ? shown.value : live, setValue, status];
+}`;
+
+/** How many values a capability gives, by its name without "caps/", or undefined if there is none. */
+export type GivesOf = (capName: string) => 'one' | 'many' | 'none' | undefined;
+
+/** A view's capability imports and its hook, built into the frame. */
+function viewCalls(setup: ViewSetup, givesOf: GivesOf): esbuild.Plugin {
+  return {
+    name: 'view-calls',
+    setup(build) {
+      build.onResolve({ filter: /^ajit-channel$/ }, () => ({ path: 'channel', namespace: 'view-calls' }));
+      build.onResolve({ filter: /.*/ }, (args) => {
+        if (args.namespace !== 'view' || setup.calls === 'none') {
+          return undefined;
+        }
+        if (args.path === HOOK_MODULE) {
+          return { path: 'hook', namespace: 'view-calls' };
+        }
+        if (args.path.startsWith(CAPS_PREFIX)) {
+          const capName = args.path.slice(CAPS_PREFIX.length).replace(/\.(ts|js)$/, '');
+          const gives = givesOf(capName);
+          if (gives === undefined) {
+            return { errors: [{ text: `There is no capability ${args.path}.` }] };
+          }
+          return { path: `${gives}:${capName}`, namespace: 'view-cap' };
+        }
+        return undefined;
+      });
+      build.onLoad({ filter: /.*/, namespace: 'view-calls' }, (args) => ({
+        contents: args.path === 'channel' ? CHANNEL : HOOK,
+        loader: 'js',
+        resolveDir: ROOT,
+      }));
+      build.onLoad({ filter: /.*/, namespace: 'view-cap' }, (args) => {
+        const [gives, capName] = args.path.split(':') as [string, string];
+        const call = gives === 'many' ? 'many' : 'one';
+        const name = JSON.stringify(`${CAPS_PREFIX}${capName}`);
+        return {
+          contents: `import { ${call} } from 'ajit-channel';\nexport default (input) => ${call}(${name}, input);`,
+          loader: 'js',
+          resolveDir: ROOT,
+        };
+      });
+    },
+  };
+}
 
 export type ViewProps = {
   /** Every value the program has given, oldest first (the last 200). */
@@ -133,7 +351,7 @@ function oneReact(runtime: ViewSetup['runtime']): esbuild.Plugin {
 
 export type CompileResult = { ok: true; html: string } | { ok: false; errors: string };
 
-export async function compileView(source: string, setup: ViewSetup = DEFAULT_VIEWS): Promise<CompileResult> {
+export async function compileView(source: string, setup: ViewSetup = DEFAULT_VIEWS, givesOf: GivesOf = () => undefined): Promise<CompileResult> {
   try {
     const result = await esbuild.build({
       stdin: { contents: mount(setup.runtime), resolveDir: ROOT, loader: 'js' },
@@ -147,19 +365,21 @@ export async function compileView(source: string, setup: ViewSetup = DEFAULT_VIE
       logLevel: 'silent',
       plugins: [
         oneReact(setup.runtime),
+        viewCalls(setup, givesOf),
         {
           name: 'view',
           setup(build) {
             build.onResolve({ filter: /^view$/ }, () => ({ path: 'view', namespace: 'view' }));
             build.onLoad({ filter: /.*/, namespace: 'view' }, () => ({ contents: source, loader: 'tsx', resolveDir: ROOT }));
             // The view's own imports follow the same rule as when it was
-            // checked: React and the setup's libraries, no files. What those
+            // checked: React, the setup's libraries and, when it has them, calls. No files. What those
             // libraries import themselves is theirs.
             build.onResolve({ filter: /.*/ }, (args) => {
               if (args.namespace !== 'view') {
                 return undefined;
               }
-              const reason = importRefusal(args.path, ROOT, { kind: 'view', modules: viewModules(setup) });
+              const { modules, calls } = viewImports(setup);
+              const reason = importRefusal(args.path, ROOT, { kind: 'view', modules, calls });
               return reason ? { errors: [{ text: reason }] } : undefined;
             });
           },

@@ -1,7 +1,7 @@
-import { PROGRAM_NAME, deliver, newTaint, targetLabel, type Observable, type Agent, type Choice, type Gate } from '@ajit/core';
+import { NOTHING_HELD, PROGRAM_NAME, deliver, newTaint, targetLabel, type Observable, type Agent, type Choice, type Gate, type Principal } from '@ajit/core';
 import { stamped, systemClock, type Clock } from './clock.ts';
 import { systemPrompt } from './prompt.ts';
-import { DEFAULT_VIEWS, compileView, viewModules, type ViewSetup } from './views.ts';
+import { DEFAULT_VIEWS, compileView, viewImports, type ViewSetup } from './views.ts';
 
 // One agent's turn: a model, four tools, and a prompt that says what it can
 // reach. Its output can only reach it through run_program. The messages are
@@ -17,8 +17,11 @@ export type Surface = {
   /** The agent's own question. Resolves with a choice's id, or the typed answer. */
   ask(who: string, question: string, choices: Choice[]): Promise<string>;
   /** Shows a view fed by `values`. The surface subscribes, which starts the run, and unsubscribes when the view is stopped. */
-  startView(who: string, title: string, html: string, values: Observable<unknown>): string;
+  startView(who: string, title: string, html: string, values: Observable<unknown>, call: ViewCall): string;
 };
+
+/** Opens what a view calls: a capability as "caps/<group>/<name>", with its input. */
+export type ViewCall = (name: string, input: unknown) => Observable<unknown>;
 
 /**
  * `raw` is the provider's own tool call, kept untouched and sent back as it
@@ -227,12 +230,12 @@ async function showView(gate: Gate, surface: Surface, agent: Agent, args: Record
     return { error: `${program} gives nothing, so a view has nothing to show. Run it with run_program.` };
   }
 
-  const checked = await agent.programs.checkView(program, viewSource, viewModules(views));
+  const checked = await agent.programs.checkView(program, viewSource, viewImports(views));
   if (!checked.ok) {
     note('view has type errors', checked.errors);
     return checked;
   }
-  const compiled = await compileView(viewSource, views);
+  const compiled = await compileView(viewSource, views, (capName) => gate.caps.get(capName)?.gives);
   if (!compiled.ok) {
     note('view failed to compile', compiled.errors);
     return compiled;
@@ -241,9 +244,31 @@ async function showView(gate: Gate, surface: Surface, agent: Agent, args: Record
   // The view runs the program itself, with its own taint: nothing it shows comes back here.
   const input = args.input;
   const title = String(args.title ?? program);
-  const { values } = source.open(input, { taint: newTaint() });
-  const id = surface.startView(agent.name, title, compiled.html, values);
+  const taint = newTaint();
+  const { values } = source.open(input, { taint });
+  // What the view calls runs for the view: its agent's reach and rules, holding what the view has read so far.
+  const view = viewPrincipal(agent, title);
+  const call: ViewCall = (name, callInput) => gate.resolve(view, undefined, name).open(callInput, { taint }).values;
+  const id = surface.startView(agent.name, title, compiled.html, values, call);
   return { ok: true, id };
+}
+
+/**
+ * Who a view's calls are for. It reaches what its agent reaches and follows
+ * its agent's rules. It holds nothing of its own: what the view has read is
+ * the taint its calls are opened with, not what the agent's conversation
+ * holds. It has nowhere to keep an "always", so one is never offered: a
+ * script in the view could otherwise press the button from then on.
+ */
+function viewPrincipal(agent: Agent, title: string): Principal {
+  const shortTitle = title.replace(/\s+/g, ' ').trim().slice(0, 40);
+  return {
+    name: `${agent.name}'s view "${shortTitle}"`,
+    reaches: (cap) => agent.reaches(cap),
+    ruleFor: (subjectName, action) => agent.ruleFor(subjectName, action),
+    holds: NOTHING_HELD,
+    rules: undefined,
+  };
 }
 
 async function askUser(surface: Surface, agent: Agent, args: Record<string, any>) {

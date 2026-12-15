@@ -219,6 +219,33 @@ You can import capabilities, "zod", "rxjs", files in your own home, and \`sleep\
 
 `;
 
+/** What a view that may call capabilities is told: a button, and a value bound to a control. */
+const VIEW_CALLS = `A view can also call your capabilities itself, for buttons and controls. Import one as "caps/<group>/<name>", as in a program, and call it from a handler: it returns a promise. A call that changes something asks the user first, so the promise can take a while, and it rejects if they say no. Never ask for confirmation yourself: confirm(), alert() and prompt() do nothing in a view.
+\`\`\`tsx
+import { useState } from 'react';
+import nasRestart from 'caps/nas/restart';
+
+export default function View({ latest }: ViewProps) {
+  const [busy, setBusy] = useState(false);
+  async function restart() {
+    setBusy(true);
+    try { await nasRestart(); } finally { setBusy(false); }
+  }
+  return <button disabled={busy} onClick={restart}>Restart</button>;
+}
+\`\`\`
+To read a stream capability in a view, use the \`useValue\` hook from "a-jit". Like useState, it returns the value and a setter: \`const [value, setValue, status] = useValue(stream, write)\`. The value is the stream's latest, undefined until the first arrives. \`write\` is optional: a function that takes the new value and calls the capability that changes it. \`setValue(next)\` shows the new value at once and calls \`write(next)\`; if that fails, the stream's value comes back. \`status\` is "idle", "pending" while a write is going, or "error". Never loop over a stream in a view. For the type of what a capability gives, use the global \`ValueOf<typeof x>\`; "zod" can't be imported in a view.
+\`\`\`tsx
+import { useValue } from 'a-jit';
+import hostTelemetry from 'caps/host/telemetry';
+import fanSpeed from 'caps/host/fan-speed';
+import setFanSpeed from 'caps/host/set-fan-speed';
+
+const [host] = useValue(hostTelemetry); // read only
+const [fan, setFan, status] = useValue(fanSpeed, (next) => setFanSpeed({ rpm: next.rpm }));
+// <input type="range" value={fan?.rpm ?? 0} disabled={status === 'pending'} onChange={(e) => setFan({ rpm: Number(e.target.value) })} />
+\`\`\``;
+
 /**
  * What a view may import and how to style it. With the default setup this is
  * the one paragraph every eval before 2026-12-13 measured.
@@ -227,7 +254,7 @@ function viewRules(views: ViewSetup): string {
   const modules = viewModules(views);
   const imports =
     modules.length === 0
-      ? 'Import only from "react" (hooks such as useState, useMemo, useEffect); JSX needs no import.'
+      ? `Import only from "react" (hooks such as useState, useMemo, useEffect)${views.calls === 'none' ? '' : ', and what is named below'}; JSX needs no import.`
       : `Import only from ${['react', ...modules].map((m) => `"${m}"`).join(', ')}; hooks such as useState, useMemo, useEffect come from "react"; JSX needs no import.`;
   const styling = views.libraries.includes('tailwind')
     ? 'style with Tailwind classes in className, not inline styles: light text on the dark background (text-slate-200, bg-slate-800, border-slate-700)'
@@ -240,6 +267,9 @@ function viewRules(views: ViewSetup): string {
   }
   if (views.libraries.includes('lucide')) {
     rules.push('Icons come from "lucide-react", e.g. <Cpu size={14} />.');
+  }
+  if (views.calls === 'capabilities') {
+    rules.push(VIEW_CALLS);
   }
   return rules.join('\n');
 }

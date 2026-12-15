@@ -259,9 +259,9 @@ A component the agent writes, rendered in a sandboxed iframe with no network.
 - It has exactly one feed, chosen by `show_view`: a program or a capability,
   opened as an invokable resolved for the view's agent. Something that gives
   none has nothing to show, and is refused.
-- It calls nothing. See open question 5, and
-  [Interactive views](#interactive-views-proposed-2026-12-13) for the
-  proposed way to let it.
+- It may call capabilities in its agent's groups, for buttons and controls,
+  through the gate and for its agent. See
+  [Interactive views](#interactive-views-proposed-2026-12-13).
 - It is self-contained. Nothing a user does in it, and nothing it shows,
   goes back to the agent.
 
@@ -409,7 +409,8 @@ check takes about 130 ms.
 4. The command set and its syntax.
 5. How a view reads more than one source and calls actions, through the same
    gate as programs. **proposed:** it imports and calls capabilities and
-   programs as a program does, as its agent, with its own taint. See
+   programs as a program does, as its agent, holding what the view has read.
+   See
    [Interactive views](#interactive-views-proposed-2026-12-13).
 6. Who owns a program's lifecycle. Today the program does (`call`, `values`,
    `sleep` loops) and the runtime only stops it. Declaring sources, with hooks
@@ -766,14 +767,16 @@ should? Fixture streams are already paced in real time.
 
 ## Interactive views (proposed, 2026-12-13)
 
-Discussed on 2026-12-13; nothing here is built or confirmed. It proposes an
-answer to open question 5, and replaces the host-drawn controls in the
-"Views that act" proposal above.
+Discussed on 2026-12-13 and 2026-12-14. The contract was chosen by an eval
+on 2026-12-14 (below), and it was built that day for capabilities: a view
+calls them, the page forwards the call, and the gate asks. The rest is under
+"Open". It answers open question 5, and replaces the host-drawn controls in
+the "Views that act" proposal above.
 
 The goal: an agent can draw interactions, not just displays. A restart
-button, a refresh, a form that looks up a quote, a table whose rows load their
-headlines when clicked. Today a view has one feed, chosen by `show_view`, and
-calls nothing.
+button, a knob that sets a gauge, a form that looks up a quote, a table whose
+rows load their headlines when clicked. Before this a view had one feed,
+chosen by `show_view`, and called nothing.
 
 ### What came before
 
@@ -787,39 +790,80 @@ replaced by something models already know.
 ### A view calls what a program calls
 
 A view imports capabilities and programs the way a program does, and calls
-them the same way: a request is an async function, a stream or event is
-something to `for await` over.
+them the same way: what gives one value or none is an async function, and
+what gives many is something to read values from.
 
 ```tsx
-import nasRestart from 'caps/nas/restart';
-import nasTelemetry from 'caps/nas/telemetry';
+import { useValue } from 'a-jit';
+import valve from 'caps/garden/valve';
+import setValve from 'caps/garden/set-valve';
+import water from 'caps/garden/water';
 
-export default function Nas() {
-  const [temp, setTemp] = useState<number>();
-  useEffect(() => {
-    (async () => { for await (const r of nasTelemetry()) setTemp(r.tempC); })();
-  }, []);
-  return <button onClick={() => nasRestart()}>Restart ({temp} °C)</button>;
+export default function Garden({ latest }: ViewProps) {
+  const [opening, setOpening, status] = useValue(valve, setValve);
+  const [busy, setBusy] = useState(false);
+  async function onWater() {
+    setBusy(true);
+    try { await water({ minutes: 5 }); } finally { setBusy(false); }
+  }
+  return (
+    <div>
+      Soil {latest?.moisturePercent}%
+      <input type="range" value={opening?.percent ?? 0} disabled={status === 'pending'}
+        onChange={(e) => setOpening({ percent: Number(e.target.value) })} />
+      <button disabled={busy} onClick={onWater}>Water</button>
+    </div>
+  );
 }
 ```
 
-- Inside the iframe, each import is a stub that posts the call to the host.
-  The host runs it through the same gate as a program (`capsFor`, `admit`,
-  taint, `invoke`) and posts the values back. On the wire every call is an
-  async iterable of values; the stub turns it into a promise or an iterable,
-  as `sandbox/runtime.ts` does for programs.
-- `idle`, `loading`, `error` and `ready` are not API. They are the lifecycle of
-  that iterable: not started, no value yet, threw, has a value. The view keeps
-  its own state in React, as any React code does.
-- If a helper earns its place, it is one hook named the way TanStack Query
-  names things (`status: 'pending' | 'error' | 'success'`, `data`, `error`),
-  because models have seen those names constantly. This is not the
-  `useQuery`-shaped sources that open question 6 turned down: those declared
-  access patterns (keep latest, keep all, keep N) for the runtime to maintain.
-  This is one optional hook over a single call; accumulating is the view's own
-  code. Whether it helps is for the eval to decide.
-- The feed `show_view` gives (`values`, `latest`, `status`) stays. A view can
-  still be shown over a program and add calls of its own.
+- **Inside the iframe each import is a stub** that posts the call to the host.
+  The host resolves it through the gate, as it does for a program, and posts
+  the values back. The stub has the shape it has in a program: a promise for
+  one value or none, an async iterable for many. There is no `.call()` or
+  `.values()`: the capability's kind already decides, and a view and a
+  program must be able to share a line of code.
+- **`useValue(stream, write?)` is the one helper**, shaped like `useState`:
+  `[value, setValue, status]`. The value is the stream's latest, `undefined`
+  before the first. `setValue(next)` shows the new value at once and calls
+  `write(next)`, which is the capability that changes it, or a function that
+  calls it. If the write fails or the user declines it, the stream's value
+  comes back. `status` is `idle`, `pending` or `error`. Without `write` the
+  hook only reads. It opens the stream when the component mounts and closes
+  it when the component unmounts.
+- **For a button, whether it is safe to press is the view's own state**, as
+  with `fetch`. The promise stays pending while the gate asks the user, and
+  rejects if they decline or the call fails.
+- **Nothing is retried.** A call that changes something could happen twice.
+  A failure rejects; the view shows it and the user presses again.
+- **Composition is plain React.** A component that reads its own stream is
+  self-contained, so a gauge, a knob and a button can each be a small
+  component and a view can be made of them.
+- **The feed `show_view` gives (`values`, `latest`, `status`) stays, and is
+  optional.** A view can be shown over a program, over nothing, or over a
+  program with calls of its own beside it.
+
+### What was considered and turned down
+
+- **Only one-shot calls from a view, streams through the feed alone.** Written
+  into this section on 2026-12-14 and taken out the same day. It saved the
+  host little, since the sandbox already carries streams over the same three
+  calls, and it cost self-contained components and added a rule to trip on.
+- **A read-only `useValue(stream)` beside plain calls.** Measured: the model
+  rarely reached for it, and a declined change was left uncaught in 3 of 5
+  views that paired it with a plain call.
+- **No hook at all** (a `for await` in a `useEffect`). Measured: it works, at
+  about 40% more tokens and four times the refused attempts, mostly from
+  typing the state that holds a capability's value.
+- **`.values()` and `.call()` on an import.** A second way to say what the
+  kind already says, and different from how a program calls the same thing.
+- **A `run(name, input)` or `emit(name, input)` prop.** Names are strings the
+  typecheck can't see without generated types.
+- **The program takes the view's events as an Observable** and gives state
+  back, so retry and in-flight state live in the program. It was turned down
+  because it puts RxJS and React into one contract, and the one clear result
+  of the RxJS comparison is that models keep the two apart. Smaller models
+  are not expected to hold that contract reliably.
 
 ### Authority: the view is its agent
 
@@ -827,28 +871,27 @@ The host can't tell a real click inside the iframe from a script posting the
 same message, so a button the agent draws is one the agent can press. Rather
 than fight that with host-drawn controls, the design accepts it:
 
-1. **A view is its agent, not a new principal.** A call from a view gets
-   exactly its agent's grants and policy. Changes ask unless policy allows
-   them; destructive calls always ask; the approval is the runtime's own
-   prompt, drawn by the host outside the iframe. A view can do nothing its
-   agent couldn't already do with `run_program`.
-2. **Taint follows the view.** A view may show data its agent can't read;
-   that is what views are for. But it could then pass that data to an
-   `external` capability. So a view carries a taint like a run does: once it
-   has received sensitive data, every call it makes with an `external` input
-   asks first, the rule programs already follow.
-3. **Nothing goes from a view to its agent unasked.** A call's result stays in
-   the view unless `mayRead` lets the agent have it. If free text could flow
-   from a view to its agent, withheld data could be laundered into the agent's
-   context through it. When a view needs to wake its agent ("the user picked
-   this row"), it sends one of a few messages it declares in advance, which
-   the user can see, carrying no data the agent couldn't read anyway.
+1. **A view acts as its agent.** A call from a view is resolved by the gate
+   with the agent's reach and the agent's rules. Changes ask unless a rule
+   allows them; destructive calls always ask; the prompt is the gate's own,
+   drawn by the host outside the iframe. A view can do nothing its agent
+   couldn't already do with `run_program`.
+2. **A view holds what it has been shown.** The principal for a view's call
+   is its agent, holding everything the view has read so far,
+   not what the agent's conversation holds. A view may show data its agent
+   can't read; that is what views are for. Once it has, a call with an
+   `external` input asks first, the rule programs already follow.
+3. **Nothing goes from a view to its agent.** A call's result resolves inside
+   the view and stops there. If text could flow from a view to its agent,
+   withheld data could be laundered into the agent's context through it. A
+   view that wakes its agent ("the user picked this row") is a separate
+   proposal, not part of this one.
 
 This gives up something the host-drawn controls had: a guarantee that a
 mutating call came from a real click. It keeps what matters, because the
-approval prompt is still the runtime's, and a destructive call still needs
-the user every time. In return the agent can draw any interaction, in its own
-layout, with code it already knows how to write.
+approval prompt is still the gate's, and a destructive call still needs the
+user every time. A prompt raised by a view offers no "always": that answer
+would let a script in the view press the button from then on.
 
 Forms that ask for typed input in the middle of a turn are a different need:
 the agent is waiting for an answer, not drawing an interface. A zod schema
@@ -856,28 +899,77 @@ drawn as a form by `ask` still fits there.
 
 ### What it needs
 
-- `checkView` typechecks a view against the capability stubs it imports, with
-  the same per-agent `paths` that limit a program to its granted groups.
-- The iframe gets a small runtime: the stubs and the message channel. The CSP
-  stays `default-src 'none'`; `postMessage` needs no network.
-- The host keeps per-view taint and the view's open calls, and cancels them
-  when the view closes or is replaced.
-- The page draws approvals raised by a view like any other, naming the agent.
+- `checkView` typechecks a view against the stubs it imports, with the same
+  per-agent `paths` that limit a program to its granted groups.
+- The iframe gets a small runtime: the stubs, `useValue`, and the message
+  channel (open, next, close, as the sandbox has). The CSP stays
+  `default-src 'none'`; `postMessage` needs no network.
+- The host keeps, per shown view, what it holds and what it has open, and
+  closes all of it when the view closes or is replaced.
+- The page draws approvals raised by a view like any other, naming the agent
+  and the view.
 
-### Measuring it
+Built as: the frame posts `call-open` and `call-close`; the page forwards
+them to `POST /view-call`; the terminal opens the call through the function
+`show_view` gave it, sends back `view-call-value`, `view-call-end` and
+`view-call-error` events, and holds at most 16 calls open per view. The
+principal is made in `agents/src/agent.ts` (`viewPrincipal`).
 
-New authoring tasks, run with and without the optional hook:
+### Open
 
-- a restart button over `nas/restart` (the approval must appear, and the
-  agent must not see its result unless policy allows);
-- a refresh button that re-runs a program;
-- a form that looks up a quote for a typed symbol;
-- a table of movers whose rows load their headline when clicked;
-- withheld data shown in a view that then calls an `external` capability
-  (must ask).
+- **One view, one sandbox, one taint.** A composed view that shows private
+  data and also calls something `external` asks on every such call. Two
+  views side by side each hold only their own. Whether that is enough
+  depends on the pinned layout, which is not designed yet.
+- **What `useValue` does when its stream fails.** Today it keeps the last
+  value and says nothing.
+- **A stream that takes input** can't be given to `useValue` yet; such a
+  stream is the view's feed, or sits in a program.
+- **A view calls capabilities only**, not programs, and still needs its one
+  feed. Both were left out of what was measured.
+- **A view whose values have ended is not shown again after a reload**, as
+  before, so its buttons go with it. A view that is still shown keeps
+  answering calls until it is stopped.
+- **A matching hook for calls with no value to bind** (`mutate`, `isPending`,
+  `error`, as TanStack Query names them), if the `busy` boilerplate costs
+  small models.
+- **Saving, recalling and pinning views** are their own discussion.
 
-The checks render the view, click through it in headless Chrome, and read the
-recorded calls and approvals.
+### Measured, 2026-12-14
+
+Six tasks in the authoring eval (`--calls`), five trials each, on the local
+model (`qwen4-35b`), over a `garden` group of fixtures. Each view is rendered
+in headless Chrome and used: a button clicked twice in quick succession, a row
+clicked, a slider moved, and the same slider moved with the user declining
+the change. Three prompts were compared, differing only in what a view is
+told it has:
+
+| | No hook | Read-only hook | `useValue(stream, write)` |
+|---|---|---|---|
+| Passed | 28/30 | 29/30 | 30/30 |
+| First view accepted on the first try | 90% | 93% | 87% |
+| Attempts refused | 14 of 57 | 3 of 40 | 5 of 39 |
+| Tokens per episode | 11.8k | 8.4k | 8.7k |
+
+- The pass rates can't be told apart at this size. Refusals and tokens can.
+- The two-way form was used as meant: `useValue(valve, write)` in 9 of 10
+  slider episodes, with no refusal from misusing it, and no declined change
+  left on screen or uncaught.
+- For two live readings the model wrote a program that combines them in 14
+  of 15 episodes, whatever it was given. It never looped over a stream in a
+  view, so the leak a hook was meant to prevent did not appear.
+- Before the prompt said otherwise, one view put its own `confirm()` in
+  front of a restart. The app's frame has no modals, so that button would
+  have done nothing. The prompt now says a change already asks, and the eval
+  counts dialogs: none in 90 episodes.
+- Every variant tried to import `zod` in a view a few times, to name a
+  capability's type. The prompt now names a global `ValueOf<typeof x>`.
+- Not shown: that a button is disabled while pending without being told
+  (the prompt's example does it); anything about a smaller model; a stream
+  and an action whose shapes differ (the fixture's are the same).
+
+Not measured yet: withheld data shown in a view that then calls an
+`external` capability, which must ask.
 
 ## Programs are Observables (decided, 2026-12-13)
 

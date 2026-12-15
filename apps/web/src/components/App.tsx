@@ -2,7 +2,7 @@ import { PageEvent } from '@ajit/protocol';
 import { type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { sendAnswer, sendInput } from '../api.ts';
 import { applyEvent, emptyPage, type Entry, openPrompts, type Page, queuePlace } from '../log.ts';
-import { createViewFrames, type ViewFrames } from '../views.ts';
+import { createViewFrames, isFrameEvent, type ViewFrames } from '../views.ts';
 import { Microphone } from '../voice/microphone.ts';
 import { spokenAnswer } from '../voice/rules.ts';
 import { JsonOutput, Line, Note, Prompt, View } from './Entries.tsx';
@@ -56,7 +56,7 @@ export function App() {
 				return;
 			}
 			const event = parsed.data;
-			if (event.kind === 'view-value' || event.kind === 'view-status') {
+			if (isFrameEvent(event)) {
 				frames.deliver(event);
 			}
 			dispatch(event);

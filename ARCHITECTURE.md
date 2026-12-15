@@ -37,7 +37,7 @@ page (apps/web) ──POST /input──▶ http.ts ──▶ commands.ts Shell
     │                            gate.resolve(who, owner, name) → Invokable   
     │                              ├─ "caps/x/y" → the gate below, directly
     │                              └─ program   → bundleProgram (esbuild)
-    │                                             → sandbox/quickjs.runInSandbox
+    │                                             → programs/sandbox/quickjs.runInSandbox
     │                                                 host: open · next · close · sleep · log
     │                                                     ▼
     │                            the gate asks who: reaches · ruleFor · holds; asks the user (GateUi)
@@ -50,38 +50,26 @@ page (apps/web) ──POST /input──▶ http.ts ──▶ commands.ts Shell
 
 ## Modules
 
-The kernel, `@ajit/core` (`packages/core/src/`):
+The kernel, `@ajit/core` (`packages/core/src/`), is five groups. Each one's README
+is the reference for it, and each depends only on the ones above it:
 
-| File | Role |
+| Group | The question it answers |
 |---|---|
-| `define.ts` | What a developer writes: `request`, `stream` and `action` each return a `Capability`, with `gives` (`'one' \| 'many' \| 'none'`) and the defaults filled in. `run(input, { signal })` returns a promise, an async iterable, or a promise of nothing; the run is over when `signal` aborts. An action has no `output` and no projections, and its `effect` defaults to "mutating". `projections` name narrower views of the output, each with its own `output`, `transform` and `sensitive`. For programs it declares (types only) `sleep`, `OutputOf<T>`, `CapFn<T>`, whose shape follows `gives`, and `ProjectionFn<T, K>`. Programs are plain functions, typed from what they return. |
-| `invoke.ts` | Runs a capability as an `AsyncGenerator` on the host. Parses input before `run` and each value after, fails a run whose result is another kind than `gives` says, gives nothing for one that gives none, and treats a rejection after its own abort as the end of the run. `givesMany` and `valuesOf` are shared with the sandbox, which uses them to read what a program returned, an Observable included. |
-| `streams.ts` | Host only: the Observable is the host's one stream type, from a capability's run to the sink that reads it. `fromRun` wraps anything that runs with a signal (a capability's `run`, a program in the sandbox) in a cold Observable, the one place an async iterable becomes one; `fromLater` is an Observable known only after a wait, such as the user's answer. `SharedRuns` gives one run per capability and input to everyone reading it, for capabilities with no `effect`; a late reader gets the latest value first, and the run stops when its last reader leaves. `project` maps a run through a projection, hiding errors where the projection declassifies. |
-| `registry.ts` | Loads `caps/<group>/<name>.ts` into a `CatalogueEntry`: the capability, its name and group, its `gives`, and its `input`/`output` printed as zod source from the schemas themselves (`zod-source.ts`), however they were written or composed. Output is required for one and many, and refused for none. `capModule` builds the stub a program imports in the sandbox from that same source, so what the agent reads is what a program gets; each projection is a named export of it. The loader prints each projection's output and resolves its `sensitive`. |
-| `zod-source.ts` | Prints a zod schema as zod from its definition. Kinds it can't print show as `z.unknown() /* kind */`; `.refine`/`.transform` don't print, but the host still enforces them. Code comments don't reach the agent: `.describe()` does. |
-| `programs.ts` | `Programs`: one agent's programs (`agent.programs`), in its home. `save` writes a program to the agent's home, writes a per-program tsconfig whose `paths` map only granted groups, runs `tsc` (about 130 ms), adds hints to common errors, and records what it found: broken, or what the program gives and the schemas it declares. What it gives is read from its types (a second `tsc` run writes the declaration of a constant whose type is the answer); the schemas come from loading its bundle in the sandbox without calling it. The two probes add about 150 ms to a save. `shapeOf` gives the record back, so a sink knows a program's kind before running it. `checkView` typechecks a view against the real output type of what feeds it, and refuses one whose source gives nothing. `bundle` builds a program with esbuild; `read` and `list` are how the runtime and the shell see an agent's programs. Imports follow `imports.ts` at every step. |
-| `store.ts` | What is remembered about agents, behind one interface: `Store` is five `Table`s (agent records, per-capability rules, what each conversation holds, each conversation's messages, what each program's last save found), each with a Map's methods. `memoryStore()` is five Maps. Only `Agents` and the agents it makes read or write it. Program sources are files in the agent's home, under `Dirs`. |
-| `sqlite-store.ts` | `sqliteStore(path)`: the same `Store` in one SQLite file, through Node's built-in `node:sqlite`, which is synchronous as the interface is. One table, `records (table_name, name, value)`, holds all five tables as JSON; a context's Sets are stored as arrays. Each table is read whole at open and kept in a Map, so `get` gives the same object each time (the runtime tells its agents by identity), and `set` and `delete` change the file and the Map together. The file is created readable by its owner only. The server uses it when `AJIT_STORE` is set, and then leaves the homes as they were at the last stop. |
-| `imports.ts` | What a program or view may import, decided once: `importRefusal`. A program: `a-jit`, `zod`, `caps/<group>/<name>`, other programs in its own home and, in the RxJS style, `rxjs`. A view: React and its setup's libraries. The rule runs on the source when it is saved, before anything is written or typechecked; on the files `tsc --listFiles` says it read, withholding the typecheck's output if one is outside the home, the granted stubs, the capabilities and node_modules; and on each import when bundling. |
-| `sandbox/quickjs.ts` | QuickJS: 128 MiB of memory, a 2 s CPU slice per entry. `Date` and `Math.random` work. Host functions (`open`, `next`, `close`, `sleep` up to 60 s, `log`) are passed in as one object, never put on `globalThis`. `host.open` gives an Observable, read through an `Inbox`. |
-| `sandbox/inbox.ts` | The one place a pushed stream is pulled: a capability's Observable on one side, a program taking one value at a time on the other, since only a pull protocol over JSON crosses into QuickJS. It holds at most 1024 values. When it is full the stream is stopped and the program's next read fails, naming the capability; values are never dropped silently. |
-| `sandbox/runtime.ts` | `a-jit` as seen inside QuickJS: capabilities as functions that call the host (`__cap`: a promise for one value or none, an async generator for many), `sleep`, timers for RxJS, `console.log` forwarded to the user, and `start()`, which the host drives through the bundle's CJS exports. `start` calls the program's function and reads what it returned: many values, one, or none. `request`, `stream` and `action` throw here: a program is a plain function. |
-| `policy.ts` | What an agent may do without asking, decided in one place: `decide(policy, subject, action, override)`, pure. A floor on the capability (destructive, or `approval: "always"`) comes first, then the agent's rule for that one capability (`CapabilityRules`, one per agent, kept in a table of the store: what the user answered "always" to, or set with `/allow`, `/ask` or `/deny`), then the agent's own policy. Three actions: `read`, `change`, and `send` (private data to an `external` capability), which asks at least and can only be denied. `Principal` is the interface the gate asks: `name`, `reaches(cap)`, `ruleFor(subject, action)`, `holds`, and `rules`, where an "always" is kept. An `Agent` is one; `USER` is the other, which reaches everything, asks before a change, and has nowhere to keep an "always". |
-| `agents.ts` | An agent as the app holds it. `Agent` carries its policy, its `rules` for single capabilities, its `conversation` and its `programs`, and answers for itself: `capabilities()`, `ruleFor(subject, action)`, `readRules(held)`. `Conversation` is the messages with the model together with what they hold (labels and sources), so `startFresh` clears both; `absorb` is the only way it grows. `Agents` is the registry: it makes every agent, from a stored record or `create(name, groups)`, and it and the agents it made are the only code that touches the store. The classes are exported as types only, so an agent in hand is one a registry made. `model` (local or external) is where the agents' model runs. |
-| `taint.ts` | What data is derived from: `Held` is labels (`sensitive`, `untrusted`) and sources. A run's `Taint` and what a conversation holds are the same shape. `recordRead` is the one place a read puts labels on a run (a projection taints as itself); `merged` combines two holders. |
-| `target.ts` | Names, parsed and written in one place: `<group>/<name>#<projection>` (`parseCapabilityRef`, `capabilityRefText`) and a target that is either `caps/…` or a program's name (`parseTarget`, `targetLabel`). |
-| `gate.ts` | `Gate`: every capability call goes through it, direct or from a program. It keeps nothing about agents: whoever asks brings a `Principal`. `resolve(who, owner, name)` gives an `Invokable`, the handle every sink opens: a capability or one of `owner`'s programs, with its `shape` when known and `open(input, { taint, hold })`, whose `values` are an Observable: subscribing starts the run and unsubscribing ends it. Admitting a call checks `who.reaches(cap)`, asks where `who.ruleFor` or a flow rule says to (`askBeforeStarting`), and records the read on the run's taint. The two flow rules judge the run's taint merged with `who.holds`: holding private data, any `external` call asks; holding outside text, any change asks and offers no "always". It reaches the user only through `GateUi`: `ask`, `show`, `say`, `log`. `HEADLESS` is a user who refuses everything, for evals. |
-| `sinks.ts` | Functions over a gate and an agent. `collect(gate, request)` gathers values for a caller allowed to see them all, the user's `/run` and `deliver`: it subscribes, and unsubscribes when the values end or the deadline passes (time-limited, paused while the user is asked; given a limit for one value and one for many, it applies the one for what the run turns out to give). `deliver(gate, agent, request)` is the agent sink: it returns a `Delivery` (`output`, `done`, `failed`, `nothing-arrived` or `withheld`), deciding what the agent's conversation may receive and absorbing what it did; a withheld run gets one result however it ended, built from what was known before it ran. `readRule` decides and touches nothing; `mayRead` shows the output, asks, and absorbs. `readableInstead` lists the projections an agent may read of what a program imports, for the withheld result. |
+| [`capability/`](packages/core/src/capability/README.md) | What can a developer write, and how is it loaded and run? |
+| [`policy/`](packages/core/src/policy/README.md) | What may an agent read, change and send, and when is the user asked? |
+| [`programs/`](packages/core/src/programs/README.md) | How is the code an agent writes checked, and run where it reaches nothing but capabilities? |
+| [`agents/`](packages/core/src/agents/README.md) | What is an agent, and what is remembered about it? |
+| [`runs/`](packages/core/src/runs/README.md) | What happens when something runs, and what reaches the agent? |
 
 Agents, `@ajit/agents` (`packages/agents/src/`):
 
 | File | Role |
 |---|---|
-| `agent.ts` | The system prompt (capabilities with copyable usage lines and zod source, and an "How to answer" order: direct runs, then `show_view`, then programs), the four tools, the conversation loop (`converse` reads the agent's messages and keeps what the turn added), and tool dispatch. It reaches the user through `Surface`: `say`, `note`, `busy`, `ask`, `startView`. Errors from runs the agent may not read go to the user only. `CallOptions` lets a side request set reasoning, a token cap and temperature. A run the agent may not read gives one `withheld()` result however it ended; the user sees the real ending. `run_program` calls `deliver` and only words the `Delivery` as a tool result. |
+| `agent.ts` | The system prompt (capabilities with copyable usage lines and zod source, and an "How to answer" order: direct runs, then `show_view`, then programs), the four tools, the conversation loop (`converse` reads the agent's messages and keeps what the turn added), and tool dispatch. It reaches the user through `Surface`: `say`, `note`, `busy`, `ask`, `startView`. `show_view` gives the surface a `ViewCall`: what the view calls is resolved by the gate for a principal with the agent's reach and rules, the view's own taint, and nowhere to keep an "always". Errors from runs the agent may not read go to the user only. `CallOptions` lets a side request set reasoning, a token cap and temperature. A run the agent may not read gives one `withheld()` result however it ended; the user sees the real ending. `run_program` calls `deliver` and only words the `Delivery` as a tool result. |
 | `clock.ts` | Puts the date, time and zone on each user message, since models don't know the date. Not in the system prompt, which stays byte-identical so it stays cached. `AJIT_TIME_ZONE` names the user's zone when the machine's differs; the authoring eval uses a fixed clock matching its dated fixtures. |
 | `router.ts` | Picks the agent for a message without `@`. Its prompt lists each agent and what it can do. It never sees data. |
 | `openai.ts` | An OpenAI-compatible client; passes `reasoning_effort`, `max_tokens`, `temperature` when asked. |
-| `views.ts` | Bundles agent TSX with Preact 11 into a CSP-locked `srcdoc` iframe (`default-src 'none'`). Values arrive by `postMessage`. |
+| `views.ts` | Bundles agent TSX with Preact 11 into a CSP-locked `srcdoc` iframe (`default-src 'none'`). Values arrive by `postMessage`. A view's capability imports become functions that post the call to the page (`call-open`, `call-close`) and resolve with what comes back; `useValue(stream, write)` from "a-jit" binds a stream's value to a setter. `ViewSetup.calls` turns this off. |
 
 `@ajit/protocol` (`packages/protocol/src/index.ts`) holds `PageEvent` and the
 request bodies the page and server exchange, as zod schemas (`zod/mini`, so the
@@ -94,11 +82,11 @@ The server (`apps/server/src/`, `@ajit/server`):
 |---|---|
 | `main.ts` | Configures dirs, loads caps, picks the model, and puts HTTP in front of `createApp`. |
 | `app.ts` | `createApp(caps, model, dirs, store?)`: `Terminal`, `Agents`, `Gate`, `Conversations` and `Shell`, wired as the app and the scenarios both use them. |
-| `terminal.ts` | `Terminal`: the event log every page replays, prompts (spoken answers refused where a key is needed), live views, each a subscription to its values that stopping the view ends. Implements `Surface`, and `GateUi` as `terminal.gateUi`, whose prompts alone come from "system". Agent names that could pass for it are reserved. |
+| `terminal.ts` | `Terminal`: the event log every page replays, prompts (spoken answers refused where a key is needed), live views, each a subscription to its values that stopping the view ends, and the calls each view has open (`viewCall`), which stopping it closes. Implements `Surface`, and `GateUi` as `terminal.gateUi`, whose prompts alone come from "system". Agent names that could pass for it are reserved. |
 | `conversations.ts` | Routing without `@`, follow-ups to the last agent, and one queue per agent. The messages are the agent's own (`agent.conversation`); only the queue is the server's. `idle()` waits for every agent, for scripts. |
 | `commands.ts` | `Shell`: a line starting with `/` is a command, one starting with `@<agent>` a message for that agent, and anything else a message to route; spoken lines are always messages. One name per thing: `@<agent>`, `@<agent>/<program>`, `caps/<group>/<name>`, `caps/<group>/<name>#<projection>`. `/allow`, `/ask` and `/deny` set an agent's rule (`@<agent> <read\|change\|send> [sensitive]`), clearing the overrides of that kind, or with a capability, a rule for that one; `/reset` removes those; `/agents` lists both. `/fresh` starts a conversation over. |
 | `test/scenarios/` | The app driven by script: `harness.ts` (scripted user and agents, the episode), `scenarios.ts` (guards, the review's findings, and accepted risks), `caps/` (a capability per finding), `report.ts` (`npm run scenarios`). |
-| `http.ts` | Hono on `@hono/node-server`: the page's files, `/events` SSE, `/input`, `/answer`, `/transcribe`. A body that doesn't parse gets 400. Decides nothing, except which requests come from its own page: `checkRequest` refuses a `Host` other than `127.0.0.1` or `localhost` on its port (DNS rebinding), and a POST without its own `Origin` or without its endpoint's content type (`application/json`, or `audio/wav` for speech), so another web page can't send commands or answer prompts. `AJIT_ALLOWED_HOSTS` adds `host:port` names, e.g. a forwarded port. |
+| `http.ts` | Hono on `@hono/node-server`: the page's files, `/events` SSE, `/input`, `/answer`, `/view-call`, `/transcribe`. A body that doesn't parse gets 400. Decides nothing, except which requests come from its own page: `checkRequest` refuses a `Host` other than `127.0.0.1` or `localhost` on its port (DNS rebinding), and a POST without its own `Origin` or without its endpoint's content type (`application/json`, or `audio/wav` for speech), so another web page can't send commands or answer prompts. `AJIT_ALLOWED_HOSTS` adds `host:port` names, e.g. a forwarded port. |
 | `demo/scripted.ts` | A scripted model with canned flows and a word-matching router, for running without one. Exported as `@ajit/server/demo` for the authoring eval. |
 
 The page (`apps/web/src/`, `@ajit/web`): components written against React's
@@ -111,7 +99,7 @@ bundles them when the server first serves the page; there is no build step.
 | `log.ts` | A pure reducer from server events to log entries, and the queue of open prompts (digit keys answer the oldest; the rest are marked waiting). |
 | `components/` | The log, the JSON tree, prompts, views and the command line. |
 | `components/AgentText.tsx` | Agents' replies, through react-markdown with remark-gfm for tables. Raw HTML shows as text. Links show their address as text and are never clickable, so a reply can't carry data to another host on a click. |
-| `views.ts` | Holds a view's values until its sandboxed frame has loaded, then posts them in. |
+| `views.ts` | Holds a view's values until its sandboxed frame has loaded, then posts them in, with what the view's own calls gave. The `View` component forwards the frame's calls to `/view-call`. |
 | `voice/rules.ts` | Spoken input with no DOM: the pause rules, matching a spoken answer to a prompt, WAV encoding. |
 | `voice/microphone.ts` | Silero VAD (`@ricky0123/vad-web`) judges each 32 ms frame; the frames go through the pause rules. |
 
@@ -412,8 +400,25 @@ Still open:
 - A stream that calls a mutating or external capability in a loop prompts every
   time (design open question #2).
 - `Terminal`'s history grows without bound.
-- `schemaParts` takes the first `input:` after `export default`, which an
-  `output` containing a field named `input` would confuse.
+- **A view's calls drop what its agent holds.** An agent that has read private
+  data can send it out through a view with no prompt, and after outside text a
+  view can make an allowed change unasked (`viewPrincipal` in
+  `agents/src/agent.ts`). Reproduced 2026-12-14, before interactive views were
+  committed.
+- **`/fresh` keeps programs.** Private data written into a program as a constant
+  comes back with no label once the conversation starts over. Reproduced
+  2026-12-14.
+- **Two views of one source, checked together, share a working file**, so one
+  gets the other's verdict (`programs/view-check.ts`). Reproduced
+  2026-12-14.
+- **A private read that times out leaves no label.** The agent is told nothing
+  arrived, which can depend on the data, but its conversation records nothing
+  (`nothing-arrived` in `runs/deliver.ts`). Reproduced 2026-12-15.
+- Conversations are never trimmed, and a tool result can be any size.
+- `external` implies `untrusted`, so reading even a forecast makes every later
+  change ask until `/fresh`.
+- The authoring eval's ordinary tasks have not been run with view calls on,
+  which is how the app ships.
 - `brave/news` throws without `BRAVE_SEARCH_API_KEY`; nothing makes headlines up.
 
 ## Next

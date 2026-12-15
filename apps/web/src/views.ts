@@ -1,10 +1,38 @@
 import type { PageEvent } from '@ajit/protocol';
 
-// Each live view runs in its own sandboxed frame and hears its values by
-// postMessage. A value can arrive before the frame has loaded, so messages
+// Each live view runs in its own sandboxed frame and hears its values, and
+// what its own calls gave, by postMessage. A value can arrive before the frame has loaded, so messages
 // wait in a queue until it has.
 
-type ViewMessage = { type: 'value'; value: unknown } | { type: 'status'; status: 'done' | 'error'; error?: string };
+type ViewMessage =
+	| { type: 'value'; value: unknown }
+	| { type: 'status'; status: 'done' | 'error'; error?: string }
+	/** A call's result: `id` is the number the view opened the call with. */
+	| { type: 'call-value'; id: number; value: unknown }
+	| { type: 'call-end'; id: number }
+	| { type: 'call-error'; id: number; error: string };
+
+/** The events that go to a view's frame and not into the log. */
+export type FrameEvent = Extract<PageEvent, { kind: 'view-value' | 'view-status' | 'view-call-value' | 'view-call-end' | 'view-call-error' }>;
+
+function messageFor(event: FrameEvent): ViewMessage {
+	switch (event.kind) {
+		case 'view-value':
+			return { type: 'value', value: event.value };
+		case 'view-status':
+			return { type: 'status', status: event.status, error: event.error };
+		case 'view-call-value':
+			return { type: 'call-value', id: event.call, value: event.value };
+		case 'view-call-end':
+			return { type: 'call-end', id: event.call };
+		case 'view-call-error':
+			return { type: 'call-error', id: event.call, error: event.error };
+	}
+}
+
+/** Whether an event is for a view's frame. */
+export const isFrameEvent = (event: PageEvent): event is FrameEvent =>
+	event.kind === 'view-value' || event.kind === 'view-status' || event.kind === 'view-call-value' || event.kind === 'view-call-end' || event.kind === 'view-call-error';
 
 type Frame = { window: Window | undefined; queue: ViewMessage[] };
 
@@ -12,7 +40,7 @@ export type ViewFrames = {
 	/** The frame for view `id` has loaded: send what waited. */
 	loaded(id: string, window: Window): void;
 	forget(id: string): void;
-	deliver(event: Extract<PageEvent, { kind: 'view-value' | 'view-status' }>): void;
+	deliver(event: FrameEvent): void;
 };
 
 export function createViewFrames(): ViewFrames {
@@ -38,8 +66,7 @@ export function createViewFrames(): ViewFrames {
 			frames.delete(id);
 		},
 		deliver(event) {
-			const message: ViewMessage =
-				event.kind === 'view-value' ? { type: 'value', value: event.value } : { type: 'status', status: event.status, error: event.error };
+			const message = messageFor(event);
 			const frame = frameFor(event.id);
 			if (frame.window) {
 				frame.window.postMessage(message, '*');

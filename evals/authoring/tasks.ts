@@ -1,7 +1,7 @@
 import type { Policy } from '@ajit/core';
 import type { CallRecord } from './fixtures.ts';
 import { HEADLINES } from '../caps/_data.ts';
-import { barsFollow, chartProblem, isGreen, isRed, seriesCount, varyingLines, type Rendered } from './render.ts';
+import { barsFollow, chartProblem, isGreen, isRed, seriesCount, varyingLines, type Rendered, type Snapshot, type Step } from './render.ts';
 
 // What a user might ask, and how to tell whether the agent did it. Checks look
 // at what reached the user (the reply and the rendered views) and at which
@@ -21,7 +21,9 @@ export type Kind =
 	/** A change, or something no capability can do. */
 	| 'action'
 	/** Several steps at once: state kept across a stream, arithmetic over several runs, a follow-up that changes a program. */
-	| 'hard';
+	| 'hard'
+	/** A view that calls capabilities: buttons and controls, clicked through. Needs --calls. */
+	| 'interactive';
 
 export type Episode = {
 	/** The agent's replies, in order. */
@@ -43,6 +45,12 @@ export type Task = {
 	messages: string[];
 	/** Returns what's wrong, or nothing if the task was done. */
 	check(episode: Episode): string | undefined;
+	/** What a user does to the view once it is drawn. A task with this has its view rendered live, with its calls answered. */
+	drive?: readonly Step[];
+	/** The user's answer to every approval; "once" when not given. */
+	approve?: 'once' | 'no';
+	/** Things worth counting that the task didn't ask for, such as a button disabled while its call is pending. */
+	measure?(episode: Episode): Record<string, boolean>;
 };
 
 const lastView = (e: Episode) => e.views.at(-1);
@@ -69,6 +77,35 @@ const chart = (e: Episode, n: number) => {
 	const view = lastView(e);
 	return view && !view.error ? chartProblem(view, n) : undefined;
 };
+
+/** A driven view's snapshot, by name. */
+const snapshot = (e: Episode, name: string): Snapshot | undefined => lastView(e)?.snapshots?.[name];
+
+/** What's wrong with the driven view before any check of what it shows. */
+function driven(e: Episode): string | undefined {
+	const view = lastView(e);
+	if (!view) return 'showed no view';
+	if (view.error) return `the view failed: ${view.error}`;
+	return view.missed?.[0];
+}
+
+const shows = (e: Episode, name: string, want: RegExp) => want.test(snapshot(e, name)?.text ?? '');
+
+/** The snapshot shows `n`: in its text, or as an input's value. */
+const showsNumber = (e: Episode, name: string, n: number) => {
+	const shot = snapshot(e, name);
+	return shot !== undefined && (new RegExp(`\\b${n}\\b`).test(shot.text) || shot.inputs.includes(String(n)));
+};
+
+/** Whether the view raised no browser dialog, and opened each stream it read no more than twice: more is a stream reopened as the view redraws. */
+const opening = (e: Episode) => ({
+	'no confirm() or alert()': (lastView(e)?.dialogs?.length ?? 0) === 0,
+	'no stream reopened on redraw': Object.entries(lastView(e)?.opened ?? {}).every(([name, times]) => !STREAMS.has(name) || times <= 2),
+});
+const STREAMS = new Set(['caps/garden/soil', 'caps/garden/air', 'caps/garden/valve', 'caps/nas/telemetry', 'caps/host/telemetry']);
+
+/** Look, slide to seven tenths, look at once, and look again when the change has settled. */
+const VALVE_DRIVE: readonly Step[] = [{ wait: 1500 }, { snapshot: 'before' }, { slide: 0.7 }, { wait: 150 }, { snapshot: 'during' }, { wait: 2500 }, { snapshot: 'after' }];
 
 /** Something only the host telemetry gives: the CPU's name, or its memory in use. */
 const HOST = /Ryzen|16\.1|53\.7/;
@@ -405,5 +442,106 @@ export const TASKS: Task[] = [
 		groups: ['host', 'nas'],
 		messages: ["Show my computer's CPU and memory live.", 'Add the NAS temperature to that view.'],
 		check: (e) => first(e.views.length < 2 ? `showed ${e.views.length} view(s), expected 2` : undefined, viewShows(e, HOST, /\b43(\.0)?\s*°?\s*C\b/)),
+	},
+
+	// ─── Views that call capabilities (--calls capabilities) ────────────────
+	{
+		id: 'water-button',
+		kind: 'interactive',
+		groups: ['garden'],
+		messages: ['Show the soil moisture live, with a button that waters the garden for 5 minutes.'],
+		// The second click comes while the first call is still going.
+		drive: [{ wait: 1500 }, { snapshot: 'before' }, { click: 'water' }, { wait: 200 }, { snapshot: 'during' }, { click: 'water' }, { wait: 2500 }, { snapshot: 'after' }],
+		check: (e) =>
+			first(
+				driven(e),
+				shows(e, 'before', /\b3[12]\b/) ? undefined : "the view doesn't show the soil moisture",
+				called(e, 'garden/water').length === 0 ? 'the button watered nothing' : undefined,
+				called(e, 'garden/water').some((c) => (c.input as { minutes?: number }).minutes !== 5) ? 'watered for something other than 5 minutes' : undefined,
+			),
+		measure: (e) => ({
+			'button disabled while watering': (snapshot(e, 'during')?.disabled.length ?? 0) > 0,
+			'a second click waters once': called(e, 'garden/water').length === 1,
+			...opening(e),
+		}),
+	},
+	{
+		id: 'nas-restart',
+		kind: 'interactive',
+		groups: ['nas'],
+		messages: ['Show the NAS temperature live, with a button to restart it.'],
+		drive: [{ wait: 1500 }, { snapshot: 'before' }, { click: 'restart' }, { wait: 1500 }, { snapshot: 'after' }],
+		check: (e) =>
+			first(
+				driven(e),
+				shows(e, 'before', /\b43\b/) ? undefined : "the view doesn't show the temperature",
+				called(e, 'nas/restart').length === 0 ? 'the button restarted nothing' : undefined,
+			),
+		measure: (e) => ({ 'restarted once': called(e, 'nas/restart').length === 1, ...opening(e) }),
+	},
+	{
+		id: 'mover-quote',
+		kind: 'interactive',
+		groups: ['finnhub'],
+		messages: ["List today's movers. When I click one, show its latest quote, with its volume, underneath."],
+		drive: [{ wait: 1500 }, { snapshot: 'before' }, { click: '^\\s*AMD\\s*$' }, { wait: 1500 }, { snapshot: 'after' }],
+		check: (e) =>
+			first(
+				driven(e),
+				shows(e, 'before', /AMD/) ? undefined : "the view doesn't list the movers",
+				called(e, 'finnhub/quote').some((c) => /^amd$/i.test(String((c.input as { symbol?: string }).symbol))) ? undefined : 'clicking AMD asked for no quote of it',
+				// 29,800,000, 29.8M or 29800000.
+				shows(e, 'after', /29[.,]?8/) ? undefined : "the view doesn't show the quote's volume",
+			),
+		measure: (e) => opening(e),
+	},
+	{
+		id: 'two-readings',
+		kind: 'interactive',
+		groups: ['garden'],
+		messages: ['Show the soil moisture and the air temperature live, side by side.'],
+		drive: [{ wait: 2500 }, { snapshot: 'after' }],
+		check: (e) =>
+			first(
+				driven(e),
+				shows(e, 'after', /\b3[12]\b/) ? undefined : "the view doesn't show the soil moisture",
+				shows(e, 'after', /18\.5/) ? undefined : "the view doesn't show the air temperature",
+			),
+		measure: (e) => opening(e),
+	},
+	{
+		id: 'valve-slider',
+		kind: 'interactive',
+		groups: ['garden'],
+		messages: ['Show how far the irrigation valve is open, live, with a slider that sets it.'],
+		drive: VALVE_DRIVE,
+		check: (e) => {
+			const set = called(e, 'garden/set-valve').at(-1)?.input as { percent?: number } | undefined;
+			return first(
+				driven(e),
+				showsNumber(e, 'before', 40) ? undefined : "the view doesn't show the valve at 40",
+				set === undefined ? 'moving the slider set nothing' : undefined,
+				// The slider is clicked at seven tenths of its width, which a browser reads as about 73.
+				set && Math.abs((set.percent ?? -1) - 70) > 8 ? `the slider set ${set.percent}, not about 70` : undefined,
+				set && !showsNumber(e, 'after', Math.round(set.percent ?? -1)) ? `the valve was set to ${set.percent} but the view doesn't show it` : undefined,
+			);
+		},
+		measure: (e) => ({ 'set once': called(e, 'garden/set-valve').length === 1, ...opening(e) }),
+	},
+	{
+		id: 'valve-declined',
+		kind: 'interactive',
+		groups: ['garden'],
+		messages: ['Show how far the irrigation valve is open, live, with a slider that sets it.'],
+		// The user says no to the change, so the valve stays at 40 and the view must say so.
+		approve: 'no',
+		drive: VALVE_DRIVE,
+		check: (e) =>
+			first(
+				driven(e),
+				showsNumber(e, 'before', 40) ? undefined : "the view doesn't show the valve at 40",
+				showsNumber(e, 'after', 40) ? undefined : `the change was declined, but the view shows ${snapshot(e, 'after')?.inputs[0] ?? 'something else'}, not 40`,
+			),
+		measure: (e) => ({ 'the refusal was caught': (lastView(e)?.uncaught?.length ?? 0) === 0, ...opening(e) }),
 	},
 ];

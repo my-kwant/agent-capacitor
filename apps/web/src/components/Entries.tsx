@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { Entry, QueuePlace } from '../log.ts';
+import { sendViewCall } from '../api.ts';
 import type { ViewFrames } from '../views.ts';
 import { AgentText } from './AgentText.tsx';
 import { JsonTree } from './JsonTree.tsx';
@@ -69,15 +70,26 @@ export function JsonOutput({ entry }: { entry: Extract<Entry, { kind: 'json' }> 
 	);
 }
 
-/** A live view in a sandboxed frame. It reports its height; values reach it through `frames`. */
+/** A live view in a sandboxed frame. It reports its height and what it calls; values and results reach it through `frames`. */
 export function View({ entry, frames }: { entry: Extract<Entry, { kind: 'view' }>; frames: ViewFrames }) {
 	const frame = useRef<HTMLIFrameElement>(null);
 	const [height, setHeight] = useState(60);
 
 	useEffect(() => {
 		const onMessage = (message: MessageEvent) => {
-			if (message.source === frame.current?.contentWindow && message.data?.type === 'height') {
-				setHeight(Math.min(Number(message.data.height) || 60, 600));
+			if (message.source !== frame.current?.contentWindow) {
+				return;
+			}
+			const data = message.data;
+			if (data?.type === 'height') {
+				setHeight(Math.min(Number(data.height) || 60, 600));
+			}
+			// The frame has no network: what it calls goes through the page to the server, which asks the gate.
+			if (data?.type === 'call-open' && typeof data.id === 'number' && typeof data.name === 'string') {
+				void sendViewCall({ action: 'open', view: entry.id, call: data.id, name: data.name, input: data.input });
+			}
+			if (data?.type === 'call-close' && typeof data.id === 'number') {
+				void sendViewCall({ action: 'close', view: entry.id, call: data.id });
 			}
 		};
 		addEventListener('message', onMessage);

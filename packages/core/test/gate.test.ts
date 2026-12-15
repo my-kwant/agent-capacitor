@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { invoke } from '../src/invoke.ts';
-import { outsideFiles } from '../src/imports.ts';
+import { invoke } from '../src/capability/invoke.ts';
+import { outsideFiles } from '../src/programs/imports.ts';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { Agents, HEADLESS, USER, Gate, newTaint, loadCaps, type Agent, type Approval, type CatalogueEntry, type CollectResult, collect, deliver, mayRead, readable, readableInstead } from '../src/index.ts';
 

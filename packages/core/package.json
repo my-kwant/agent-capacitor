@@ -6,7 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./define": "./src/define.ts"
+    "./define": "./src/capability/define.ts"
   },
   "scripts": {
     "test": "tsx --test test/*.test.ts",

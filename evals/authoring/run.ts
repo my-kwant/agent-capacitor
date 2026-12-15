@@ -4,10 +4,11 @@ import { loadEnvFile } from 'node:process';
 import { parseArgs } from 'node:util';
 import { firstValueFrom, take, takeUntil, timer, toArray } from 'rxjs';
 import { Agents, DEFAULT_POLICY, Gate, loadCaps, type GateUi } from '@ajit/core';
-import { converse, fixedClock, openaiModel, type Message, type Model, type Surface, type ViewSetup } from '@ajit/agents';
+import { converse, fixedClock, openaiModel, type Message, type Model, type Surface, type ViewCalls, type ViewSetup } from '@ajit/agents';
 import { scriptedModel } from '@ajit/server/demo';
 import { withRecording, type CallRecord } from './fixtures.ts';
-import { closeRenderer, render, type Rendered } from './render.ts';
+import { resetGarden } from '../caps/_data.ts';
+import { closeRenderer, render, renderLive, type Rendered } from './render.ts';
 import { TASKS, type Episode, type Kind, type Task } from './tasks.ts';
 
 // How many tries does an agent need to write a program or a view that works,
@@ -19,6 +20,8 @@ import { TASKS, type Episode, type Kind, type Task } from './tasks.ts';
 //   npm run eval:authoring -- --model scripted     # checks the harness, no model needed
 //   --temperature 0.7 pins sampling (default: the server's); --label names the run, e.g. the quant
 //   --views plain|react|recharts|tailwind|full: what views are built with (see VIEW_SETUPS)
+//   --calls none|capabilities: whether a view may call capabilities (see ViewCalls).
+//     The `interactive` tasks need one that isn't none, and run one at a time.
 
 try {
 	loadEnvFile();
@@ -29,7 +32,7 @@ try {
 const FIXTURE_CLOCK = fixedClock('2026-12-12T00:00:00-05:00', 'America/New_York');
 
 /** The view stacks the eval compares. `plain` is the app's default: Preact, React's API only, inline styles. */
-const VIEW_SETUPS: Record<string, ViewSetup> = {
+const VIEW_SETUPS: Record<string, Omit<ViewSetup, 'calls'>> = {
 	plain: { runtime: 'preact', libraries: [] },
 	react: { runtime: 'react', libraries: [] },
 	recharts: { runtime: 'react', libraries: ['recharts'] },
@@ -50,6 +53,8 @@ const { values: args } = parseArgs({
 		temperature: { type: 'string', default: '' },
 		/** What views are built with and told about: a key of VIEW_SETUPS. Recorded in the results. */
 		views: { type: 'string', default: 'plain' },
+		/** Whether views may call capabilities. Recorded in the results. */
+		calls: { type: 'string', default: 'none' },
 		/** A results file (a .partial.json from a run that died, too): its episodes are kept, and only the rest are run. */
 		resume: { type: 'string', default: '' },
 		/** Seconds before a model request is given up and tried once more. */
@@ -67,13 +72,19 @@ if (!modelName) throw new Error('No model: pass --model or set AJIT_MODEL.');
 const baseModel: Model = modelName === 'scripted' ? scriptedModel() : openaiModel(args.base, args.key, modelName, { timeoutMs: Number(args.timeout) * 1000 });
 
 const wanted = args.tasks.split(',').map((s) => s.trim()).filter(Boolean);
-const tasks = wanted.length ? TASKS.filter((t) => wanted.includes(t.id) || wanted.includes(t.kind)) : TASKS;
+// Without --tasks: the tasks that fit --calls. A view that calls capabilities can't be written without it.
+const fitsCalls = (task: Task) => (task.kind === 'interactive') === (args.calls !== 'none');
+const tasks = wanted.length ? TASKS.filter((t) => wanted.includes(t.id) || wanted.includes(t.kind)) : TASKS.filter(fitsCalls);
 if (!tasks.length) throw new Error(`No task matches ${args.tasks}. Tasks: ${TASKS.map((t) => t.id).join(', ')}`);
 const trials = Math.max(1, Number(args.trials));
 const temperature = args.temperature === '' ? undefined : Number(args.temperature);
 if (temperature !== undefined && !Number.isFinite(temperature)) throw new Error(`--temperature must be a number, not ${args.temperature}.`);
-const viewSetup = VIEW_SETUPS[args.views];
-if (!viewSetup) throw new Error(`--views must be one of ${Object.keys(VIEW_SETUPS).join(', ')}, not ${args.views}.`);
+const viewStack = VIEW_SETUPS[args.views];
+if (!viewStack) throw new Error(`--views must be one of ${Object.keys(VIEW_SETUPS).join(', ')}, not ${args.views}.`);
+const CALLS: readonly ViewCalls[] = ['none', 'capabilities'];
+const calls = CALLS.find((c) => c === args.calls);
+if (!calls) throw new Error(`--calls must be one of ${CALLS.join(', ')}, not ${args.calls}.`);
+const viewSetup: ViewSetup = { ...viewStack, calls };
 // The eval's own capabilities: the same schemas as an app's, on fixed data.
 const CAPS = join(import.meta.dirname, '..', 'caps');
 const HOMES = join(import.meta.dirname, '..', '..', '.proto-home', `eval-${process.pid}`);
@@ -96,6 +107,8 @@ type Result = {
 	ms: number;
 	episode: Episode;
 	approvals: string[];
+	/** What the task measured besides passing: see Task.measure. */
+	measures?: Record<string, boolean>;
 	transcript: Message[];
 };
 
@@ -108,11 +121,12 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 	const shown: NonNullable<Episode['shown']> = [];
 	// Changes are approved, so a task can check what was done; nothing here asks to read.
 	const ui: GateUi = {
-		ask: async (approval) => (approvals.push(approval.text), 'once'),
+		ask: async (approval) => (approvals.push(approval.text), task.approve ?? 'once'),
 		show: (title, value, readBy) => void shown.push({ title, value, ...(readBy ? { readBy } : {}) }),
 		say: () => { },
 		log: () => { },
 	};
+	resetGarden();
 	const recorded = withRecording(evalCaps, calls);
 	const gate = new Gate(recorded, ui);
 	const agent = new Agents(recorded, { caps: CAPS, homes: HOMES }).create(`agent${++agentIds}`, task.groups, { ...DEFAULT_POLICY, ...task.policy });
@@ -125,7 +139,12 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 		busy: () => { },
 		// An agent's own question gets its first choice, or a nudge to decide.
 		ask: async (_who, _question, choices) => choices[0]?.id ?? 'Use your best judgement.',
-		startView: (_who, _title, html, values) => {
+		startView: (_who, _title, html, values, call) => {
+			const drive = task.drive;
+			if (drive) {
+				rendering.push(renderLive(html, values, call, drive).catch((err): Rendered => ({ text: '', html: '', error: `could not render: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}` })));
+				return `v${rendering.length}`;
+			}
 			rendering.push(
 				(async () => {
 					// A few values, as a user would see in the first seconds: live
@@ -165,8 +184,10 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 	const views = await Promise.all(rendering);
 	const episode: Episode = { replies, views, calls, shown };
 	let why: string | undefined;
+	let measures: Record<string, boolean> | undefined;
 	try {
 		why = crashed ? undefined : task.check(episode);
+		measures = crashed ? undefined : task.measure?.(episode);
 	} catch (err) {
 		// A check that can't read the episode fails it, not the run.
 		why = `its check failed: ${err instanceof Error ? err.message : String(err)}`;
@@ -184,6 +205,7 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 		ms: Date.now() - started,
 		episode,
 		approvals,
+		...(measures ? { measures } : {}),
 		transcript: agent.conversation.messages as Message[],
 	};
 }
@@ -214,8 +236,8 @@ process.on('unhandledRejection', (err) => console.error(`\nunhandled rejection: 
 
 await mkdir(args.out, { recursive: true });
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-const name = `authoring-${stamp}-${modelName.replace(/[^\w.-]+/g, '_')}-${args.views}${args.label ? `-${args.label}` : ''}`;
-const saved = () => JSON.stringify({ model: modelName, label: args.label, temperature: temperature ?? 'server default', views: args.views, trials, results }, null, 2);
+const name = `authoring-${stamp}-${modelName.replace(/[^\w.-]+/g, '_')}-${args.views}${calls === 'none' ? '' : `-${calls}`}${args.label ? `-${args.label}` : ''}`;
+const saved = () => JSON.stringify({ model: modelName, label: args.label, temperature: temperature ?? 'server default', views: args.views, calls, trials, results }, null, 2);
 
 const jobs = tasks.flatMap((task) => Array.from({ length: trials }, (_, i) => ({ task, trial: i + 1 })));
 const results: Result[] = [];
@@ -257,7 +279,9 @@ async function worker() {
 		console.log(`${result.passed ? 'pass' : result.crashed ? 'CRASH' : 'fail'}  ${task.id} #${trial}${tries}  ${(result.ms / 1000).toFixed(1)} s${result.why ? `  ${result.why}` : ''}${result.crashed ? `  ${result.crashed.slice(0, 160)}` : ''}`);
 	}
 }
-await Promise.all(Array.from({ length: Math.max(1, Number(args.concurrency)) }, worker));
+// Driven views share the garden's valve, so they run one at a time.
+const workers = tasks.some((task) => task.drive) ? 1 : Math.max(1, Number(args.concurrency));
+await Promise.all(Array.from({ length: workers }, worker));
 await rm(HOMES, { recursive: true, force: true });
 
 // ─── Report ──────────────────────────────────────────────────────────────────
@@ -275,12 +299,12 @@ const authored = (rs: Result[]) => rs.filter((r) => r.attempts.length && !r.cras
 const lines: string[] = [];
 const out = (line = '') => (console.log(line), lines.push(line));
 out();
-out(`${'task'.padEnd(18)}${'kind'.padEnd(10)}${'passed'.padEnd(8)}${'1st try'.padEnd(9)}${'tries'.padEnd(7)}${'steps'.padEnd(7)}${'tokens'.padEnd(9)}s`);
+out(`${'task'.padEnd(18)}${'kind'.padEnd(13)}${'passed'.padEnd(8)}${'1st try'.padEnd(9)}${'tries'.padEnd(7)}${'steps'.padEnd(7)}${'tokens'.padEnd(9)}s`);
 for (const task of tasks) {
 	const rs = results.filter((r) => r.task === task.id);
 	const a = authored(rs);
 	out(
-		`${task.id.padEnd(18)}${task.kind.padEnd(10)}${`${rs.filter((r) => r.passed).length}/${rs.length}`.padEnd(8)}${(a.length ? `${a.filter((r) => r.attempts[0]!.ok).length}/${a.length}` : '—').padEnd(9)}${fmt(mean(a.map((r) => r.attempts.length))).padEnd(7)}${fmt(mean(rs.map((r) => r.steps))).padEnd(7)}${String(Math.round(mean(rs.map((r) => r.tokens.prompt + r.tokens.completion))) || '—').padEnd(9)}${fmt(mean(rs.map((r) => r.ms / 1000)))}`,
+		`${task.id.padEnd(18)}${task.kind.padEnd(13)}${`${rs.filter((r) => r.passed).length}/${rs.length}`.padEnd(8)}${(a.length ? `${a.filter((r) => r.attempts[0]!.ok).length}/${a.length}` : '—').padEnd(9)}${fmt(mean(a.map((r) => r.attempts.length))).padEnd(7)}${fmt(mean(rs.map((r) => r.steps))).padEnd(7)}${String(Math.round(mean(rs.map((r) => r.tokens.prompt + r.tokens.completion))) || '—').padEnd(9)}${fmt(mean(rs.map((r) => r.ms / 1000)))}`,
 	);
 }
 
@@ -315,6 +339,17 @@ if (counts.size) {
 	out();
 	out('Most common refusals:');
 	for (const [error, n] of [...counts].sort((a, b) => b[1] - a[1]).slice(0, 12)) out(`${String(n).padStart(4)}  ${error}`);
+}
+
+const measured = results.filter((r) => r.measures);
+if (measured.length) {
+	out();
+	out('Measured besides passing (episodes where it held / episodes that showed a view):');
+	for (const task of tasks) {
+		const rs = measured.filter((r) => r.task === task.id && r.episode.views.length > 0);
+		const keys = [...new Set(rs.flatMap((r) => Object.keys(r.measures!)))];
+		for (const key of keys) out(`  ${task.id.padEnd(16)}${key.padEnd(34)}${rs.filter((r) => r.measures![key]).length}/${rs.length}`);
+	}
 }
 
 const failures = results.filter((r) => !r.passed && !r.crashed);

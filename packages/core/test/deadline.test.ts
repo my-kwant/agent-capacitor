@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { finished, initialState, paused, remainingAt, resumed, started, withLimit } from '../src/deadline.ts';
+import { finished, initialState, paused, remainingAt, resumed, started, withLimit } from '../src/runs/deadline.ts';
 
 // The transitions are pure, so each test walks a deadline through its phases
 // with made-up clock times instead of waiting on real timers.

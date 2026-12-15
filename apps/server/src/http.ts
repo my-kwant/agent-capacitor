@@ -1,7 +1,7 @@
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { serve } from '@hono/node-server';
-import { AnswerBody, InputBody, type TranscribeReply } from '@ajit/protocol';
+import { AnswerBody, InputBody, ViewCallBody, type TranscribeReply } from '@ajit/protocol';
 import { buildPage, type PageFile } from '@ajit/web/build';
 import { Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -24,6 +24,7 @@ const EXTRA_HOSTS = (process.env.AJIT_ALLOWED_HOSTS || '').split(',').map((h) =>
 const POST_TYPES: Record<string, string> = {
 	'/input': 'application/json',
 	'/answer': 'application/json',
+	'/view-call': 'application/json',
 	'/transcribe': 'audio/wav',
 };
 
@@ -124,6 +125,15 @@ export function createApp({ terminal, shell, boundPort }: { terminal: Terminal; 
 		const { id, answer, spoken } = parsed.data;
 		const settled = terminal.answer(id, answer, Boolean(spoken));
 		return c.body(null, settled ? 204 : 409);
+	});
+
+	// A view's frame can't reach the network; the page forwards what it posts.
+	app.post('/view-call', bodyLimit({ maxSize: 100_000 }), async (c) => {
+		const parsed = ViewCallBody.safeParse(await c.req.json().catch(() => undefined));
+		if (!parsed.success) {
+			return c.body(null, 400);
+		}
+		return c.body(null, terminal.viewCall(parsed.data) ? 204 : 404);
 	});
 
 	app.post('/transcribe', bodyLimit({ maxSize: 10_000_000 }), async (c) => {

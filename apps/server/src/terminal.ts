@@ -1,6 +1,6 @@
-import type { Surface } from '@ajit/agents';
+import type { Surface, ViewCall } from '@ajit/agents';
 import type { Choice, Observable, GateUi } from '@ajit/core';
-import type { Option, PageEvent } from '@ajit/protocol';
+import type { Option, PageEvent, ViewCallBody } from '@ajit/protocol';
 
 // What the page shows: the event log every page replays, open prompts, and
 // live views. The gate and the agents write here through their ports; the
@@ -32,11 +32,19 @@ type PromptSettings = {
 	voice?: boolean;
 };
 
+/** Events a reloaded page isn't sent again: a view's values and what its calls gave. */
+const NOT_REPLAYED = new Set<PageEvent['kind']>(['view-value', 'view-call-value', 'view-call-end', 'view-call-error']);
+
+/** How many calls one view may have open at once: a script in a view can open them in a loop. */
+const MAX_OPEN_CALLS = 16;
+
 /** Who may speak as what: the gate's prompts come from "system", and no agent may take these names. */
 export const RESERVED_NAMES = new Set(['system', 'user', 'root', 'router']);
 
 export class Terminal implements Surface {
 	readonly live = new Map<string, Live>();
+	/** What each view that hasn't been stopped may call, and the calls it has open, by the view's own numbers. */
+	private readonly calling = new Map<string, { call: ViewCall; open: Map<number, { unsubscribe(): void }> }>();
 	private readonly listeners = new Set<(event: PageEvent) => void>();
 	private readonly history: PageEvent[] = [];
 	/** Prompts waiting for an answer. Answering or aborting one removes it: a prompt not here is closed. */
@@ -63,8 +71,8 @@ export class Terminal implements Surface {
 	}
 
 	emit(event: PageEvent) {
-		// Live values aren't replayed to a reloaded page; everything else is.
-		if (event.kind !== 'view-value') {
+		// Live values, and what a view's calls gave, aren't replayed to a reloaded page; everything else is.
+		if (!NOT_REPLAYED.has(event.kind)) {
 			this.history.push(event);
 		}
 		for (const listener of this.listeners) {
@@ -163,9 +171,10 @@ export class Terminal implements Surface {
 	// ─── Views ─────────────────────────────────────────────────────────────────
 
 	/** A view is a sink: it subscribes to its values, and stopping it unsubscribes, which ends the run. */
-	startView(who: string, title: string, html: string, values: Observable<unknown>): string {
+	startView(who: string, title: string, html: string, values: Observable<unknown>, call: ViewCall): string {
 		const id = this.nextId('v');
 		this.emit({ kind: 'view', id, who, title, html });
+		this.calling.set(id, { call, open: new Map() });
 		const ended = (status: 'done' | 'error', error?: string) => {
 			this.live.delete(id);
 			this.emit(error === undefined ? { kind: 'view-status', id, status } : { kind: 'view-status', id, status, error });
@@ -174,6 +183,7 @@ export class Terminal implements Surface {
 		let reading: { unsubscribe(): void } | undefined;
 		this.live.set(id, { id, who, title, stop: () => {
 			reading?.unsubscribe();
+			this.stopCalls(id);
 			ended('done');
 		} });
 		reading = values.subscribe({
@@ -183,6 +193,59 @@ export class Terminal implements Surface {
 			complete: () => ended('done'),
 		});
 		return id;
+	}
+
+	/**
+	 * A view opens a call or closes one. A view whose values have ended can
+	 * still call (a list with a button on each row); one that was stopped
+	 * can't. False if there is no such view.
+	 */
+	viewCall(body: ViewCallBody): boolean {
+		const calls = this.calling.get(body.view);
+		if (!calls) {
+			return false;
+		}
+		const { view: id, call } = body;
+		if (body.action === 'close') {
+			calls.open.get(call)?.unsubscribe();
+			calls.open.delete(call);
+			return true;
+		}
+		if (calls.open.has(call)) {
+			return true;
+		}
+		if (calls.open.size >= MAX_OPEN_CALLS) {
+			this.emit({ kind: 'view-call-error', id, call, error: `A view can have ${MAX_OPEN_CALLS} calls open at once.` });
+			return true;
+		}
+		const ended = (event: PageEvent) => {
+			calls.open.delete(call);
+			this.emit(event);
+		};
+		// Held before subscribing: a call that ends at once takes itself out.
+		const closed = { unsubscribe() { } };
+		calls.open.set(call, closed);
+		const reading = calls.call(body.name, body.input).subscribe({
+			next: (value) => this.emit({ kind: 'view-call-value', id, call, value }),
+			error: (err: unknown) => ended({ kind: 'view-call-error', id, call, error: err instanceof Error ? err.message : String(err) }),
+			complete: () => ended({ kind: 'view-call-end', id, call }),
+		});
+		if (calls.open.get(call) === closed) {
+			calls.open.set(call, reading);
+		}
+		return true;
+	}
+
+	/** Closes everything a view has open and stops answering it. True if there was such a view. */
+	stopCalls(id: string): boolean {
+		const calls = this.calling.get(id);
+		if (!calls) {
+			return false;
+		}
+		for (const reading of calls.open.values()) {
+			reading.unsubscribe();
+		}
+		return this.calling.delete(id);
 	}
 
 	// ─── The gate's port ───────────────────────────────────────────────────────

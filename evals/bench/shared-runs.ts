@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -37,7 +37,9 @@ const CAPS = join(ROOT, '.proto-home', 'bench-caps');
 const HOMES = join(ROOT, '.proto-home', 'bench-homes');
 // The definers come from the checkout being measured, not from whichever
 // @ajit/core node_modules resolves to: the contract itself may differ.
-const DEFINE = join(ROOT, 'packages', 'core', 'src', 'define.ts');
+const CORE = join(ROOT, 'packages', 'core');
+const { exports: coreExports } = JSON.parse(await readFile(join(CORE, 'package.json'), 'utf8')) as { exports: { './define': string } };
+const DEFINE = join(CORE, coreExports['./define']);
 const HEADER = `import { z } from 'zod';\nimport { request as one, stream as many } from ${JSON.stringify(DEFINE)};\nconst counters = (globalThis as any).__bench;\n`;
 const CAP_SOURCES: Record<string, string> = {
 	poll: `${HEADER}

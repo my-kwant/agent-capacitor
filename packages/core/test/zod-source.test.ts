@@ -3,8 +3,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { z } from 'zod';
-import { loadCaps } from '../src/registry.ts';
-import { zodSource } from '../src/zod-source.ts';
+import { loadCaps } from '../src/capability/catalogue.ts';
+import { zodSource } from '../src/capability/zod-source.ts';
 
 const Item = z.object({ id: z.number().int().min(1), tags: z.array(z.string()).max(3) });
 const SCHEMA = z.object({
@@ -40,7 +40,7 @@ test('capabilities load however their schemas are written', async () => {
 		await mkdir(join(dir, 'g'));
 		await writeFile(
 			join(dir, 'g', 'named.ts'),
-			`import { z } from 'zod';\nimport { request } from '../../../src/define.ts';\nconst Row = z.object({ n: z.number() })\nexport const Out = z.array(Row)\nexport default request({ description: 'd', output: Out, run: async () => [] });\n`,
+			`import { z } from 'zod';\nimport { request } from '../../../src/capability/define.ts';\nconst Row = z.object({ n: z.number() })\nexport const Out = z.array(Row)\nexport default request({ description: 'd', output: Out, run: async () => [] });\n`,
 		);
 		const caps = await loadCaps(dir);
 		assert.equal(caps.get('g/named')?.schemaSource, 'output: z.array(z.object({\n  n: z.number(),\n}))');

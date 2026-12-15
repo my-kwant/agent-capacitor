@@ -7,6 +7,7 @@ import * as z from 'zod/mini';
 //   GET  /events      server-sent events, each one PageEvent as JSON
 //   POST /input       InputBody → 204
 //   POST /answer      AnswerBody → 204, or 409 if the prompt is gone or refuses a spoken answer
+//   POST /view-call   ViewCallBody → 204, or 404 if there is no such view
 //   POST /transcribe  WAV bytes → TranscribeReply
 
 /** One answer a prompt offers. */
@@ -25,6 +26,10 @@ export const PageEvent = z.discriminatedUnion('kind', [
 	z.object({ kind: z.literal('view'), id: z.string(), who: z.string(), title: z.string(), html: z.string() }),
 	z.object({ kind: z.literal('view-value'), id: z.string(), value: z.unknown() }),
 	z.object({ kind: z.literal('view-status'), id: z.string(), status: z.enum(['done', 'error']), error: z.optional(z.string()) }),
+	/** What a view's own call gave: `call` is the number the view opened it with. A call ends, or fails, once. */
+	z.object({ kind: z.literal('view-call-value'), id: z.string(), call: z.number(), value: z.unknown() }),
+	z.object({ kind: z.literal('view-call-end'), id: z.string(), call: z.number() }),
+	z.object({ kind: z.literal('view-call-error'), id: z.string(), call: z.number(), error: z.string() }),
 	/**
 	 * A question for the user. `from` is "system" for the gate's own prompts,
 	 * which only it can raise, or the asking agent's name. `voice`: whether a
@@ -50,6 +55,17 @@ export type InputBody = z.infer<typeof InputBody>;
 /** `answer` is the id of one of the prompt's options. */
 export const AnswerBody = z.object({ id: z.string(), answer: z.string(), spoken: z.optional(z.boolean()) });
 export type AnswerBody = z.infer<typeof AnswerBody>;
+
+/**
+ * A view calls a capability, or closes a call it opened. `view` is the
+ * view's id, `call` the number the view gave the call, `name` the capability
+ * as "caps/<group>/<name>".
+ */
+export const ViewCallBody = z.discriminatedUnion('action', [
+	z.object({ action: z.literal('open'), view: z.string(), call: z.number(), name: z.string().check(z.maxLength(200)), input: z.optional(z.unknown()) }),
+	z.object({ action: z.literal('close'), view: z.string(), call: z.number() }),
+]);
+export type ViewCallBody = z.infer<typeof ViewCallBody>;
 
 export const TranscribeReply = z.union([z.object({ text: z.string() }), z.object({ error: z.string() })]);
 export type TranscribeReply = z.infer<typeof TranscribeReply>;

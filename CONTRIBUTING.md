@@ -43,7 +43,17 @@ the tasks check answers against its data.
 ## Style
 
 - Names that say what a thing is; small functions; unions over boolean flags.
-- Comments say why and how things flow, not what the next line does.
+- Files are grouped by concern, and each group has one `README.md` that explains
+  it: the question it answers, its files, its vocabulary, its rules or flow, and
+  its known gaps. [`packages/core/src/policy`](packages/core/src/policy/README.md)
+  is the model to follow.
+- Inline comments are short, and only where a name or the group's README doesn't
+  already say it: usually one line, for a reason or a trap. History belongs in
+  commits.
+- A group's decisions are pure functions in one file. Code that asks, runs or
+  stores calls them.
+- A group depends on others in one direction, with no import cycles, types
+  included.
 - Keep agent-facing APIs close to what models already know (plain functions,
   React, zod). The evals showed every bespoke API costing retries.
 

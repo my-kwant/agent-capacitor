@@ -44,11 +44,11 @@ export default function V({ latest }: { latest?: { v: number }[] }) {
 test('recharts is refused unless the setup allows it', async () => {
   const built = await compileView(BARS);
   assert.ok(!built.ok);
-  assert.match(built.errors, /Views may only import "react", not "recharts"/);
+  assert.match(built.errors, /Views may only import "react", "a-jit", "caps\/<group>\/<name>", not "recharts"/);
 });
 
 test('on React, recharts draws its bars, coloured cells included', async () => {
-  const built = await compileView(BARS, { runtime: 'react', libraries: ['recharts'] });
+  const built = await compileView(BARS, { runtime: 'react', libraries: ['recharts'], calls: 'none' });
   assert.ok(built.ok, built.ok ? '' : built.errors);
   const page = await render(built.html, [[{ v: 1 }, { v: 3 }, { v: 2 }]]);
   assert.equal(page.error, undefined);
@@ -56,7 +56,7 @@ test('on React, recharts draws its bars, coloured cells included', async () => {
 });
 
 test('with tailwind, the classes a view names get their CSS', async () => {
-  const built = await compileView(`export default () => <div className="text-emerald-400 p-2">hi</div>;`, { runtime: 'preact', libraries: ['tailwind'] });
+  const built = await compileView(`export default () => <div className="text-emerald-400 p-2">hi</div>;`, { runtime: 'preact', libraries: ['tailwind'], calls: 'none' });
   assert.ok(built.ok, built.ok ? '' : built.errors);
   assert.match(built.html, /\.text-emerald-400\s*\{/);
   assert.match(built.html, /\.p-2\s*\{/);

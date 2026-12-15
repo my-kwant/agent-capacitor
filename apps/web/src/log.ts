@@ -47,6 +47,9 @@ export function applyEvent(page: Page, action: PageAction): Page {
 				state: { kind: 'open' },
 			});
 		case 'view-value':
+		case 'view-call-value':
+		case 'view-call-end':
+		case 'view-call-error':
 			// Goes to the view's frame, not into the log.
 			return page;
 		case 'view-status': {

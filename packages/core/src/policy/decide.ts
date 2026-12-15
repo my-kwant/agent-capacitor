@@ -1,0 +1,90 @@
+import type { Effect } from '../capability/define.ts';
+import type { CatalogueEntry } from '../capability/catalogue.ts';
+import { parseCapabilityRef } from '../capability/target.ts';
+import type { Principal } from './principal.ts';
+import { strictest, type Action, type Rule } from './rule.ts';
+import type { Held } from './taint.ts';
+
+// Every policy decision, as pure functions. README.md has the rules in one table.
+
+/** An agent's own rules, used where no rule is set for the one capability. */
+export type Policy = { read: Rule; readSensitive: Rule; mutating: 'allow' | 'ask'; send: 'ask' | 'deny' };
+export const DEFAULT_POLICY: Policy = { read: 'allow', readSensitive: 'ask', mutating: 'ask', send: 'ask' };
+
+/** A capability or projection, as far as policy cares. */
+export type Subject = { name: string; sensitive: boolean; effect: Effect; approval: 'policy' | 'always' };
+
+/** The subject "<group>/<name>[#<projection>]" names, or undefined if the catalogue has none. */
+export function subjectOf(caps: ReadonlyMap<string, CatalogueEntry>, name: string): Subject | undefined {
+	const { cap: capName, projection } = parseCapabilityRef(name);
+	const cap = caps.get(capName);
+	if (!cap) {
+		return undefined;
+	}
+	const { effect, approval } = cap.capability;
+	const sensitive = projection === undefined ? cap.capability.sensitive : cap.projections[projection]?.sensitive;
+	if (sensitive === undefined) {
+		return undefined;
+	}
+	return { name, sensitive, effect, approval };
+}
+
+/** Whether starting it needs a decision at all. */
+function isGated(subject: Subject): boolean {
+	return subject.effect !== 'none' || subject.approval === 'always';
+}
+
+/** Whether it asks before every run, whatever the rules say. */
+function hasFloor(subject: Subject): boolean {
+	return subject.effect === 'destructive' || subject.approval === 'always';
+}
+
+/** What an agent with `policy` may do. `override` is its rule for this one capability, if set. */
+export function decide(policy: Policy, subject: Subject, action: Action, override: Rule | undefined): Rule {
+	if (action === 'read') {
+		return override ?? (subject.sensitive ? policy.readSensitive : policy.read);
+	}
+	if (action === 'send') {
+		return strictest([override ?? policy.send, 'ask']);
+	}
+	if (!isGated(subject)) {
+		return 'allow';
+	}
+	const ownRule: Rule = subject.effect === 'mutating' ? policy.mutating : 'ask';
+	const rule = override ?? ownRule;
+	if (hasFloor(subject)) {
+		return strictest([rule, 'ask']);
+	}
+	return rule;
+}
+
+/** A source as judged within `held`: mixed with private data, it counts as private too. */
+export function judgedWithin(held: Held, subject: Subject): Subject {
+	return held.labels.has('sensitive') ? { ...subject, sensitive: true } : subject;
+}
+
+/** Flow rule 1: holding private data, a call that leaves the network asks at least. */
+export function ruleToSend(who: Principal, cap: CatalogueEntry, held: Held): Rule {
+	const isSend = cap.capability.external && held.labels.has('sensitive');
+	if (!isSend) {
+		return 'allow';
+	}
+	return strictest([who.ruleFor(cap.name, 'send'), 'ask']);
+}
+
+/** `afterOutsideText`: outside text could have asked for this. `offerAlways`: an "always" could be kept, and would be followed. */
+export type ChangeRule = { rule: Rule; afterOutsideText: boolean; offerAlways: boolean };
+
+/** Flow rule 2: holding outside text, a change asks at least. */
+export function ruleToChange(who: Principal, subject: Subject, held: Held): ChangeRule {
+	if (!isGated(subject)) {
+		return { rule: 'allow', afterOutsideText: false, offerAlways: false };
+	}
+	const afterOutsideText = subject.effect !== 'none' && held.labels.has('untrusted');
+	const ownRule = who.ruleFor(subject.name, 'change');
+	return {
+		rule: afterOutsideText ? strictest([ownRule, 'ask']) : ownRule,
+		afterOutsideText,
+		offerAlways: who.rules !== undefined && !hasFloor(subject) && !afterOutsideText,
+	};
+}

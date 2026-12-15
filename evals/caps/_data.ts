@@ -90,3 +90,15 @@ export const pause = (ms: number, signal: AbortSignal) =>
 		const timer = setTimeout(() => resolve(true), ms);
 		signal.addEventListener('abort', () => (clearTimeout(timer), resolve(false)), { once: true });
 	});
+
+// ─── Garden ──────────────────────────────────────────────────────────────────
+
+/** The valve's opening, which caps/garden/set-valve changes. One per process: garden tasks run one at a time. */
+const garden = { valvePercent: 40 };
+export const valvePercent = () => garden.valvePercent;
+export const setValvePercent = (percent: number) => void (garden.valvePercent = percent);
+/** Before each episode. */
+export const resetGarden = () => setValvePercent(40);
+
+export const soilReading = (i: number) => ({ moisturePercent: 31 + (i % 2) });
+export const airReading = (i: number) => ({ celsius: 18.5, humidityPercent: 64 + (i % 2) });

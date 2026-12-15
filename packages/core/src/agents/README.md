@@ -1,0 +1,50 @@
+# Agents
+
+What an agent is, and what is remembered about it.
+
+An agent answers for itself what it reaches, what it may do and what it has read.
+The gate in [runs](../runs/README.md) asks it, and keeps no table of agents.
+
+| File | Job |
+|---|---|
+| `agents.ts` | `Agents`, the registry, and the `Agent` and `Conversation` it makes |
+| `capability-rules.ts` | One agent's rules for single capabilities |
+| `store.ts` | What is remembered, as an interface, and a store in memory |
+| `sqlite-store.ts` | The same store in one SQLite file |
+
+## What an agent carries
+
+| Part | What it is | Changed by |
+|---|---|---|
+| `groups` | the capability groups it reaches | set when it is created |
+| `policy` | its rules by kind of capability | `setPolicy` |
+| `rules` | its rules for single capabilities, which come first | "always" answers, `/allow`, `/ask`, `/deny`, `/reset` |
+| `conversation` | its messages, and the labels and sources they hold | `keep`, `absorb`, `startFresh` |
+| `programs` | the programs in its home | [programs](../programs/README.md) |
+
+Each run starts out holding what the conversation holds, so what an agent read
+earlier still counts. Only `startFresh` clears that, along with the messages.
+
+Only `Agents` can make an agent, so any agent in hand has its record in the store.
+
+## The store
+
+Five tables, each with a Map's methods. Only this group holds the store; it gives
+`Programs` the one table it needs. Two registries share nothing unless they are given
+the same store.
+
+A store may rely on this:
+
+- Every change arrives as a `set` or a `delete`, with a whole new value.
+- Values are plain data, apart from the Sets in what a conversation holds.
+
+The server uses the SQLite store when `AJIT_STORE` is set. Conversations carry
+private data, so the file is readable by its owner only. Keep it outside every
+agent's home. Programs' sources aren't in it: they are files in the homes.
+
+## Known gaps
+
+- `startFresh` clears a conversation's labels, but the agent's programs keep any data written into them.
+- Conversations are never trimmed.
+
+Open issues across the project are in [ARCHITECTURE.md](../../../../ARCHITECTURE.md#open-issues).

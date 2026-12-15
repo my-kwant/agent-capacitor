@@ -1,0 +1,186 @@
+import type { Observable } from 'rxjs';
+import type { Agent } from '../agents/agents.ts';
+import type { Principal } from '../policy/principal.ts';
+import { recordRead, type Taint } from '../policy/taint.ts';
+import { runInSandbox, type Shape } from '../programs/sandbox/quickjs.ts';
+import { joinSchemas, type CatalogueEntry } from '../capability/catalogue.ts';
+import { capabilityRefText, parseCapabilityRef, parseTarget } from '../capability/target.ts';
+import { askBeforeStarting } from './approve.ts';
+import { SharedRuns } from './shared.ts';
+import { fromLater, fromRun, project, type ProjectionErrors } from './streams.ts';
+import type { GateUi, Hold } from './ui.ts';
+
+/** Which program or capability to run, and for whom. */
+export type RunTarget = {
+	/** Who the run is checked against: an agent, or the user. */
+	who: Principal;
+	/** Whose home a program is in. A capability needs none. */
+	owner?: Agent | undefined;
+	/** A program name, or "caps/<group>/<name>". */
+	name: string;
+	input?: unknown;
+};
+
+/** A capability or a program, resolved for one principal. A sink opens either the same way. */
+export type Invokable = {
+	/** Known before it opens. Absent for a program whose types don't say what it gives. */
+	shape?: Shape;
+	open(input: unknown, run: OpenOptions): Opened;
+};
+
+export type OpenOptions = {
+	/** Filled in with what the output is derived from. */
+	taint: Taint;
+	/** Wraps every wait on the user. */
+	hold?: Hold;
+};
+
+export type Opened = {
+	/** Subscribing starts the run, unsubscribing ends it, and a run that fails errors here. */
+	values: Observable<unknown>;
+	/** Resolves once the run has started. One that fails before then never says. */
+	started: Promise<Shape>;
+};
+
+const withoutHolding: Hold = (waiting) => waiting;
+
+/** Every capability call goes through here, whether a sink made it or a program did. */
+export class Gate {
+	/** Runs that change nothing, shared by everyone reading the same input. */
+	readonly shared = new SharedRuns();
+
+	constructor(
+		readonly caps: ReadonlyMap<string, CatalogueEntry>,
+		readonly ui: GateUi,
+	) { }
+
+	/** What a principal can reach. */
+	capsFor(who: Principal): CatalogueEntry[] {
+		return [...this.caps.values()].filter((cap) => who.reaches(cap));
+	}
+
+	private find(who: Principal, capName: string): CatalogueEntry | undefined {
+		return this.capsFor(who).find((cap) => cap.name === capName);
+	}
+
+	/**
+	 * "caps/<group>/<name>[#<projection>]" is a capability; anything else is one
+	 * of `owner`'s programs. Never throws: what is missing or refused fails when
+	 * opened, where sinks already handle a failed run.
+	 */
+	resolve(who: Principal, owner: Agent | undefined, name: string): Invokable {
+		const target = parseTarget(name);
+		if (target.kind === 'capability') {
+			return this.capabilityInvokable(who, capabilityRefText(target));
+		}
+		if (!owner) {
+			const refused = () => failing(`"${name}" is a program, and no agent's home was given to find it in.`);
+			return { open: () => ({ values: fromRun(refused), started: NEVER_STARTED }) };
+		}
+		return this.programInvokable(who, owner, target.name);
+	}
+
+	private capabilityInvokable(who: Principal, target: string): Invokable {
+		const { cap: capName, projection } = parseCapabilityRef(target);
+		const cap = this.find(who, capName);
+		const open = (input: unknown, run: OpenOptions) => this.openCapability(who, target, input, run);
+		if (!cap) {
+			return { open: (input, run) => ({ values: open(input, run), started: NEVER_STARTED }) };
+		}
+		const shape: Shape = { gives: cap.gives, schema: schemaOf(cap, projection) };
+		return { shape, open: (input, run) => ({ values: open(input, run), started: Promise.resolve(shape) }) };
+	}
+
+	private programInvokable(who: Principal, owner: Agent, name: string): Invokable {
+		const recorded = owner.programs.shapeOf(name);
+		return {
+			...(recorded ? { shape: recorded } : {}),
+			open: (input, run) => {
+				let started!: (shape: Shape) => void;
+				const shape = new Promise<Shape>((resolve) => (started = resolve));
+				const values = fromRun((signal) => this.runProgram(who, owner, name, input, run, signal, started));
+				return { values, started: shape };
+			},
+		};
+	}
+
+	/** Runs a program in the sandbox. The capabilities it calls come back through `openCapability`. */
+	private async *runProgram(
+		who: Principal,
+		owner: Agent,
+		name: string,
+		input: unknown,
+		run: OpenOptions,
+		signal: AbortSignal,
+		started: (shape: Shape) => void,
+	): AsyncGenerator<unknown> {
+		const source = await owner.programs.read(name);
+		if (source === undefined) {
+			throw new Error(`There is no program "${name}". Write it with write_program first.`);
+		}
+		if (owner.programs.isBroken(name)) {
+			throw new Error(`~/${name}.ts has type errors. Fix them with write_program before running it.`);
+		}
+
+		const log = (text: string) => {
+			this.ui.log(who.name, `~/${name}.ts: ${text.slice(0, 500)}`);
+		};
+		const bundle = await owner.programs.bundle(name);
+		const host = { open: (target: string, capInput: unknown) => this.openCapability(who, target, capInput, run), log, started };
+		yield* runInSandbox(bundle, input, host, signal);
+	}
+
+	private openCapability(who: Principal, target: string, capInput: unknown, run: OpenOptions): Observable<unknown> {
+		return fromLater((signal) => this.admit(who, target, capInput, run, signal));
+	}
+
+	/** The checks, in order. Resolves with the values once the call may start; rejects to refuse it. */
+	private async admit(who: Principal, target: string, capInput: unknown, run: OpenOptions, signal: AbortSignal): Promise<Observable<unknown>> {
+		const { taint } = run;
+		const hold = run.hold ?? withoutHolding;
+		const ref = parseCapabilityRef(target);
+		const cap = this.find(who, ref.cap);
+		if (!cap) {
+			throw new Error(`"caps/${ref.cap}" isn't available to ${who.name}.`);
+		}
+		const projection = ref.projection === undefined ? undefined : cap.capability.projections[ref.projection];
+		const projectionInfo = ref.projection === undefined ? undefined : cap.projections[ref.projection];
+		if (ref.projection !== undefined && (!projection || !projectionInfo)) {
+			throw new Error(`"caps/${ref.cap}" has no projection "${ref.projection}".`);
+		}
+		await askBeforeStarting(this.ui, this.caps, { who, cap, input: capInput, taint, signal, hold });
+
+		const values = this.shared.open(cap, capInput);
+		// A projection taints as itself, not as its capability.
+		recordRead(taint, cap, ref);
+		if (!projection || !projectionInfo) {
+			return values;
+		}
+		const declassifies = cap.capability.sensitive && !projectionInfo.sensitive;
+		return project(values, projection, declassifies ? this.hiddenErrors(who, target) : { kind: 'shown' });
+	}
+
+	/** A projection may be readable where its capability isn't, so only the user sees why it failed. */
+	private hiddenErrors(who: Principal, target: string): ProjectionErrors {
+		return {
+			kind: 'hidden',
+			replacement: () => new Error(`caps/${target} failed. Its error may hold private data, so only the user sees it.`),
+			report: (error) => this.ui.log(who.name, `caps/${target} failed: ${error instanceof Error ? error.message : String(error)}`),
+		};
+	}
+}
+
+/** The schemas of a capability, or of one projection of it. */
+function schemaOf(cap: CatalogueEntry, projectionName: string | undefined): string {
+	const projection = projectionName === undefined ? undefined : cap.projections[projectionName];
+	if (!projection) {
+		return cap.schemaSource;
+	}
+	return joinSchemas({ ...cap.schemas, output: projection.output });
+}
+
+const NEVER_STARTED = new Promise<Shape>(() => { });
+
+async function* failing(message: string): AsyncGenerator<never> {
+	throw new Error(message);
+}

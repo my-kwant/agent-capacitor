@@ -5,7 +5,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import puppeteer, { type Browser } from 'puppeteer-core';
+import puppeteer, { type Browser, type Page } from 'puppeteer-core';
+import type { Observable, Subscription } from 'rxjs';
 
 // Renders a compiled view in headless Chrome (the installed one, through
 // puppeteer-core), feeds it values the way the page does (postMessage), and
@@ -22,7 +23,36 @@ export type Rendered = {
 	marks?: Mark[];
 	/** Colours of visible text, as "r,g,b". Missing in runs before 2026-12-13. */
 	textColors?: string[];
+	/** For a view that was driven: what it showed at each named moment. */
+	snapshots?: Record<string, Snapshot>;
+	/** For a view that was driven: how many times it opened each capability. */
+	opened?: Record<string, number>;
+	/** For a view that was driven: steps that found nothing to act on. */
+	missed?: string[];
+	/** For a view that was driven: errors nothing in the view caught, such as a rejected call in a handler. */
+	uncaught?: string[];
+	/** For a view that was driven: each confirm(), alert() or prompt() it raised. All are dismissed, as the app's frame does. */
+	dialogs?: string[];
 };
+
+/** What a driven view showed at one moment. */
+export type Snapshot = {
+	text: string;
+	/** The text of each disabled button. */
+	disabled: string[];
+	/** The value of each input, in order. */
+	inputs: string[];
+};
+
+/**
+ * One thing a user does to a view, or a moment to look at it.
+ * - `click`: the button whose text matches, or else the smallest element whose text does.
+ * - `slide`: the first slider, clicked at this fraction of its width.
+ */
+export type Step = { wait: number } | { click: string } | { slide: number } | { snapshot: string };
+
+/** Opens what a view calls, as the agents package's ViewCall does. */
+type Call = (name: string, input: unknown) => Observable<unknown>;
 
 /**
  * A drawn shape. `line`: an unfilled SVG path or polyline, with how many
@@ -221,4 +251,119 @@ function legacyChartProblem(html: string, n: number): string | undefined {
 	if (best.length < n && !/<svg\b/.test(html)) return 'the view is not a chart';
 	const distinct = new Set(best).size;
 	return distinct < Math.min(n, 3) ? `its bars don't follow the data (${distinct} different sizes for ${n} different values)` : undefined;
+}
+
+/** Where to click for a step, in the page: the centre of a button or element whose text matches, or a point along the first slider. */
+const FIND = `(step) => {
+  const centre = (el, across) => {
+    const box = el.getBoundingClientRect();
+    return box.width && box.height ? { x: box.left + box.width * across, y: box.top + box.height / 2 } : null;
+  };
+  if (step.slide !== undefined) {
+    const slider = document.querySelector('input[type=range]');
+    return slider ? centre(slider, step.slide) : null;
+  }
+  const wanted = new RegExp(step.click, 'i');
+  const label = (el) => (el.value && el.tagName === 'INPUT' ? el.value : el.textContent || '').trim();
+  const button = [...document.querySelectorAll('button, [role=button], input[type=button], input[type=submit]')].find((el) => wanted.test(label(el)));
+  if (button) return centre(button, 0.5);
+  const holders = [...document.querySelectorAll('#root *')].filter((el) => wanted.test(el.textContent || ''));
+  const smallest = holders.sort((a, b) => (a.textContent || '').length - (b.textContent || '').length)[0];
+  return smallest ? centre(smallest, 0.5) : null;
+}`;
+
+const SNAPSHOT = `(() => {
+  const root = document.getElementById('root') || document.body;
+  return {
+    text: (root.innerText || root.textContent || '').replace(/\\s+/g, ' ').trim(),
+    disabled: [...root.querySelectorAll('button:disabled, input[type=button]:disabled, input[type=submit]:disabled')].map((el) => (el.textContent || el.value || '').trim()),
+    inputs: [...root.querySelectorAll('input, select, textarea')].map((el) => String(el.value)),
+  };
+})()`;
+
+/**
+ * Renders a view that calls capabilities, and uses it as a person would:
+ * `feed` reaches it value by value, `call` answers what it opens, and `steps`
+ * click through it. Everything it opened is closed at the end.
+ */
+export async function renderLive(viewHtml: string, feed: Observable<unknown>, call: Call, steps: readonly Step[]): Promise<Rendered> {
+	const dir = await mkdtemp(join(tmpdir(), 'ajit-view-'));
+	const page = await (await launch()).newPage();
+	const open = new Map<number, Subscription>();
+	const opened: Record<string, number> = {};
+	const uncaught: string[] = [];
+	const missed: string[] = [];
+	const snapshots: Record<string, Snapshot> = {};
+	const dialogs: string[] = [];
+	let closed = false;
+	const post = (message: object) => {
+		if (!closed) {
+			page.evaluate((m: object) => postMessage(m, '*'), message).catch(() => { });
+		}
+	};
+	let feeding: Subscription | undefined;
+	try {
+		page.on('pageerror', (err) => uncaught.push(err instanceof Error ? err.message : String(err)));
+		// The app's frame is sandboxed without allow-modals: confirm() answers false and alert() shows nothing.
+		page.on('dialog', (dialog) => {
+			dialogs.push(dialog.type());
+			dialog.dismiss().catch(() => { });
+		});
+		await page.exposeFunction('__ajitCall', (json: string) => {
+			const message = JSON.parse(json) as { type: 'call-open' | 'call-close'; id: number; name: string; input?: unknown };
+			if (message.type === 'call-close') {
+				open.get(message.id)?.unsubscribe();
+				open.delete(message.id);
+				return;
+			}
+			const { id, name } = message;
+			opened[name] = (opened[name] ?? 0) + 1;
+			open.set(
+				id,
+				call(name, message.input).subscribe({
+					next: (value) => post({ type: 'call-value', id, value }),
+					error: (err) => (open.delete(id), post({ type: 'call-error', id, error: err instanceof Error ? err.message : String(err) })),
+					complete: () => (open.delete(id), post({ type: 'call-end', id })),
+				}),
+			);
+		});
+		await page.evaluateOnNewDocument(`addEventListener('message', (event) => {
+  const message = event.data;
+  if (message && (message.type === 'call-open' || message.type === 'call-close')) window.__ajitCall(JSON.stringify(message));
+});`);
+		const file = join(dir, 'view.html');
+		await writeFile(file, viewHtml);
+		await page.goto(pathToFileURL(file).href, { waitUntil: 'load', timeout: 15_000 });
+		feeding = feed.subscribe({
+			next: (value) => post({ type: 'value', value }),
+			error: (err) => post({ type: 'status', status: 'error', error: err instanceof Error ? err.message : String(err) }),
+			complete: () => post({ type: 'status', status: 'done' }),
+		});
+		await page.waitForFunction(() => (document.getElementById('root')?.childNodes.length ?? 0) > 0, { timeout: 3000 }).catch(() => { });
+		for (const step of steps) {
+			if ('wait' in step) {
+				await new Promise((resolve) => setTimeout(resolve, step.wait));
+			} else if ('snapshot' in step) {
+				snapshots[step.snapshot] = (await page.evaluate(SNAPSHOT)) as Snapshot;
+			} else {
+				const point = (await page.evaluate(`(${FIND})(${JSON.stringify(step)})`)) as { x: number; y: number } | null;
+				if (point) {
+					await page.mouse.click(point.x, point.y);
+				} else {
+					missed.push('click' in step ? `nothing to click for /${step.click}/` : 'no slider');
+				}
+			}
+		}
+		const { text, html, marks, textColors } = (await page.evaluate(MEASURE)) as Omit<Rendered, 'error'>;
+		const error = /View error: ([^<]*)/.exec(html)?.[1];
+		return { text, html, marks, textColors, snapshots, opened, missed, uncaught, dialogs, ...(error ? { error } : {}) };
+	} finally {
+		closed = true;
+		feeding?.unsubscribe();
+		for (const subscription of open.values()) {
+			subscription.unsubscribe();
+		}
+		await page.close().catch(() => { });
+		await rm(dir, { recursive: true, force: true }).catch(() => { });
+	}
 }

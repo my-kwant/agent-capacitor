@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { Observable, Subject, concat, of, throwError } from 'rxjs';
-import { Inbox } from '../src/sandbox/inbox.ts';
+import { Inbox } from '../src/programs/sandbox/inbox.ts';
 
 // The queue between a pushed stream and a program that pulls: in order,
 // bounded, and stopped when the program is done with it.

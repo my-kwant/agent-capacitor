@@ -379,6 +379,10 @@ export class Shell {
 	private stopView(id: string) {
 		const view = this.terminal.live.get(id);
 		if (!view) {
+			// A view whose values have ended can still be calling.
+			if (this.terminal.stopCalls(id)) {
+				return this.say(`Stopped ${id}.`);
+			}
 			return this.say(`/stop: no view ${id || '(none given)'}. See: /views`);
 		}
 		view.stop();

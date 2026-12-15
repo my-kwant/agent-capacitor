@@ -13,5 +13,5 @@
     "skipLibCheck": true
   },
   "include": ["src/**/*.ts", "test/**/*.ts"],
-  "exclude": ["src/sandbox/runtime.ts", "test/fixtures/**"]
+  "exclude": ["src/programs/sandbox/runtime.ts", "test/fixtures/**"]
 }
