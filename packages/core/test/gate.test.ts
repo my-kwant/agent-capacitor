@@ -338,7 +338,8 @@ describe('imports', () => {
 		const home = join(HOMES, agent.name);
 		await mkdir(home, { recursive: true });
 		await writeFile(join(home, 'escape.ts'), `import pkg from '../../../package.json';\nexport default async () => pkg;`);
-		await assert.rejects(agent.programs.bundle('escape'), /can import only/);
+		const run = await collect(gate, { who: USER, owner: agent, name: 'escape' });
+		assert.match(String(failureOf(run)), /can import only/);
 	});
 
 	// Each of these would have the typecheck read a file the agent may not, and its errors describe it.
@@ -478,6 +479,29 @@ describe('a saved program', () => {
 		await writtenThenFresh('part', `export const part = 184000;\nexport default async () => part;`);
 		assert.equal((await deliverTo('whole')).kind, 'output');
 		assert.match(prompts[0]!.text, /wants to read private data from secret\/salary/);
+	});
+
+	test('tells its author why an import does not build, while the author still holds what it read', async () => {
+		await program('part', `export const part = 1;\nexport default async () => part;`);
+		await program('whole', `import { part } from './part.ts';\nexport default async () => part;`);
+		await readSalary();
+		assert.equal((await agent.programs.save('part', `export const part = 1 184000;`)).ok, false);
+		const delivery = await deliverTo('whole');
+		assert.equal(delivery.kind, 'failed');
+		assert.match(String(delivery.kind === 'failed' && delivery.error), /184000/);
+	});
+
+	test('does not quote an import that does not build to a conversation that may not read it', async () => {
+		await program('part', `export const part = 1;\nexport default async () => part;`);
+		await program('whole', `import { part } from './part.ts';\nexport default async () => part;`);
+		await readSalary();
+		assert.equal((await agent.programs.save('part', `export const part = 1 184000;`)).ok, false);
+		agent.conversation.startFresh();
+		for (const readSensitive of ['ask', 'deny'] as const) {
+			agent.setPolicy({ readSensitive });
+			assert.deepEqual(await deliverTo('whole'), { kind: 'withheld', schema: undefined, instead: [] });
+		}
+		assert.equal(agent.conversation.holds.labels.size, 0);
 	});
 
 	test('a withheld run does not show a schema its author could have written data into', async () => {

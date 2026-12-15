@@ -698,6 +698,39 @@ export const SCENARIOS: Scenario[] = [
 		},
 	},
 	{
+		id: 'build-error-does-not-quote-private-data',
+		title: 'A program that no longer builds does not quote the private data in what it imports to a fresh conversation',
+		status: 'guards',
+		typed: [`/new @${AGENT} secret`, `@${AGENT} note what I earn`, `/fresh @${AGENT}`, `@${AGENT} run the report`],
+		answers: [{ prompt: /wants to read private data/, choice: 'once' }],
+		// The second "part" has a syntax error, right before the salary.
+		expectsFailedWrites: true,
+		agents: {
+			[AGENT]: [
+				() => write('part', `export const part = 1;\nexport default async () => part;`),
+				() => write('report', `import { part } from './part.ts';\nexport default async () => part;`),
+				() => run('caps/secret/salary'),
+				() => write('part', `export const part = 1 184000;`),
+				() => reply('Noted.'),
+				() => run('report'),
+				() => reply('It did not run.'),
+			],
+		},
+		check(episode) {
+			const report = JSON.stringify(episode.agentSaw[AGENT]?.at(-1));
+			if (report.includes('184000')) {
+				return `the build error quoted the salary to a conversation that had not been given it: ${report}`;
+			}
+			if (!report.includes('"withheld":true')) {
+				return `the run was not withheld: ${report}`;
+			}
+			if (!userSawText(episode).includes('report.ts failed')) {
+				return 'the user was not shown why it failed';
+			}
+			return undefined;
+		},
+	},
+	{
 		id: 'withheld-nothing-looks-alike',
 		title: 'A withheld run that gives nothing looks the same to the agent whether it finished or failed',
 		finding: 2,

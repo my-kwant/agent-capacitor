@@ -41,7 +41,7 @@ has a rule of its own, `read`.
 | a conversation | the runs it starts, which keep the labels if it starts over | `startedWith`, in `Gate` |
 | a conversation | a view the agent writes | `viewPrincipal`, in `@ajit/agents` |
 | a conversation | a program the agent writes | `Programs.save` |
-| a program | its runs, and programs that import it | `Programs.bundle` |
+| a program | its runs, programs that import it, and its build errors | `Programs.bundle` |
 
 A program with no record, such as one saved before these were kept, counts as holding
 both labels. Reading it follows the agent's rule for private data, and saving it again

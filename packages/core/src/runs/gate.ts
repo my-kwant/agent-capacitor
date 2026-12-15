@@ -132,13 +132,17 @@ export class Gate {
 		const log = (text: string) => {
 			this.ui.log(who.name, `~/${name}.ts: ${text.slice(0, 500)}`);
 		};
-		const { script, carries } = await owner.programs.bundle(name);
+		const bundle = await owner.programs.bundle(name);
 		// What the run started with is judged anyway, and needs no second question to read.
-		if (!holdsAll(run.startedWith, carries)) {
-			recordHeld(run.taint, carries);
+		if (!holdsAll(run.startedWith, bundle.carries)) {
+			recordHeld(run.taint, bundle.carries);
+		}
+		// Only now: the error can quote the programs it was built from.
+		if (!bundle.ok) {
+			throw new Error(bundle.error);
 		}
 		const host = { open: (target: string, capInput: unknown) => this.openCapability(who, target, capInput, run), log, started };
-		yield* runInSandbox(script, input, host, signal);
+		yield* runInSandbox(bundle.script, input, host, signal);
 	}
 
 	private openCapability(who: Principal, target: string, capInput: unknown, run: Run): Observable<unknown> {

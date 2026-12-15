@@ -28,8 +28,11 @@ export type Author = ProgramsOwner & {
 	takeIn(held: Held): boolean;
 };
 
-/** A program ready to run. `carries`: what it and the programs it imports were written from. */
-export type Bundle = { script: string; carries: Held };
+/**
+ * A program ready to run, or why it doesn't build. `carries`: what it and the
+ * programs it imports were written from. `error` can quote them, so it carries that too.
+ */
+export type Bundle = { carries: Held } & ({ ok: true; script: string } | { ok: false; error: string });
 
 /** Excludes the working files a check leaves in the home, such as x.kind.ts. */
 const PROGRAM_FILE = /^[a-z][a-z0-9-]*\.ts$/;
@@ -100,7 +103,7 @@ export class Programs {
 		const [gives, schema] = await Promise.all([
 			kindFromTypes(workspace, name),
 			// One that fails to load declares nothing here; running it says why.
-			this.bundle(name).then(({ script }) => declaredSchemas(script)).catch(() => undefined),
+			this.bundle(name).then((bundle) => (bundle.ok ? declaredSchemas(bundle.script) : undefined)).catch(() => undefined),
 		]);
 		const record: ProgramRecord = { state: 'checked' };
 		if (gives !== undefined) {
@@ -143,8 +146,8 @@ export class Programs {
 
 	async bundle(name: string): Promise<Bundle> {
 		const { home } = await openWorkspace(this.dirs, this.owner);
-		const { script, programs } = await bundleProgram(home, name, this.caps);
-		return { script, carries: this.carriedBy(programs) };
+		const { programs, ...built } = await bundleProgram(home, name, this.caps);
+		return { ...built, carries: this.carriedBy(programs) };
 	}
 
 	private keyOf(name: string): string {

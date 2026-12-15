@@ -48,7 +48,7 @@ Otherwise it is told to run the older one first, where the user can decide.
 
 ## Running
 
-1. `bundleProgram` builds one script. Capability imports become calls to the host.
+1. `bundleProgram` builds one script. Capability imports become calls to the host. If it doesn't build, the error can quote any program it read, so it comes back with their labels.
 2. `runInSandbox` evaluates it and hands `start` the host's functions: `open`, `next`, `close`, `sleep`, `log`.
 3. The host calls `pull` for each value until the program ends or its signal aborts. Only JSON crosses.
 

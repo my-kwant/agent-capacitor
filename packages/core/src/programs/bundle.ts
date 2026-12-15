@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { dirname, join, resolve, sep } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import * as esbuild from 'esbuild';
 import type { CatalogueEntry, Schemas } from '../capability/catalogue.ts';
 import type { Gives } from '../capability/define.ts';
@@ -12,13 +12,14 @@ const require = createRequire(import.meta.url);
 /** The node_modules that holds zod and rxjs. */
 const MODULES = dirname(dirname(require.resolve('zod/package.json')));
 
-/** `programs`: every program in the home that went into `script`, imports included. */
-export type Built = { script: string; programs: string[] };
+/** `programs`: every program in the home it read, imports included. `error` can quote any of them. */
+export type Built = { programs: string[] } & ({ ok: true; script: string } | { ok: false; error: string });
 
-/** Bundles a saved program with the sandbox runtime into one script for QuickJS. */
+/** Bundles a saved program with the sandbox runtime into one script for QuickJS. Throws only if esbuild itself fails. */
 export async function bundleProgram(home: string, name: string, caps: ReadonlyMap<string, CatalogueEntry>): Promise<Built> {
 	const entry = join(home, `${name}.ts`);
 	const rule: ImportRule = { kind: 'program', home };
+	const filesRead = [entry];
 
 	const plugin: esbuild.Plugin = {
 		name: 'a-jit',
@@ -38,6 +39,12 @@ export async function bundleProgram(home: string, name: string, caps: ReadonlyMa
 				// An unknown or ungranted capability still loads; the host refuses it when the program calls it.
 				const contents = capModule(capName, cap?.schemas ?? {}, cap?.gives ?? 'one', cap?.projections ?? {});
 				return { contents, resolveDir: HERE, loader: 'js' };
+			});
+
+			build.onLoad({ filter: /.*/, namespace: 'file' }, (args) => {
+				filesRead.push(args.path);
+				// esbuild loads it as usual.
+				return undefined;
 			});
 
 			// Without this, a relative path could bundle any file on disk, with no policy check and no taint.
@@ -73,14 +80,13 @@ export async function bundleProgram(home: string, name: string, caps: ReadonlyMa
 		logLevel: 'silent',
 	};
 	try {
-		const result = await esbuild.build({ ...options, write: false, metafile: true });
-		const files = Object.keys(result.metafile.inputs).map((file) => resolve(file));
-		return { script: result.outputFiles[0]!.text, programs: programsAmong(files, home) };
+		const result = await esbuild.build({ ...options, write: false });
+		return { ok: true, script: result.outputFiles[0]!.text, programs: programsAmong(filesRead, home) };
 	} catch (error) {
 		// esbuild's message for a refused import is the rule's own.
 		const messages = (error as { errors?: { text: string }[] }).errors ?? [];
 		if (messages.length > 0) {
-			throw new Error(messages.map((message) => message.text).join('\n'));
+			return { ok: false, error: messages.map((message) => message.text).join('\n'), programs: programsAmong(filesRead, home) };
 		}
 		throw error;
 	}
