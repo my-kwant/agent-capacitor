@@ -11,7 +11,7 @@ the gate in [runs](../runs/README.md).
 | `programs.ts` | `Programs`: one agent's programs. Saves them and records what each save found |
 | `workspace.ts` | The agent's home: its tsconfig, and stubs for the groups it was given |
 | `imports.ts` | What a program or view may import |
-| `typecheck.ts` | Runs `tsc` and shortens its errors |
+| `typecheck.ts` | Runs `tsc`, and keeps the errors the agent can act on |
 | `hints.ts` | Plain-words fixes for errors models often make |
 | `kind.ts` | Reads what a program gives from its types |
 | `view-check.ts` | Typechecks a view against what feeds it |
@@ -33,6 +33,11 @@ the gate in [runs](../runs/README.md).
 2. `typecheck` runs `tsc` in the home, where only granted groups have stubs.
 3. If it passes, two probes run together: `kindFromTypes` for what it gives, and `declaredSchemas`, which loads the program without calling it.
 4. The record is `checked` or `broken`. A broken program doesn't run.
+
+Errors in a capability's own file don't count, for a program or a view: the agent can't
+fix them, and views are checked without Node's types. The folder's own
+`caps/tsconfig.json` is what checks it. Any other error counts, and so does a check
+that doesn't finish.
 
 What the agent held when it wrote the program is kept beside the record, and added to
 each run ([policy](../policy/README.md), rule 3).
@@ -71,6 +76,7 @@ The gate is the boundary for capabilities, and the import checks are the boundar
 
 ## Known gaps
 
+- If a capability's output schema itself has a type error, its output can become `any`, and a view of it is checked loosely.
 - Two views of one source, checked at the same time, share a working file, so one gets the other's verdict (`view-check.ts`).
 - "Gives nothing" is decided twice: by `kind.ts` at save, and again by the `.gives.ts` file in `view-check.ts`.
 

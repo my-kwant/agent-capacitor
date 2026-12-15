@@ -3,6 +3,8 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { invoke } from '../src/capability/invoke.ts';
 import { outsideFiles } from '../src/programs/imports.ts';
+import { errorsThatCount, typecheck } from '../src/programs/typecheck.ts';
+import { openWorkspace, writeTsconfig } from '../src/programs/workspace.ts';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { Agents, HEADLESS, USER, Gate, newTaint, loadCaps, type Agent, type Approval, type CatalogueEntry, type CollectResult, collect, deliver, mayRead, readable, readableInstead } from '../src/index.ts';
 
@@ -377,6 +379,32 @@ describe('imports', () => {
 	});
 });
 
+describe('the errors that count', () => {
+	const count = (...lines: string[]) => errorsThatCount(lines, '/homes/tester', '/caps');
+	const inCapability = `../../caps/live/quotes.ts(1,36): error TS2591: Cannot find name 'node:timers/promises'.`;
+	const inView = `view.quotes.tsx(2,10): error TS2339: Property 'nope' does not exist on type 'Value'.`;
+
+	test('are those outside the capabilities, each with the lines that explain it', () => {
+		assert.deepEqual(count(inCapability, '  More about it.'), []);
+		assert.deepEqual(count(inCapability, '  More about it.', inView, '  And why.'), [inView, '  And why.']);
+	});
+
+	test('include any that name no file, or one that only looks like a capability', () => {
+		assert.deepEqual(count('error TS5083: Cannot read file.'), ['error TS5083: Cannot read file.']);
+		assert.deepEqual(count('RangeError: out of memory'), ['RangeError: out of memory']);
+		const lookalike = '../../caps-of-others/x.ts(1,1): error TS1005: expected.';
+		assert.deepEqual(count(lookalike), [lookalike]);
+	});
+
+	test('a check that runs out of time fails', async () => {
+		const workspace = await openWorkspace(DIRS, agent);
+		await writeFile(join(workspace.home, 'hurried.ts'), `export default async () => 1;`);
+		await writeTsconfig(workspace, 'hurried', ['hurried.ts']);
+		const { result } = await typecheck(workspace, 'hurried', 1);
+		assert.ok(!result.ok && /did not finish/.test(result.errors));
+	});
+});
+
 describe('a saved program', () => {
 	const deliverTo = (name: string) => deliver(gate, agent, { name });
 	const readSalary = () => deliverTo('caps/secret/salary');
@@ -621,6 +649,25 @@ describe('plain functions', () => {
 		await program('items', `export default async function () { return { items: [1, 2, 3] }; }`);
 		const ok = await agent.programs.checkView('items', `import { useState } from 'react';\nexport default function V({ latest }: ViewProps) { const [i, setI] = useState(0); return <div onClick={() => setI(i + 1)} style={{ height: 8 }}>{latest?.items[i]}</div>; }`);
 		assert.ok(ok.ok, ok.ok ? '' : ok.errors);
+	});
+
+	// 'live/quotes' imports from Node, whose types a view is checked without.
+	const viewOfQuotes = (body: string, imports = '') => agent.programs.checkView('caps/live/quotes', `${imports}\nexport default function V({ latest }: ViewProps) { ${body} }`);
+
+	test('a view over a capability that uses Node passes, and its fields are still checked', async () => {
+		const good = await viewOfQuotes(`return <div>{latest?.price.toFixed(2)}</div>;`);
+		assert.ok(good.ok, good.ok ? '' : good.errors);
+
+		const wrong = await viewOfQuotes(`return <div>{latest?.nope}</div>;`);
+		assert.ok(!wrong.ok && /nope/.test(wrong.errors));
+		assert.ok(!wrong.ok && !/quotes\.ts\(/.test(wrong.errors), 'the capability\'s own errors are not the agent\'s to see');
+	});
+
+	test('a view is checked as code for a browser, whatever its capability uses', async () => {
+		const timer = await viewOfQuotes(`const t = useRef<number>(0); useEffect(() => { t.current = setTimeout(() => {}, 5); }, []); return <div>{latest?.price}</div>;`, `import { useEffect, useRef } from 'react';`);
+		assert.ok(timer.ok, timer.ok ? '' : timer.errors);
+		const node = await viewOfQuotes(`return <div>{process.env.HOME}</div>;`);
+		assert.ok(!node.ok && /process/.test(node.errors));
 	});
 
 	test('ViewProps takes a type argument, but fields are still checked against the real output', async () => {
