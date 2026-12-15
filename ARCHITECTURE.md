@@ -406,9 +406,6 @@ Still open:
 - **Two views of one source, checked together, share a working file**, so one
   gets the other's verdict (`programs/view-check.ts`). Reproduced
   2026-12-14.
-- **A private read that times out leaves no label.** The agent is told nothing
-  arrived, which can depend on the data, but its conversation records nothing
-  (`nothing-arrived` in `runs/deliver.ts`). Reproduced 2026-12-15.
 - Conversations are never trimmed, and a tool result can be any size.
 - `external` implies `untrusted`, so reading even a forecast makes every later
   change ask until `/fresh`.

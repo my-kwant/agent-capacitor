@@ -251,6 +251,14 @@ describe('contexts', () => {
 		assert.equal(agent.conversation.holds.labels.size, 0, 'the run was never read, so the conversation holds nothing');
 	});
 
+	test('a private read that times out is held too: that nothing came can depend on it', async () => {
+		agent.rules.set('secret/salary', 'read', 'allow');
+		await program('stalls', `import salary from 'caps/secret/salary';\nimport { sleep } from 'a-jit';\nexport default async () => { await salary(); await sleep(5000); return 1; };`);
+		const delivery = await deliver(gate, agent, { name: 'stalls', limit: 400 });
+		assert.equal(delivery.kind, 'nothing-arrived');
+		assert.deepEqual([...agent.conversation.holds.labels], ['sensitive']);
+	});
+
 	test('a read prompt says when the model runs off the machine', async () => {
 		await readAs('caps/secret/salary');
 		assert.match(prompts[0]!.text, /off this machine/);

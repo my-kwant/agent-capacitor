@@ -50,6 +50,7 @@ export async function deliver(gate: Gate, agent: Agent, request: DeliverRequest)
 	}
 	if (ending.kind === 'timed-out' && run.values.length === 0) {
 		if (mayReadIt) {
+			agent.conversation.absorb(run.taint);
 			return { kind: 'nothing-arrived', afterMs: run.limit };
 		}
 		ui.log(agent.name, `${title} gave nothing within ${run.limit / 1000} s`);

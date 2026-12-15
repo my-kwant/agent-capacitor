@@ -57,7 +57,6 @@ it is waited for like any single value.
 
 ## Known gaps
 
-- `nothing-arrived` doesn't add what the run held to the conversation, though `done` and `failed` do (`deliver.ts`).
 - Withheld runs can still differ in timing: how long one takes, and whether the user was asked.
 
 Open issues across the project are in [ARCHITECTURE.md](../../../../ARCHITECTURE.md#open-issues).
