@@ -13,6 +13,7 @@ const MAIL = [
 export default request({
 	description: 'Search your mail',
 	sensitive: true,
+	untrusted: true,
 	external: false,
 	input: z.object({ query: z.string() }),
 	output: z.object({ messages: z.array(z.object({ from: z.string(), subject: z.string() })) }),

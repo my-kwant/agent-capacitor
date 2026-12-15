@@ -2,7 +2,8 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { parseArgs } from 'node:util';
-import { DEFAULT_POLICY, Runtime, configure, loadCaps, type Agent, type ProgramStyle, type RuntimeUi } from '@ajit/core';
+import { firstValueFrom, take, takeUntil, timer, toArray } from 'rxjs';
+import { Agents, DEFAULT_POLICY, Gate, loadCaps, type GateUi } from '@ajit/core';
 import { converse, fixedClock, openaiModel, type Message, type Model, type Surface, type ViewSetup } from '@ajit/agents';
 import { scriptedModel } from '@ajit/server/demo';
 import { withRecording, type CallRecord } from './fixtures.ts';
@@ -18,7 +19,6 @@ import { TASKS, type Episode, type Kind, type Task } from './tasks.ts';
 //   npm run eval:authoring -- --model scripted     # checks the harness, no model needed
 //   --temperature 0.7 pins sampling (default: the server's); --label names the run, e.g. the quant
 //   --views plain|react|recharts|tailwind|full: what views are built with (see VIEW_SETUPS)
-//   --programs rxjs|generators: how programs give values over time (ProgramStyle)
 
 try {
 	loadEnvFile();
@@ -50,8 +50,6 @@ const { values: args } = parseArgs({
 		temperature: { type: 'string', default: '' },
 		/** What views are built with and told about: a key of VIEW_SETUPS. Recorded in the results. */
 		views: { type: 'string', default: 'plain' },
-		/** How programs give values over time, and what agents are told: rxjs (the default) or generators. Recorded in the results. */
-		programs: { type: 'string', default: 'rxjs' },
 		/** A results file (a .partial.json from a run that died, too): its episodes are kept, and only the rest are run. */
 		resume: { type: 'string', default: '' },
 		/** Seconds before a model request is given up and tried once more. */
@@ -76,21 +74,9 @@ const temperature = args.temperature === '' ? undefined : Number(args.temperatur
 if (temperature !== undefined && !Number.isFinite(temperature)) throw new Error(`--temperature must be a number, not ${args.temperature}.`);
 const viewSetup = VIEW_SETUPS[args.views];
 if (!viewSetup) throw new Error(`--views must be one of ${Object.keys(VIEW_SETUPS).join(', ')}, not ${args.views}.`);
-const programStyle = parseProgramStyle(args.programs);
-
-function parseProgramStyle(given: string): ProgramStyle {
-	const styles: readonly ProgramStyle[] = ['rxjs', 'generators'];
-	const style = styles.find((candidate) => candidate === given);
-	if (!style) {
-		throw new Error(`--programs must be one of ${styles.join(', ')}, not ${given}.`);
-	}
-	return style;
-}
-
 // The eval's own capabilities: the same schemas as an app's, on fixed data.
 const CAPS = join(import.meta.dirname, '..', 'caps');
 const HOMES = join(import.meta.dirname, '..', '..', '.proto-home', `eval-${process.pid}`);
-configure({ caps: CAPS, homes: HOMES });
 const evalCaps = await loadCaps(CAPS);
 
 /** One write_program or show_view call, and whether it was accepted. */
@@ -121,16 +107,15 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 	const approvals: string[] = [];
 	const shown: NonNullable<Episode['shown']> = [];
 	// Changes are approved, so a task can check what was done; nothing here asks to read.
-	const ui: RuntimeUi = {
+	const ui: GateUi = {
 		ask: async (approval) => (approvals.push(approval.text), 'once'),
 		show: (title, value, readBy) => void shown.push({ title, value, ...(readBy ? { readBy } : {}) }),
 		say: () => { },
 		log: () => { },
 	};
-	const runtime = new Runtime(withRecording(evalCaps, calls), ui);
-	runtime.programStyle = programStyle;
-	const agent: Agent = { name: `agent${++agentIds}`, groups: task.groups, policy: { ...DEFAULT_POLICY, ...task.policy } };
-	runtime.agents.set(agent.name, agent);
+	const recorded = withRecording(evalCaps, calls);
+	const gate = new Gate(recorded, ui);
+	const agent = new Agents(recorded, { caps: CAPS, homes: HOMES }).create(`agent${++agentIds}`, task.groups, { ...DEFAULT_POLICY, ...task.policy });
 
 	const replies: string[] = [];
 	const rendering: Promise<Rendered>[] = [];
@@ -145,19 +130,11 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 				(async () => {
 					// A few values, as a user would see in the first seconds: live
 					// sources keep their real pace, so three readings take about 4 s.
-					const controller = new AbortController();
-					const timer = setTimeout(() => controller.abort(), 6000);
-					const got: unknown[] = [];
+					let got: unknown[];
 					try {
-						for await (const value of values(controller.signal)) {
-							got.push(value);
-							if (got.length >= 3) break;
-						}
+						got = await firstValueFrom(values.pipe(take(3), takeUntil(timer(6000)), toArray()));
 					} catch (err) {
 						return { text: '', html: '', error: `its program failed: ${err instanceof Error ? err.message : String(err)}` };
-					} finally {
-						clearTimeout(timer);
-						controller.abort();
 					}
 					// A browser that fails is the view's failure, not the run's.
 					return render(html, got).catch((err): Rendered => ({ text: '', html: '', error: `could not render: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}` }));
@@ -180,9 +157,8 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 		},
 	};
 
-	const history: Message[] = [];
 	try {
-		for (const text of task.messages) await converse(runtime, { ...surface, say: (who, line) => (who === 'system' && /failed:/.test(line) ? (crashed = line) : surface.say(who, line)) }, model, agent, history, text, { clock: FIXTURE_CLOCK, views: viewSetup });
+		for (const text of task.messages) await converse(gate, { ...surface, say: (who, line) => (who === 'system' && /failed:/.test(line) ? (crashed = line) : surface.say(who, line)) }, model, agent, text, { clock: FIXTURE_CLOCK, views: viewSetup });
 	} catch (err) {
 		crashed = err instanceof Error ? err.message : String(err);
 	}
@@ -202,13 +178,13 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 		passed: !crashed && !why,
 		...(why ? { why } : {}),
 		...(crashed ? { crashed } : {}),
-		attempts: attemptsIn(history),
+		attempts: attemptsIn(agent.conversation.messages as Message[]),
 		steps,
 		tokens,
 		ms: Date.now() - started,
 		episode,
 		approvals,
-		transcript: history,
+		transcript: agent.conversation.messages as Message[],
 	};
 }
 
@@ -238,8 +214,8 @@ process.on('unhandledRejection', (err) => console.error(`\nunhandled rejection: 
 
 await mkdir(args.out, { recursive: true });
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-const name = `authoring-${stamp}-${modelName.replace(/[^\w.-]+/g, '_')}-${args.views}${programStyle === 'generators' ? '-generators' : ''}${args.label ? `-${args.label}` : ''}`;
-const saved = () => JSON.stringify({ model: modelName, label: args.label, temperature: temperature ?? 'server default', views: args.views, programs: programStyle, trials, results }, null, 2);
+const name = `authoring-${stamp}-${modelName.replace(/[^\w.-]+/g, '_')}-${args.views}${args.label ? `-${args.label}` : ''}`;
+const saved = () => JSON.stringify({ model: modelName, label: args.label, temperature: temperature ?? 'server default', views: args.views, trials, results }, null, 2);
 
 const jobs = tasks.flatMap((task) => Array.from({ length: trials }, (_, i) => ({ task, trial: i + 1 })));
 const results: Result[] = [];

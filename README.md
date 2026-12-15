@@ -44,8 +44,24 @@ allowed to run something and still not see what it returns: it gets the
 output's schema and can pass the output on to a program or a view. Where
 policy says *ask*, the runtime asks you before the result reaches the agent;
 answering *always* covers the capabilities that prompt named, never others.
-Changes ask before they run unless policy allows them; destructive ones always
-ask; sensitive data going to an `external` input always asks. Only the runtime raises these prompts, so an agent can't
+A rule can also be set for one capability, before the agent's own:
+`/deny @finance read caps/secret/salary`. Output from several capabilities
+takes the strictest of their rules, and anything mixed with private data
+counts as private. Changes ask before they run unless policy
+allows them; destructive ones, and any marked `approval: "always"`, always
+ask.
+
+**Conversations remember.** What an agent reads, its conversation keeps:
+once it has read private data, any call that leaves your network asks
+first, in a later run too and even with no input. It can be denied instead,
+for one capability (`/deny @finance send caps/brave/web-search`) or for the
+agent, but never allowed without asking. Once it has read outside
+text (mail, news, web pages: capabilities marked `untrusted`, by default
+every `external` one), any change asks, whatever policy allows. A run
+withheld from the agent adds nothing. `/fresh @<agent>` starts the
+conversation over and forgets both. If the model runs off this machine, the
+prompt to read private data says so; set `AJIT_MODEL_LOCATION=local` when it
+doesn't. Only the runtime raises these prompts, so an agent can't
 word a question that passes for one. A capability can offer *projections*,
 narrower views of its output such as a total, and mark one as not sensitive,
 so an agent that may not read the capability can still read the total.
@@ -109,7 +125,9 @@ Then open the address it prints. Type `help` for the commands.
   AJIT_MODEL=<model name>
   AJIT_BASE_URL=http://localhost:8080/v1
   AJIT_API_KEY=<only if your server needs one>
+  AJIT_MODEL_LOCATION=local          # if the model runs on this machine or your network
   AJIT_TIME_ZONE=America/New_York   # if the machine's zone isn't yours
+  AJIT_STORE=.proto-home/kept.sqlite # to keep agents, rules, conversations and programs across restarts
   ```
 
 - **Capabilities.** With no `caps/` folder of your own, the app uses the
@@ -139,8 +157,11 @@ export default request({
 ```
 
 - `request` gives one value: `run` is an `async` function. `stream` gives
-  many: `run` is an `async function*`, or returns an async iterable. Both are
-  `capability({ …, gives: 'one' | 'many' })`, which you can write directly.
+  many: `run` is an `async function*`, or returns an async iterable.
+- `action` gives nothing, for something done rather than read (a restart, a
+  notification): `run` is an `async` function that returns nothing, and
+  there is no `output`. It asks before it runs unless you say
+  `effect: 'none'`.
 - `run(input, { signal })`: when `signal` aborts, the run is over. Pass it to
   what you wait on (`fetch`, `setTimeout` from `node:timers/promises`) and
   clean up in `finally`. An event emitter or `EventTarget` is
@@ -161,7 +182,7 @@ export default request({
   documentation.
 - `npm run cap -- nas/shares` runs one capability on its own.
 
-Then `create agent sysadmin nas` and ask it something.
+Then `/new @sysadmin nas` and ask it something.
 
 ### Projections
 
@@ -197,10 +218,9 @@ export default request({
   private, and the runtime trusts it: the run is tainted by the projection,
   not by the capability. An error from such a projection reaches only you,
   since it could carry the private values.
-- With `readSensitive: deny`, a program whose output comes back to the agent
-  can't import a sensitive capability or projection: it fails to build and
-  names the projections it may import instead. Views, and programs run for
-  them, still can, because only you see their output.
+- A program over a sensitive capability still runs under `readSensitive:
+  deny`, and its output is withheld from the agent as any other. The withheld
+  result names the projections of what it imports that the agent may read.
 
 ## Evals
 
@@ -271,8 +291,12 @@ wrote.
 ## Status and what's next
 
 Working: agents, routing, programs, views, policy and taint, approvals, voice
-input, and the three evals. Everything lives in memory and is gone on restart,
-so today a program serves the request that made it.
+input, and the three evals. By default everything lives in memory and is gone
+on restart. Set `AJIT_STORE` to a file and agents, their rules, their
+conversations and their programs are there at the next start: what a-jit
+remembers sits behind one `Store` interface, and that file is its SQLite
+implementation. It holds whatever agents were allowed to read, so it is
+created readable by you only; keep it out of backups you share.
 
 Next, roughly in order (see [design.md](design.md)):
 
@@ -289,7 +313,7 @@ Next, roughly in order (see [design.md](design.md)):
 
 | Path | What it is |
 |---|---|
-| `packages/core` | The kernel: the capability contract, registry, programs, QuickJS sandbox, runtime, policy and taint |
+| `packages/core` | The kernel: the capability contract, registry, agents, programs, QuickJS sandbox, the gate, sinks, policy and taint |
 | `packages/agents` | The agent loop and its tools, the router, an OpenAI-compatible client, view compilation |
 | `packages/protocol` | What the page and server exchange, as zod schemas |
 | `apps/server` | The app's server: shell, conversations, terminal, HTTP (Hono), scripted model ([apps/README.md](apps/README.md)) |

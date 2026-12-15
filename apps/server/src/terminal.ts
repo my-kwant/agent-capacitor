@@ -1,9 +1,9 @@
 import type { Surface } from '@ajit/agents';
-import type { Choice, RuntimeUi } from '@ajit/core';
+import type { Choice, Observable, GateUi } from '@ajit/core';
 import type { Option, PageEvent } from '@ajit/protocol';
 
 // What the page shows: the event log every page replays, open prompts, and
-// live views. The runtime and the agents write here through their ports; the
+// live views. The gate and the agents write here through their ports; the
 // HTTP layer streams it out and brings answers back.
 
 type Live = { id: string; who: string; title: string; stop: () => void };
@@ -32,7 +32,7 @@ type PromptSettings = {
 	voice?: boolean;
 };
 
-/** Who may speak as what: the runtime's prompts come from "system", and no agent may take these names. */
+/** Who may speak as what: the gate's prompts come from "system", and no agent may take these names. */
 export const RESERVED_NAMES = new Set(['system', 'user', 'root', 'router']);
 
 export class Terminal implements Surface {
@@ -162,32 +162,33 @@ export class Terminal implements Surface {
 
 	// ─── Views ─────────────────────────────────────────────────────────────────
 
-	startView(who: string, title: string, html: string, values: (signal: AbortSignal) => AsyncIterable<unknown>): string {
+	/** A view is a sink: it subscribes to its values, and stopping it unsubscribes, which ends the run. */
+	startView(who: string, title: string, html: string, values: Observable<unknown>): string {
 		const id = this.nextId('v');
-		const controller = new AbortController();
 		this.emit({ kind: 'view', id, who, title, html });
-		this.live.set(id, { id, who, title, stop: () => controller.abort() });
-		void (async () => {
-			try {
-				for await (const value of values(controller.signal)) {
-					this.emit({ kind: 'view-value', id, value });
-				}
-				this.emit({ kind: 'view-status', id, status: 'done' });
-			} catch (err) {
-				// Shown in the view, to the user only.
-				const message = err instanceof Error ? err.message : String(err);
-				this.emit({ kind: 'view-status', id, status: 'error', error: message });
-			} finally {
-				this.live.delete(id);
-			}
-		})();
+		const ended = (status: 'done' | 'error', error?: string) => {
+			this.live.delete(id);
+			this.emit(error === undefined ? { kind: 'view-status', id, status } : { kind: 'view-status', id, status, error });
+		};
+		// Listed before subscribing: a run that ends at once takes itself off the list.
+		let reading: { unsubscribe(): void } | undefined;
+		this.live.set(id, { id, who, title, stop: () => {
+			reading?.unsubscribe();
+			ended('done');
+		} });
+		reading = values.subscribe({
+			next: (value) => this.emit({ kind: 'view-value', id, value }),
+			// Shown in the view, to the user only.
+			error: (err: unknown) => ended('error', err instanceof Error ? err.message : String(err)),
+			complete: () => ended('done'),
+		});
 		return id;
 	}
 
-	// ─── The runtime's port ────────────────────────────────────────────────────
+	// ─── The gate's port ───────────────────────────────────────────────────────
 
-	/** How the runtime reaches the user: its prompts come from "system", which only it can use. */
-	readonly runtimeUi: RuntimeUi = {
+	/** How the gate and the sinks reach the user: its prompts come from "system", which only it can use. */
+	readonly gateUi: GateUi = {
 		ask: (approval, signal) => {
 			const settings: PromptSettings = { voice: approval.voice };
 			if (approval.detail) {
@@ -200,6 +201,6 @@ export class Terminal implements Surface {
 		},
 		show: (title, value, readBy) => this.json(title, value, readBy),
 		say: (text) => this.say('system', text),
-		log: (who, text) => this.note(who, text),
+		log: (who, text, detail) => this.note(who, text, detail),
 	};
 }

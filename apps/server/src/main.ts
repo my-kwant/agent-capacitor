@@ -1,9 +1,9 @@
 import { existsSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { mkdir, rm } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { openaiModel } from '@ajit/agents';
-import { configure, loadCaps } from '@ajit/core';
+import { loadCaps, memoryStore, sqliteStore, type Store } from '@ajit/core';
 import { createApp } from './app.ts';
 import { startHttp } from './http.ts';
 import { scriptedModel } from './demo/scripted.ts';
@@ -25,16 +25,14 @@ const port = Number(process.env.AJIT_PROTO_PORT || 4321);
 const capsSource = capabilitiesDir();
 // One home directory per port, so two servers can't wipe each other's programs.
 const dirs = { caps: capsSource.dir, homes: join(PROJECT, '.proto-home', String(port)) };
-configure(dirs);
 
-// Ephemeral: every start begins with empty homes.
-await rm(dirs.homes, { recursive: true, force: true });
+const { store, storeDescription } = await openStore();
 
 const caps = await loadCaps(dirs.caps);
 if (capsSource.kind === 'demo') {
 	console.log(`No caps/ folder: using the eval's demo capabilities, on fixed data (${capsSource.dir}).`);
 }
-const { AJIT_BASE_URL, AJIT_API_KEY, AJIT_MODEL } = process.env;
+const { AJIT_BASE_URL, AJIT_API_KEY, AJIT_MODEL, AJIT_MODEL_LOCATION } = process.env;
 let model = scriptedModel();
 let modelDescription = 'scripted model (set AJIT_MODEL for a real one)';
 if (AJIT_MODEL) {
@@ -43,20 +41,43 @@ if (AJIT_MODEL) {
 	model = openaiModel(baseUrl, apiKey, AJIT_MODEL);
 	modelDescription = `model ${AJIT_MODEL}`;
 }
-const { terminal, shell } = createApp(caps, model);
+const { terminal, shell, agents } = createApp(caps, model, dirs, store);
+// What an agent reads goes to its model. The scripted one runs here; a real
+// one counts as off the machine unless the user says it is local.
+agents.model = AJIT_MODEL && AJIT_MODEL_LOCATION !== 'local' ? 'external' : 'local';
 
 const groupCount = new Set([...caps.values()].map((cap) => cap.group)).size;
 terminal.say(
 	'system',
-	`a-jit · ${caps.size} capabilities in ${groupCount} groups · ${modelDescription}
-Try:  create agent finance brave,finnhub
+	`a-jit · ${caps.size} capabilities in ${groupCount} groups · ${modelDescription} · ${storeDescription}
+Try:  /new @finance brave,finnhub
       @finance morning digest, potential catalysts
-      create agent sysadmin host,nas
+      /new @sysadmin host,nas
       @sysadmin show me what's going on with my computer and NAS
-Type help for every command.`,
+Type /help for every command.`,
 );
 
 startHttp({ terminal, shell, port });
+
+/**
+ * What the app remembers, and for how long. Without AJIT_STORE nothing lasts:
+ * every start begins with empty homes and an empty store. With it, agents,
+ * their rules, conversations and programs are there at the next start: the
+ * store is that SQLite file, and the homes are left as they were.
+ */
+async function openStore(): Promise<{ store: Store; storeDescription: string }> {
+	const configured = process.env.AJIT_STORE;
+	if (!configured) {
+		await rm(dirs.homes, { recursive: true, force: true });
+		return { store: memoryStore(), storeDescription: 'nothing kept after a restart (set AJIT_STORE to keep it)' };
+	}
+	const path = resolve(PROJECT, configured);
+	await mkdir(dirname(path), { recursive: true });
+	const kept = sqliteStore(path);
+	const agentNames = [...kept.agents.keys()];
+	const found = agentNames.length > 0 ? `agents ${agentNames.map((name) => `@${name}`).join(', ')}` : 'no agents yet';
+	return { store: kept, storeDescription: `kept in ${configured} (${found})` };
+}
 
 /**
  * Where capabilities come from: AJIT_CAPS, else your own caps/, else the

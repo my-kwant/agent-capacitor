@@ -1,5 +1,5 @@
-import { converse, route, type Message, type Model } from '@ajit/agents';
-import type { Runtime } from '@ajit/core';
+import { converse, route, type Model } from '@ajit/agents';
+import type { Agents, Gate } from '@ajit/core';
 import type { Terminal } from './terminal.ts';
 
 // Who a message goes to, and in what order.
@@ -20,8 +20,6 @@ type Line =
 	/** `queued` counts every accepted message not yet finished, including the one running. */
 	| { kind: 'busy'; queued: number; last: Promise<void> };
 
-/** An agent's conversation: what it has said and heard, and its line of waiting messages. */
-type AgentConversation = { history: Message[]; line: Line };
 
 const IDLE: Line = { kind: 'idle' };
 
@@ -62,14 +60,16 @@ function errorMessage(err: unknown): string {
 }
 
 export class Conversations {
-	private readonly conversations = new Map<string, AgentConversation>();
+	/** Each agent's line of waiting messages. What it has said and heard is the agent's own. */
+	private readonly lines = new Map<string, Line>();
 	/** The agent that answered last, for follow-ups. */
 	private lastAgent: string | undefined;
 	/** The routing of the message before, which the next one waits for. */
 	private routing = Promise.resolve();
 
 	constructor(
-		private readonly runtime: Runtime,
+		private readonly gate: Gate,
+		private readonly agents: Agents,
 		private readonly terminal: Terminal,
 		private readonly model: Model,
 	) { }
@@ -78,36 +78,46 @@ export class Conversations {
 		this.terminal.say('system', text);
 	}
 
-	private conversationWith(name: string): AgentConversation {
-		let conversation = this.conversations.get(name);
-		if (!conversation) {
-			conversation = { history: [{ role: 'system', content: '' }], line: IDLE };
-			this.conversations.set(name, conversation);
-		}
-		return conversation;
+	private lineOf(name: string): Line {
+		return this.lines.get(name) ?? IDLE;
 	}
 
 	/** Queues a message for one agent. It starts once the messages ahead of it are done. */
 	send(name: string, text: string) {
-		const agent = this.runtime.agents.get(name)!;
-		const conversation = this.conversationWith(name);
+		const agent = this.agents.get(name)!;
+		const line = this.lineOf(name);
 		this.lastAgent = name;
 
-		const ahead = messagesAhead(conversation.line);
+		const ahead = messagesAhead(line);
 		if (ahead > 0) {
 			const aheadText = ahead === 1 ? 'one message' : `${ahead} messages`;
 			this.say(`${name} is busy; this is queued behind ${aheadText}.`);
 		}
 
-		const done = waitFor(conversation.line)
-			.then(() => converse(this.runtime, this.terminal, this.model, agent, conversation.history, text))
+		const done = waitFor(line)
+			.then(() => converse(this.gate, this.terminal, this.model, agent, text))
 			.catch((err) => {
 				this.say(`${name} failed: ${errorMessage(err)}`);
 			})
 			.finally(() => {
-				conversation.line = finishedOne(conversation.line);
+				this.lines.set(name, finishedOne(this.lineOf(name)));
 			});
-		conversation.line = accepted(conversation.line, done);
+		this.lines.set(name, accepted(line, done));
+	}
+
+	/**
+	 * Starts an agent's conversation over, so private data or outside text it
+	 * read no longer makes its calls ask. Refused while it is working.
+	 */
+	startFresh(name: string): 'started' | 'busy' {
+		if (this.lineOf(name).kind === 'busy') {
+			return 'busy';
+		}
+		if (this.lastAgent === name) {
+			this.lastAgent = undefined;
+		}
+		this.agents.get(name)?.conversation.startFresh();
+		return 'started';
 	}
 
 	/**
@@ -119,7 +129,7 @@ export class Conversations {
 		for (; ;) {
 			await this.routing;
 			const pending: Promise<void>[] = [];
-			for (const { line } of this.conversations.values()) {
+			for (const line of this.lines.values()) {
 				if (line.kind === 'busy') {
 					pending.push(line.last);
 				}
@@ -138,20 +148,19 @@ export class Conversations {
 	}
 
 	private async routeOne(text: string) {
-		const { runtime } = this;
-		if (runtime.agents.size === 0) {
-			return this.say('No agents yet. Make one first, e.g.: create agent finance brave,finnhub');
+		const { gate, agents } = this;
+		if (agents.size === 0) {
+			return this.say('No agents yet. Make one first, e.g.: /new @finance brave,finnhub');
 		}
 		let picked;
 		try {
-			picked = await route(runtime, this.model, text, this.lastAgent);
+			picked = await route(agents.all(), this.model, text, this.lastAgent);
 		} catch (err) {
 			return this.say(`Routing failed: ${errorMessage(err)}. Address an agent with @<name>.`);
 		}
 		if ('none' in picked) {
-			const groups = [...new Set([...runtime.caps.values()].map((cap) => cap.group))];
-			const agents = [...runtime.agents.keys()];
-			return this.say(`No agent fits this (${picked.reason}). Agents: ${agents.join(', ')}. Groups you could give one: ${groups.join(', ')}.`);
+			const groups = [...new Set([...gate.caps.values()].map((cap) => cap.group))];
+			return this.say(`No agent fits this (${picked.reason}). Agents: ${agents.names().join(', ')}. Groups you could give one: ${groups.join(', ')}.`);
 		}
 		this.say(`→ ${picked.agent}`);
 		this.send(picked.agent, text);

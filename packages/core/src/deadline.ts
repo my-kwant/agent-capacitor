@@ -11,7 +11,7 @@
 //      effect: whenever a transition enters or leaves `counting`, it schedules
 //      or cancels the timer that calls `onExpire`.
 //
-// The usual flow in Runtime.collect:
+// The usual flow in `collect` (sinks.ts):
 //   idle ──start──▶ counting ──pause──▶ paused ──resume──▶ counting ──timer──▶ finished
 //                       └─────────────────── stop ───────────────────────────▶ finished
 // `changeLimit` may happen in any phase but `finished`, and keeps the phase.

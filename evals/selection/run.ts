@@ -3,10 +3,12 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import OpenAI from 'openai';
 import { systemPrompt, TOOLS, type Listing } from '@ajit/agents';
-import { loadCaps, type Capability } from '@ajit/core';
-import { DEFAULT_POLICY, HEADLESS, Runtime } from '@ajit/core';
+import { loadCaps, type CatalogueEntry } from '@ajit/core';
+import { Agents } from '@ajit/core';
 
 const CAPS_DIR = join(import.meta.dirname, '..', 'caps');
+// These evals write no programs: the homes are never created.
+const DIRS = { caps: CAPS_DIR, homes: join(import.meta.dirname, '..', '..', '.proto-home', `eval-${process.pid}`) };
 import { fakeCaps } from './catalog.ts';
 import { QUESTIONS, accepted, preferred, type Question } from './questions.ts';
 
@@ -65,7 +67,7 @@ function shuffle<T>(items: T[], next: () => number): T[] {
 }
 
 /** The right capabilities, then distractors, shuffled so position gives nothing away. */
-function catalogFor(question: Question, size: number): Capability[] {
+function catalogFor(question: Question, size: number): CatalogueEntry[] {
 	const next = random(`${question.id}/${size}`);
 	const needed = [...new Set([...(question.runs ?? []).map(preferred), ...(question.view ? [question.view] : [])])].map((n) => byName.get(n)!);
 	const rest = shuffle(pool.filter((c) => !needed.includes(c)), next).slice(0, Math.max(0, size - needed.length));
@@ -95,10 +97,8 @@ type Score = {
 
 async function ask(question: Question, size: number, listing: Listing): Promise<Score> {
 	const caps = catalogFor(question, size);
-	const runtime = new Runtime(new Map(caps.map((c) => [c.name, c])), HEADLESS);
-	const agent = { name: 'eval', groups: [...new Set(caps.map((c) => c.group))], policy: { ...DEFAULT_POLICY } };
-	runtime.agents.set(agent.name, agent);
-	const system = await systemPrompt(runtime, agent, listing);
+	const agent = new Agents(new Map(caps.map((c) => [c.name, c])), DIRS).create('eval', [...new Set(caps.map((c) => c.group))]);
+	const system = await systemPrompt(agent, listing);
 
 	const started = Date.now();
 	const base: Omit<Score, 'correct' | 'wrong' | 'missing' | 'wroteProgram' | 'noCall' | 'validInputs' | 'runs' | 'calls'> = {
@@ -129,7 +129,7 @@ async function ask(question: Question, size: number, listing: Listing): Promise<
 			const target = String((call.name === 'show_view' ? call.args.program : call.args.name) ?? '').replace(/^caps\//, '');
 			if (call.name === 'run_program' && byName.has(target)) {
 				ran.push(target);
-				const input = caps.find((c) => c.name === target)?.invokable.input;
+				const input = caps.find((c) => c.name === target)?.capability.input;
 				if (!input || input.safeParse(call.args.input ?? {}).success) validInputs++;
 			}
 			if (call.name === 'show_view' && byName.has(target)) shown.push(target);

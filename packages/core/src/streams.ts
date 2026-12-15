@@ -1,35 +1,63 @@
-import { Observable, ReplaySubject, catchError, finalize, map, share, throwError } from 'rxjs';
-import type { z } from 'zod';
-import type { Invokable, Projection } from './define.ts';
-import type { Capability } from './registry.ts';
+import { Observable, ReplaySubject, catchError, finalize, map, share, throwError, type Subscription } from 'rxjs';
+import type { Capability } from './define.ts';
+import type { CatalogueEntry } from './registry.ts';
 import { invoke } from './invoke.ts';
 
-export { valuesOf } from './invoke.ts';
-
-// Capabilities as Observables, on the host only: the sandbox bundles invoke.ts
-// and never sees RxJS.
+// Streams on the host are Observables, from a capability's run to the sink
+// that reads it. The sandbox bundles invoke.ts and never sees this file.
 //
 // The flow:
-//   1. `observe` wraps `invoke` in a cold Observable: each subscriber starts
-//      its own run, and unsubscribing aborts it.
+//   1. `fromRun` wraps something that runs with a signal (a capability's
+//      `run`, a program in the sandbox) in a cold Observable: each subscriber
+//      starts its own run, and unsubscribing aborts it. This is the one place
+//      an async iterable becomes an Observable.
 //   2. `SharedRuns` hands out one shared run per capability and input, for
 //      capabilities that change nothing. Three agents watching the same
 //      telemetry cause one poll; the last to leave stops it.
-//   3. `valuesOf` (in invoke.ts) turns it back into the async iterable the
-//      runtime and the sandbox consume, unsubscribing when its signal aborts.
+//   3. Sinks subscribe: `collect`, a view, and the Inbox that feeds a program
+//      in the sandbox (sandbox/inbox.ts), the one place an Observable is pulled.
 
-/** Runs `invokable` once per subscriber. Unsubscribing aborts the run. */
-export function observe(invokable: Invokable, input: unknown): Observable<unknown> {
+/** A cold Observable over `run`: each subscriber starts one, and unsubscribing aborts its signal. */
+export function fromRun(run: (signal: AbortSignal) => AsyncIterable<unknown>): Observable<unknown> {
 	return new Observable<unknown>((subscriber) => {
 		const controller = new AbortController();
 		const pump = async () => {
-			for await (const value of invoke(invokable, input, controller.signal)) {
+			for await (const value of run(controller.signal)) {
 				subscriber.next(value);
 			}
 			subscriber.complete();
 		};
 		pump().catch((error: unknown) => subscriber.error(error));
 		return () => controller.abort();
+	});
+}
+
+/** Runs `capability` once per subscriber. Unsubscribing aborts the run. */
+function observe(capability: Capability, input: unknown): Observable<unknown> {
+	return fromRun((signal) => invoke(capability, input, signal));
+}
+
+/**
+ * An Observable that isn't known until something has been waited for, such
+ * as the user's answer. `signal` aborts when the subscriber leaves, whether
+ * it is still waiting or already reading.
+ */
+export function fromLater(later: (signal: AbortSignal) => Promise<Observable<unknown>>): Observable<unknown> {
+	return new Observable<unknown>((subscriber) => {
+		const controller = new AbortController();
+		let reading: Subscription | undefined;
+		later(controller.signal).then(
+			(values) => {
+				if (!controller.signal.aborted) {
+					reading = values.subscribe(subscriber);
+				}
+			},
+			(error: unknown) => subscriber.error(error),
+		);
+		return () => {
+			controller.abort();
+			reading?.unsubscribe();
+		};
 	});
 }
 
@@ -46,17 +74,17 @@ export class SharedRuns {
 		return this.runs.size;
 	}
 
-	open(cap: Capability, input: unknown): Observable<unknown> {
-		const { name, invokable } = cap;
-		const key = isShareable(invokable) ? keyOf(name, invokable, input) : undefined;
+	open(entry: CatalogueEntry, input: unknown): Observable<unknown> {
+		const { name, capability } = entry;
+		const key = isShareable(capability) ? keyOf(name, capability, input) : undefined;
 		if (key === undefined) {
-			return observe(invokable, input);
+			return observe(capability, input);
 		}
 		const running = this.runs.get(key);
 		if (running) {
 			return running;
 		}
-		const shared = observe(invokable, input).pipe(
+		const shared = observe(capability, input).pipe(
 			finalize(() => this.runs.delete(key)),
 			share({
 				connector: () => new ReplaySubject<unknown>(1),
@@ -70,9 +98,12 @@ export class SharedRuns {
 	}
 }
 
-/** Only runs that change nothing may be shared: a restart asked for twice must happen twice. */
-function isShareable(invokable: Invokable): boolean {
-	return invokable.effect === 'none';
+/**
+ * Only runs that change nothing and give something may be shared: a restart
+ * asked for twice must happen twice, and so must anything done for its own sake.
+ */
+function isShareable(capability: Capability): boolean {
+	return capability.effect === 'none' && capability.gives !== 'none';
 }
 
 /**
@@ -80,11 +111,11 @@ function isShareable(invokable: Invokable): boolean {
  * defaults share one run. Undefined if the input doesn't parse: that run then
  * fails on its own, where invoke reports it.
  */
-function keyOf(name: string, invokable: Invokable, input: unknown): string | undefined {
-	if (!invokable.input) {
+function keyOf(name: string, capability: Capability, input: unknown): string | undefined {
+	if (!capability.input) {
 		return name;
 	}
-	const parsed = invokable.input.safeParse(input ?? {});
+	const parsed = capability.input.safeParse(input ?? {});
 	if (!parsed.success) {
 		return undefined;
 	}
@@ -113,7 +144,7 @@ function stableJson(value: unknown): string {
  */
 export function project(
 	values: Observable<unknown>,
-	projection: Projection<z.ZodType>,
+	projection: Capability['projections'][string],
 	errors: { kind: 'shown' } | { kind: 'hidden'; replacement: () => Error; report: (error: unknown) => void },
 ): Observable<unknown> {
 	const projected = values.pipe(map((value) => projection.output.parse(projection.transform(value))));

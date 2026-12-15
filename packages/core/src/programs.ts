@@ -1,15 +1,21 @@
 import { execFile } from 'node:child_process';
-import { mkdir, readdir, writeFile } from 'node:fs/promises';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
+import { dirname, join, relative, sep } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import * as esbuild from 'esbuild';
-import { capModule, type Capability, type ProjectionInfo } from './registry.ts';
+import { PROGRAM_NAME, importRefusal, importsRefused, outsideFiles, type ImportRule } from './imports.ts';
+import { capModule, type CatalogueEntry } from './registry.ts';
+import type { Gives } from './define.ts';
+import { parseTarget } from './target.ts';
+import { declaredSchemas, type Shape } from './sandbox/quickjs.ts';
+import type { Dirs, ProgramRecord, Table } from './store.ts';
 
-// Programs are .ts files in an agent's home, written with the same
-// capability() as capabilities, or as plain functions. They import "a-jit", "zod", and
-// capabilities as "caps/<group>/<name>".
+export { PROGRAM_NAME };
+
+// Programs are .ts files in an agent's home: plain functions. They import
+// "a-jit", "zod", "rxjs", and capabilities as "caps/<group>/<name>".
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RUNTIME = join(HERE, 'sandbox', 'runtime.ts');
@@ -18,37 +24,16 @@ const TSC = join(dirname(require.resolve('typescript/package.json')), 'bin', 'ts
 /** The node_modules that holds zod, for bundling programs. */
 const MODULES = dirname(dirname(require.resolve('zod/package.json')));
 
-export const PROGRAM_NAME = /^[a-z][a-z0-9-]{0,40}$/;
-
 /** A capability's file name; "_"-prefixed helpers and .mock.ts files don't match. */
 const CAP_FILE = /^[a-z][\w-]*\.ts$/;
 
-/** Where capabilities are loaded from and where agent homes are written. The app sets both before anything runs. */
-export type Dirs = { caps: string; homes: string };
-let current: Dirs | undefined;
-
-export function configure(next: Dirs) {
-	current = next;
-}
-
-export function dirs(): Dirs {
-	if (!current) {
-		throw new Error('@ajit/core: call configure({ caps, homes }) first.');
-	}
-	return current;
-}
-
-export function programPath(agent: string, name: string): string {
-	return join(dirs().homes, agent, `${name}.ts`);
-}
-
 /** The tsconfig for one agent's home: real types for "a-jit" and only its own groups. */
-async function writeTsconfig(agent: string, groups: readonly string[], name: string, files: string[], options: object = {}) {
-	const home = join(dirs().homes, agent);
+async function writeTsconfig(dirs: Dirs, agent: string, groups: readonly string[], name: string, files: string[], options: object = {}) {
+	const home = join(dirs.homes, agent);
 	const definePath = relative(home, join(HERE, 'define.ts'));
 	const paths: Record<string, string[]> = { 'a-jit': [definePath] };
 	for (const group of groups) {
-		await writeCapStubs(home, group);
+		await writeCapStubs(dirs, home, group);
 		paths[`caps/${group}/*`] = [`./.caps/${group}/*`];
 	}
 	const config = {
@@ -77,10 +62,10 @@ async function writeTsconfig(agent: string, groups: readonly string[], name: str
  * capability as a function (CapFn), typed from its real schemas. Written for
  * each granted group into `<home>/.caps/`.
  */
-async function writeCapStubs(home: string, group: string) {
+async function writeCapStubs(dirs: Dirs, home: string, group: string) {
 	const stubDir = join(home, '.caps', group);
 	await mkdir(stubDir, { recursive: true });
-	const groupDir = join(dirs().caps, group);
+	const groupDir = join(dirs.caps, group);
 	const allFiles = await readdir(groupDir).catch(() => []);
 	const capFiles = allFiles.filter((file) => CAP_FILE.test(file));
 	for (const capFile of capFiles) {
@@ -120,39 +105,174 @@ async function projectionNames(capPath: string): Promise<string[]> {
 
 export type CheckResult = { ok: true } | { ok: false; errors: string };
 
-/** Programs whose last save didn't typecheck, as "<agent>/<name>". They don't run. */
-const broken = new Set<string>();
+/** Whose programs: the agent's name, for its home, and its groups, for what its programs may import. */
+export type ProgramsOwner = { readonly name: string; readonly groups: readonly string[] };
 
-export function isBroken(agent: string, name: string): boolean {
-	return broken.has(`${agent}/${name}`);
+/**
+ * One agent's programs: files in its home under `dirs.homes`, typechecked
+ * against the capabilities under `dirs.caps` that its groups reach. What each
+ * save found (broken, or what the program gives and declares) is kept in the
+ * store's table.
+ */
+export class Programs {
+	constructor(
+		private readonly dirs: Dirs,
+		/** What the last save of each program found, as "<agent>/<name>". */
+		private readonly records: Table<ProgramRecord>,
+		/** The catalogue: what a program's capability imports are bundled from. */
+		private readonly caps: ReadonlyMap<string, CatalogueEntry>,
+		private readonly owner: ProgramsOwner,
+	) { }
+
+	private recordOf(name: string): ProgramRecord | undefined {
+		return this.records.get(`${this.owner.name}/${name}`);
+	}
+
+	/** A program whose last save didn't typecheck. It doesn't run. */
+	isBroken(name: string): boolean {
+		return this.recordOf(name)?.state === 'broken';
+	}
+
+	/**
+	 * What a program gives and declares, as its last save found: known before
+	 * it runs, so a sink can refuse it or describe it without starting it.
+	 * Undefined for one that is broken, was never saved through here, or whose
+	 * kind couldn't be told.
+	 */
+	shapeOf(name: string): Shape | undefined {
+		const record = this.recordOf(name);
+		if (record?.state !== 'checked' || record.gives === undefined) {
+			return undefined;
+		}
+		return record.schema === undefined ? { gives: record.gives } : { gives: record.gives, schema: record.schema };
+	}
+
+	/** The program names, sorted. */
+	async list(): Promise<string[]> {
+		const files = await readdir(join(this.dirs.homes, this.owner.name)).catch(() => []);
+		return files.filter((file) => PROGRAM_FILE.test(file)).map((file) => file.replace(/\.ts$/, '')).sort();
+	}
+
+	/** A program's source, or undefined if there is none. */
+	read(name: string): Promise<string | undefined> {
+		return readFile(join(this.dirs.homes, this.owner.name, `${name}.ts`), 'utf8').catch(() => undefined);
+	}
+
+	/** Saves a program, typechecks it, and records what was found. */
+	async save(name: string, source: string): Promise<CheckResult> {
+		const { dirs, owner } = this;
+		const key = `${owner.name}/${name}`;
+		const result = await saveProgram(dirs, owner.name, owner.groups, name, source);
+		if (!result.ok) {
+			this.records.set(key, { state: 'broken' });
+			return result;
+		}
+		// Two probes, side by side: its kind from its types, and its schemas from
+		// loading it. A module that fails to load declares nothing here; running it says why.
+		const [gives, schema] = await Promise.all([
+			kindFromTypes(dirs, owner.name, owner.groups, name),
+			this.bundle(name).then(declaredSchemas).catch(() => undefined),
+		]);
+		const record: ProgramRecord = { state: 'checked' };
+		if (gives !== undefined) {
+			record.gives = gives;
+		}
+		if (schema !== undefined) {
+			record.schema = schema;
+		}
+		this.records.set(key, record);
+		return result;
+	}
+
+	/** Typechecks a view's source against what `target` (a program, or "caps/…") gives. */
+	checkView(target: string, source: string, modules: readonly string[] = []): Promise<CheckResult> {
+		return checkView(this.dirs, this.owner.name, this.owner.groups, target, source, modules);
+	}
+
+	bundle(name: string): Promise<string> {
+		return bundleProgram(this.dirs, this.owner.name, name, this.caps);
+	}
 }
 
-/** Saves a program and typechecks the agent's home. */
-export async function saveProgram(agent: string, groups: readonly string[], name: string, source: string): Promise<CheckResult> {
-	const home = join(dirs().homes, agent);
-	await mkdir(home, { recursive: true });
-	await writeTsconfig(agent, groups, name, [`${name}.ts`]);
-	await writeFile(programPath(agent, name), source);
-	const result = await typecheck(home, name);
-	const key = `${agent}/${name}`;
-	if (result.ok) {
-		broken.delete(key);
-	} else {
-		broken.add(key);
+/** A program's file: a view's working files (view.x.tsx, x.props.d.ts) and tsconfigs don't match. */
+const PROGRAM_FILE = /^[a-z][a-z0-9-]*\.ts$/;
+
+/**
+ * Writes a program and typechecks it. A program that imports what it may not
+ * is refused before it is written, so no tool ever reads what it names.
+ */
+async function saveProgram(dirs: Dirs, agent: string, groups: readonly string[], name: string, source: string): Promise<CheckResult> {
+	const home = await homeOf(dirs, agent);
+	const refused = importsRefused(source, home, { kind: 'program', home });
+	if (refused.length > 0) {
+		return { ok: false, errors: refused.join('\n') };
 	}
-	return result;
+	await writeTsconfig(dirs, agent, groups, name, [`${name}.ts`]);
+	await writeFile(join(home, `${name}.ts`), source);
+	return typecheck(dirs, home, groups, name);
+}
+
+/**
+ * What a program gives, read from its types. The probe file assigns the
+ * answer, a type, to a constant of a type nothing fits, so tsc's one error
+ * names it: `Type '"many"' is not assignable to type '"?"'`. Nothing is
+ * emitted: asking tsc for declarations instead writes one beside every file
+ * the program imports, outside the home. A run of tsc apart from the
+ * program's own typecheck, so the probe can't add errors to it. Undefined
+ * when the types don't say: a return type of `any`, or one that may be
+ * either kind.
+ *
+ * "one" may still turn out to be none: `Promise<number | undefined>` is one.
+ */
+async function kindFromTypes(dirs: Dirs, agent: string, groups: readonly string[], name: string): Promise<Gives | undefined> {
+	const home = await homeOf(dirs, agent);
+	const probe = `${name}.kind`;
+	await writeFile(
+		join(home, `${probe}.ts`),
+		`import type { Subscribable } from 'a-jit';
+import program from './${name}.ts';
+type IsAny<T> = 0 extends 1 & T ? true : false;
+type KindOfResult<R> = IsAny<R> extends true
+	? 'unknown'
+	: [R] extends [AsyncIterable<unknown> | Subscribable<any>]
+	? 'many'
+	: [Awaited<R>] extends [void]
+	? 'none'
+	: 'one';
+type KindOf<P> = IsAny<P> extends true ? 'unknown' : P extends Subscribable<any> ? 'many' : P extends (...args: any[]) => infer R ? KindOfResult<R> : 'unknown';
+declare const kind: KindOf<typeof program>;
+export const answer: '?' = kind;
+`,
+	);
+	await writeTsconfig(dirs, agent, groups, probe, [`${probe}.ts`]);
+	const reported = await promisify(execFile)(TSC, ['-p', `tsconfig.${probe}.json`], { cwd: home, timeout: 60_000 }).then(
+		() => '',
+		(failure: { stdout?: string }) => failure.stdout ?? '',
+	);
+	const kind = /Type '"(one|many|none)"' is not assignable to type '"\?"'/.exec(reported)?.[1];
+	return kind as Gives | undefined;
+}
+
+/** An agent's home, created if it isn't there, as tsc names it: with symbolic links resolved. */
+async function homeOf(dirs: Dirs, agent: string): Promise<string> {
+	const home = join(dirs.homes, agent);
+	await mkdir(home, { recursive: true });
+	return realpath(home);
 }
 
 /**
  * Typechecks a view against what its source gives: `ViewProps` is declared
  * from the program's or capability's real output type.
  */
-export async function checkView(agent: string, groups: readonly string[], target: string, source: string): Promise<CheckResult> {
-	const home = join(dirs().homes, agent);
-	await mkdir(home, { recursive: true });
+async function checkView(dirs: Dirs, agent: string, groups: readonly string[], target: string, source: string, modules: readonly string[]): Promise<CheckResult> {
+	const home = await homeOf(dirs, agent);
+	const refused = importsRefused(source, home, { kind: 'view', modules });
+	if (refused.length > 0) {
+		return { ok: false, errors: refused.join('\n') };
+	}
 	const name = `view.${target.replace(/\//g, '-')}`;
 	let sourceImport = `./${target}.ts`;
-	if (target.startsWith('caps/')) {
+	if (parseTarget(target).kind === 'capability') {
 		sourceImport = target;
 	}
 	await writeFile(
@@ -182,35 +302,63 @@ declare module 'react' {
 export {};
 `,
 	);
+	// A source that gives nothing has nothing to show. Checked in a file of its own: errors in a .d.ts are skipped.
+	await writeFile(
+		join(home, `${name}.gives.ts`),
+		`import type { OutputOf } from 'a-jit';
+import type Source from ${JSON.stringify(sourceImport)};
+type MustGiveValues<Gives extends true> = Gives;
+export type Checked = MustGiveValues<[OutputOf<typeof Source>] extends [void] ? 'it gives nothing' : true>;
+`,
+	);
 	await writeFile(join(home, `${name}.tsx`), source);
-	await writeTsconfig(agent, groups, name, [`${name}.tsx`, `${name}.props.d.ts`], {
+	await writeTsconfig(dirs, agent, groups, name, [`${name}.tsx`, `${name}.props.d.ts`, `${name}.gives.ts`], {
 		jsx: 'react-jsx',
 		// Checked as React, the types models know; built as preact/compat (agents/src/views.ts).
 		jsxImportSource: 'react',
 		types: [],
 		lib: ['es2022', 'dom'],
 	});
-	return typecheck(home, name);
+	return typecheck(dirs, home, groups, name);
 }
 
-async function typecheck(home: string, name: string): Promise<CheckResult> {
+/**
+ * Runs tsc over one program or view. `--listFiles` says every file it read:
+ * if one is outside what the agent may import, its output is withheld, since
+ * its errors would describe that file.
+ */
+async function typecheck(dirs: Dirs, home: string, groups: readonly string[], name: string): Promise<CheckResult> {
+	let output: string;
+	let passed: boolean;
 	try {
 		// Run from the home, so errors name the program's own file.
-		await promisify(execFile)(TSC, ['-p', `tsconfig.${name}.json`], { cwd: home, timeout: 60_000 });
-		return { ok: true };
+		const result = await promisify(execFile)(TSC, ['-p', `tsconfig.${name}.json`, '--listFiles'], { cwd: home, timeout: 60_000 });
+		output = `${result.stdout}${result.stderr}`;
+		passed = true;
 	} catch (err) {
-		const { stdout = '', stderr = '' } = err as { stdout?: string; stderr?: string };
-		const output = `${stdout}${stderr}`;
-		// TypeScript prints whole zod types; the start of each line says what is wrong.
-		const shortened = output
-			.split('\n')
-			.map((line) => shortenLine(line, 320))
-			.slice(0, 12)
-			.join('\n')
-			.trim();
-		const errors = shortened || output.trim();
-		return { ok: false, errors: withHints(errors) };
+		const { stdout = '', stderr = '', message } = err as { stdout?: string; stderr?: string; message: string };
+		output = `${stdout}${stderr}` || message;
+		passed = false;
 	}
+
+	const lines = output.split('\n');
+	const listed = lines.filter((line) => line.startsWith('/'));
+	const readable = { home, groups, caps: await realpath(dirs.caps), files: [await realpath(join(HERE, 'define.ts'))] };
+	if (outsideFiles(listed, readable).length > 0) {
+		return { ok: false, errors: 'It reaches a file outside your home and your capabilities, so it was not checked. Import only what your prompt lists.' };
+	}
+
+	if (passed) {
+		return { ok: true };
+	}
+	// TypeScript prints whole zod types; the start of each line says what is wrong.
+	const errors = lines
+		.filter((line) => line.trim() && !line.startsWith('/'))
+		.map((line) => shortenLine(line, 320))
+		.slice(0, 12)
+		.join('\n')
+		.trim();
+	return { ok: false, errors: withHints(errors) };
 }
 
 function shortenLine(line: string, maxLength: number): string {
@@ -234,6 +382,10 @@ const HINTS: { pattern: RegExp; onlyInViews?: boolean; hint: string }[] = [
 		hint: "You can only import the capabilities listed in your prompt, as 'caps/<group>/<name>'.",
 	},
 	{
+		pattern: /"a-jit"' has no exported member '(call|values|capability)'/,
+		hint: "Capabilities are functions: import one and call it, e.g. const quote = await finnhubQuote({ symbol }). A program's default export is a plain function.",
+	},
+	{
 		pattern: /does not exist on type 'Value'|possibly 'undefined'/,
 		onlyInViews: true,
 		hint: 'latest is undefined until the first value arrives: check it first, e.g. if (!latest) return <div>loading…</div>.',
@@ -242,6 +394,10 @@ const HINTS: { pattern: RegExp; onlyInViews?: boolean; hint: string }[] = [
 		pattern: /Cannot find module '(?!caps\/)/,
 		onlyInViews: true,
 		hint: 'Views can import only "react".',
+	},
+	{
+		pattern: /'"it gives nothing"' does not satisfy/,
+		hint: 'That gives nothing, so a view has nothing to show. Run it with run_program instead.',
 	},
 	{
 		pattern: /is not assignable to type 'ZodType/,
@@ -264,30 +420,15 @@ function withHints(errors: string): string {
 	return lines.join('\n');
 }
 
-/** Bundles a saved program, with zod and the sandbox runtime, into one script for QuickJS. */
 /**
- * How agents write programs that give values over time: RxJS Observables (the
- * default), or async generators. With "rxjs", programs may import "rxjs" and
- * the sandbox gets the timers its time operators need; generator programs
- * still run in it.
+ * Bundles a saved program, with zod, RxJS if it uses it, and the sandbox
+ * runtime, into one script for QuickJS. The sandbox gets the timers RxJS's
+ * time operators need.
  */
-export type ProgramStyle = 'rxjs' | 'generators';
-
-/**
- * Says why a program may not import one export of a capability ("default",
- * or a projection's name), or undefined if it may.
- */
-export type RefuseImport = (capName: string, exportName: string) => string | undefined;
-
-export async function bundleProgram(
-	agent: string,
-	name: string,
-	caps: ReadonlyMap<string, Capability>,
-	style: ProgramStyle = 'rxjs',
-	refuse?: RefuseImport,
-): Promise<string> {
-	const entry = programPath(agent, name);
-	const home = join(dirs().homes, agent) + sep;
+async function bundleProgram(dirs: Dirs, agent: string, name: string, caps: ReadonlyMap<string, CatalogueEntry>): Promise<string> {
+	const home = await realpath(join(dirs.homes, agent));
+	const entry = join(home, `${name}.ts`);
+	const rule: ImportRule = { kind: 'program', home };
 
 	const plugin: esbuild.Plugin = {
 		name: 'a-jit',
@@ -305,16 +446,7 @@ export async function bundleProgram(
 				const capName = args.path;
 				const cap = caps.get(capName);
 				// An unknown or ungranted capability still loads; the host refuses it when the program calls it.
-				const schemas = cap?.schemas ?? {};
-				// A refused export is left out, so importing it fails the build; the error is reworded below.
-				const projections: Record<string, ProjectionInfo> = {};
-				for (const [projectionName, projection] of Object.entries(cap?.projections ?? {})) {
-					if (!refuse?.(capName, projectionName)) {
-						projections[projectionName] = projection;
-					}
-				}
-				const withDefault = refuse?.(capName, 'default') === undefined;
-				const contents = capModule(capName, schemas, cap?.many ?? false, projections, withDefault);
+				const contents = capModule(capName, cap?.schemas ?? {}, cap?.gives ?? 'one', cap?.projections ?? {});
 				return { contents, resolveDir: HERE, loader: 'js' };
 			});
 
@@ -322,26 +454,16 @@ export async function bundleProgram(
 			// relative path could bundle another agent's program, a capability's code, or any file on
 			// disk, and its contents would reach the agent with no policy check and no taint.
 			build.onResolve({ filter: /.*/ }, (args) => {
-				const importedByProgram = args.importer.startsWith(home);
+				const importedByProgram = args.importer.startsWith(home + sep);
 				if (!importedByProgram) {
 					// zod's and the runtime's own imports.
 					return undefined;
 				}
-				const isZod = /^zod(\/|$)/.test(args.path);
-				const isRxjs = style === 'rxjs' && /^rxjs(\/|$)/.test(args.path);
-				if (isZod || isRxjs) {
-					return undefined;
+				const reason = importRefusal(args.path, dirname(args.importer), rule);
+				if (reason) {
+					return { errors: [{ text: reason }] };
 				}
-				const isRelative = args.path.startsWith('.');
-				if (isRelative) {
-					const resolvedPath = resolve(dirname(args.importer), args.path);
-					if (resolvedPath.startsWith(home)) {
-						return undefined;
-					}
-				}
-				const allowed = style === 'rxjs' ? '"a-jit", "zod", "rxjs"' : '"a-jit", "zod"';
-				const message = `A program can import only ${allowed}, "caps/<group>/<name>" and files in its own home, not "${args.path}".`;
-				return { errors: [{ text: message }] };
+				return undefined;
 			});
 		},
 	};
@@ -349,7 +471,7 @@ export async function bundleProgram(
 		stdin: {
 			// The exports are what the host gets back from evaluating the bundle.
 			// The whole module, so the runtime sees `default` and an optional `input` schema.
-			contents: `export { start } from 'a-jit';${style === 'rxjs' ? ` import { installTimers } from 'a-jit'; installTimers();` : ''} import * as program from ${JSON.stringify(entry)}; export { program };`,
+			contents: `export { start, schemasOf } from 'a-jit'; import { installTimers } from 'a-jit'; installTimers(); import * as program from ${JSON.stringify(entry)}; export { program };`,
 			resolveDir: HERE,
 			loader: 'ts',
 		},
@@ -368,23 +490,13 @@ export async function bundleProgram(
 		const result = await esbuild.build({ ...options, write: false });
 		return result.outputFiles[0]!.text;
 	} catch (error) {
-		throw refusedImportError(error, refuse) ?? error;
+		// esbuild's message for a refused import is the rule's own.
+		const messages = (error as { errors?: { text: string }[] }).errors ?? [];
+		if (messages.length > 0) {
+			throw new Error(messages.map((message) => message.text).join('\n'));
+		}
+		throw error;
 	}
 }
 
-/**
- * esbuild says a refused import has "No matching export"; this says why, in
- * the words the agent needs. Undefined for any other failure.
- */
-function refusedImportError(error: unknown, refuse: RefuseImport | undefined): Error | undefined {
-	const messages = (error as { errors?: { text: string }[] }).errors ?? [];
-	for (const { text } of messages) {
-		const match = /No matching export in "cap:([^"]+)" for import "([^"]+)"/.exec(text);
-		const reason = match && refuse?.(match[1]!, match[2]!);
-		if (reason) {
-			return new Error(reason);
-		}
-	}
-	return undefined;
-}
 

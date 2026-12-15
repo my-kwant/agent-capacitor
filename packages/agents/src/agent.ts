@@ -1,10 +1,11 @@
-import { PROGRAM_NAME, checkView, newTaint, saveProgram, type Agent, type Choice, type Runtime } from '@ajit/core';
+import { PROGRAM_NAME, deliver, newTaint, targetLabel, type Observable, type Agent, type Choice, type Gate } from '@ajit/core';
 import { stamped, systemClock, type Clock } from './clock.ts';
 import { systemPrompt } from './prompt.ts';
-import { DEFAULT_VIEWS, compileView, type ViewSetup } from './views.ts';
+import { DEFAULT_VIEWS, compileView, viewModules, type ViewSetup } from './views.ts';
 
-// One agent's conversation: a model, four tools, and a prompt that says what
-// it can reach. Its output can only reach it through run_program.
+// One agent's turn: a model, four tools, and a prompt that says what it can
+// reach. Its output can only reach it through run_program. The messages are
+// the agent's own (`agent.conversation`): a turn reads them and keeps what it added.
 
 /** Where an agent's turn shows up for the user. The app decides how it looks. */
 export type Surface = {
@@ -15,8 +16,8 @@ export type Surface = {
   busy(who: string, busy: boolean): void;
   /** The agent's own question. Resolves with a choice's id, or the typed answer. */
   ask(who: string, question: string, choices: Choice[]): Promise<string>;
-  /** Shows a compiled view fed by `values` until it ends or the user stops it. Returns the view's id. */
-  startView(who: string, title: string, html: string, values: (signal: AbortSignal) => AsyncIterable<unknown>): string;
+  /** Shows a view fed by `values`. The surface subscribes, which starts the run, and unsubscribes when the view is stopped. */
+  startView(who: string, title: string, html: string, values: Observable<unknown>): string;
 };
 
 /**
@@ -34,20 +35,13 @@ export type Reply = { content: string | null; tool_calls?: ToolCall[]; usage?: {
 export type ToolSpec = { name: string; description: string; parameters: Record<string, unknown> };
 /** Per-call settings, for small side requests such as routing. Agents' own turns use the defaults. */
 export type CallOptions = { reasoning?: 'none' | 'low' | 'medium' | 'high'; maxTokens?: number; temperature?: number };
-export type Model = { complete(agent: Agent, messages: Message[], tools: ToolSpec[], options?: CallOptions): Promise<Reply> };
+/** `agent`: who the call is made as, by name. */
+export type Model = { complete(agent: { name: string }, messages: Message[], tools: ToolSpec[], options?: CallOptions): Promise<Reply> };
 
 const MAX_STEPS = 16;
 
 /** What run_program and show_view take: a program's name, or a capability as "caps/<group>/<name>". */
 const TARGET = /^(caps\/[\w-]+\/[\w-]+|[a-z][a-z0-9-]{0,40})$/;
-
-/** How a target is named to the user: a capability as itself, a program as its file. */
-function label(target: string): string {
-  if (target.startsWith('caps/')) {
-    return target;
-  }
-  return `~/${target}.ts`;
-}
 
 function errorMessage(err: unknown): string {
   if (err instanceof Error) {
@@ -116,17 +110,17 @@ export type ConverseSettings = {
   views?: ViewSetup;
 };
 
-/** Runs one user message through the agent until it answers in text. */
+/** Runs one user message through the agent until it answers in text, and keeps the conversation it grew. */
 export async function converse(
-  runtime: Runtime,
+  gate: Gate,
   surface: Surface,
   model: Model,
   agent: Agent,
-  history: Message[],
   text: string,
   { clock = systemClock, views = DEFAULT_VIEWS }: ConverseSettings = {},
 ) {
-  history[0] = { role: 'system', content: await systemPrompt(runtime, agent, 'full', views) };
+  const history = [...(agent.conversation.messages as Message[])];
+  history[0] = { role: 'system', content: await systemPrompt(agent, 'full', views) };
   history.push({ role: 'user', content: stamped(text, clock) });
   surface.busy(agent.name, true);
   try {
@@ -149,7 +143,7 @@ export async function converse(
       }
 
       // Calls in one reply run together, like independent tool calls anywhere.
-      const results = await Promise.all(toolCalls.map((call) => runTool(runtime, surface, agent, call, views)));
+      const results = await Promise.all(toolCalls.map((call) => runTool(gate, surface, agent, call, views)));
       toolCalls.forEach((call, index) => {
         history.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(results[index]) });
       });
@@ -158,13 +152,14 @@ export async function converse(
   } catch (err) {
     surface.say('system', `${agent.name} failed: ${errorMessage(err)}`);
   } finally {
+    agent.conversation.keep(history);
     surface.busy(agent.name, false);
   }
 }
 
 type Note = (text: string, detail?: string) => void;
 
-async function runTool(runtime: Runtime, surface: Surface, agent: Agent, call: ToolCall, views: ViewSetup): Promise<unknown> {
+async function runTool(gate: Gate, surface: Surface, agent: Agent, call: ToolCall, views: ViewSetup): Promise<unknown> {
   let args: Record<string, any> = {};
   try {
     if (call.arguments.trim()) {
@@ -182,9 +177,9 @@ async function runTool(runtime: Runtime, surface: Surface, agent: Agent, call: T
       case 'write_program':
         return await writeProgram(agent, args, note);
       case 'run_program':
-        return await runProgram(runtime, agent, args, note);
+        return await runProgram(gate, agent, args, note);
       case 'show_view':
-        return await showView(runtime, surface, agent, args, note, views);
+        return await showView(gate, surface, agent, args, note, views);
       case 'ask':
         return await askUser(surface, agent, args);
       default:
@@ -203,7 +198,7 @@ async function writeProgram(agent: Agent, args: Record<string, any>, note: Note)
     return { error: 'Invalid name: use lowercase letters, digits and "-".' };
   }
   const source = String(args.source ?? '');
-  const result = await saveProgram(agent.name, agent.groups, name, source);
+  const result = await agent.programs.save(name, source);
   if (result.ok) {
     note(`wrote ~/${name}.ts`, source);
   } else {
@@ -212,27 +207,32 @@ async function writeProgram(agent: Agent, args: Record<string, any>, note: Note)
   return result;
 }
 
-async function runProgram(runtime: Runtime, agent: Agent, args: Record<string, any>, note: Note) {
+async function runProgram(gate: Gate, agent: Agent, args: Record<string, any>, note: Note) {
   const name = String(args.name ?? '');
   if (!TARGET.test(name)) {
     return { error: 'Invalid name: give a program name or "caps/<group>/<name>".' };
   }
-  return await runTarget(runtime, agent, name, args.input, note);
+  return await runTarget(gate, agent, name, args.input, note);
 }
 
-async function showView(runtime: Runtime, surface: Surface, agent: Agent, args: Record<string, any>, note: Note, views: ViewSetup) {
+async function showView(gate: Gate, surface: Surface, agent: Agent, args: Record<string, any>, note: Note, views: ViewSetup) {
   const program = String(args.program ?? '');
   if (!TARGET.test(program)) {
     return { error: 'Invalid program: give a program name or "caps/<group>/<name>".' };
   }
-  const source = String(args.source ?? '');
+  const viewSource = String(args.source ?? '');
+  // Resolved for this agent: the view opens it without knowing whether it is a capability or a program.
+  const source = gate.resolve(agent, agent, program);
+  if (source.shape?.gives === 'none') {
+    return { error: `${program} gives nothing, so a view has nothing to show. Run it with run_program.` };
+  }
 
-  const checked = await checkView(agent.name, agent.groups, program, source);
+  const checked = await agent.programs.checkView(program, viewSource, viewModules(views));
   if (!checked.ok) {
     note('view has type errors', checked.errors);
     return checked;
   }
-  const compiled = await compileView(source, views);
+  const compiled = await compileView(viewSource, views);
   if (!compiled.ok) {
     note('view failed to compile', compiled.errors);
     return compiled;
@@ -241,10 +241,8 @@ async function showView(runtime: Runtime, surface: Surface, agent: Agent, args: 
   // The view runs the program itself, with its own taint: nothing it shows comes back here.
   const input = args.input;
   const title = String(args.title ?? program);
-  const valuesFor = (signal: AbortSignal) => {
-    return runtime.run({ who: agent.name, owner: agent.name, name: program, input, signal, taint: newTaint() });
-  };
-  const id = surface.startView(agent.name, title, compiled.html, valuesFor);
+  const { values } = source.open(input, { taint: newTaint() });
+  const id = surface.startView(agent.name, title, compiled.html, values);
   return { ok: true, id };
 }
 
@@ -271,70 +269,45 @@ async function askUser(surface: Surface, agent: Agent, args: Record<string, any>
 const LIMIT = { one: 60_000, many: 4_000 };
 
 /**
- * Runs a program or capability and turns how it ended into the tool result
- * the agent gets.
- *
- * A run that read data this agent may not read gives one result however it
- * ended: `withheld()`, with the schemas the run declares. Otherwise a program
- * could signal a secret through how it ends (throw if the salary is over
- * 150k, return if not), one bit per run. The user still sees the real ending.
- *
- * Any other run gives:
- *   - failed: the error;
- *   - timed out with nothing: a notice that nothing arrived;
- *   - otherwise: the values, cut short if its time ran out. If policy asks,
- *     the user decides, and a "no" gives the same `withheld()`.
- *
- * What still differs is timing: how long a run takes, and whether the user
- * was asked first.
+ * Runs a program or capability for the agent and words what its
+ * conversation received as a tool result. What it may receive is the
+ * agent sink's decision (`deliver`); this only chooses the words.
  */
-async function runTarget(runtime: Runtime, agent: Agent, name: string, input: unknown, note: Note) {
-  note(`running ${label(name)}`);
-  const run = await runtime.collect({ who: agent.name, owner: agent.name, name, input, maxValues: 10, limit: LIMIT });
-  const seconds = run.limit / 1000;
-  const { ending } = run;
-  const readable = runtime.readable(agent.name, run.taint);
-
-  if (ending.kind === 'failed') {
-    if (readable) {
-      throw ending.error;
-    }
-    note(`${label(name)} failed`, errorMessage(ending.error));
-    return withheld(run.schema);
+async function runTarget(gate: Gate, agent: Agent, name: string, input: unknown, note: Note) {
+  note(`running ${targetLabel(name)}`);
+  const delivery = await deliver(gate, agent, { name, input, maxValues: 10, limit: LIMIT });
+  switch (delivery.kind) {
+    case 'failed':
+      throw delivery.error;
+    case 'nothing-arrived':
+      return { timedOut: true, error: `No value arrived within ${delivery.afterMs / 1000} s. It may be slow or stuck; nothing was read.` };
+    case 'done':
+      return { done: true };
+    case 'withheld':
+      return withheldResult(delivery.schema, delivery.instead);
+    case 'output':
+      if (delivery.cutShortAfterMs !== undefined) {
+        return { output: delivery.output, timedOut: true, note: `Stopped after ${delivery.cutShortAfterMs / 1000} s: these are the values so far.` };
+      }
+      return { output: delivery.output };
   }
-  if (ending.kind === 'timed-out' && run.values.length === 0) {
-    if (readable) {
-      return { timedOut: true, error: `No value arrived within ${seconds} s. It may be slow or stuck; nothing was read.` };
-    }
-    note(`${label(name)} gave nothing within ${seconds} s`);
-    return withheld(run.schema);
-  }
-
-  let output: unknown = run.values;
-  if (run.values.length === 1) {
-    output = run.values[0];
-  }
-
-  const mayRead = await runtime.mayRead(agent.name, output, run.taint, label(name));
-  if (!mayRead) {
-    return withheld(run.schema);
-  }
-  if (ending.kind === 'timed-out') {
-    return { output, timedOut: true, note: `Stopped after ${seconds} s: these are the values so far.` };
-  }
-  return { output };
 }
 
 /**
  * What the agent gets for a run it may not read, however the run ended. Built
- * only from what the program declares, never from what happened, so two
- * withheld runs look the same.
+ * only from what the program declares and imports, never from what happened,
+ * so two withheld runs look the same. `instead`: projections of what it
+ * imports that the agent may read.
  */
-function withheld(schema: string | undefined) {
-  return {
+function withheldResult(schema: string | undefined, instead: string[]) {
+  const result: Record<string, unknown> = {
     withheld: true,
     reason: 'It read data you may not read. The user saw how it ended: its output, or its error.',
     schema: schema || 'It declares no schemas: its output is whatever your code returns.',
     next: 'You cannot read this. To combine or reshape it anyway, write a program; to present it, use show_view.',
   };
+  if (instead.length > 0) {
+    result.instead = `You may read these projections of what it imports: ${instead.join(' ')}`;
+  }
+  return result;
 }

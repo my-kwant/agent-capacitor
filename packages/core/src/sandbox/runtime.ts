@@ -1,12 +1,12 @@
-// "a-jit" as a program sees it inside QuickJS. Same shapes as define.ts, but
-// capabilities are stubs that call out to the host. Bundled with the program
-// by esbuild; never runs in Node.
+// "a-jit" as a program sees it inside QuickJS: capabilities are functions
+// that call out to the host, and `start` runs the program's default export.
+// Bundled with the program by esbuild; never runs in Node.
 //
 // The host hands its functions to `start`, which keeps them in this module's
 // scope. Nothing is on globalThis, so a program can't reach or replace them.
 
-import type { Invokable, Subscribable } from '../define.ts';
-import { invoke } from '../invoke.ts';
+import type { Gives, Subscribable } from '../define.ts';
+import { givesMany, isAsyncIterable, valuesOf } from '../invoke.ts';
 import { zodSource } from '../zod-source.ts';
 
 /** What the host gives `start`. Values cross as JSON strings. */
@@ -22,40 +22,22 @@ let host: Host | undefined;
 
 type Schema = { parse(value: unknown): unknown };
 
-/** An invokable as a program defines it. Unlike define.ts, `output` may be missing. */
-type ProgramInvokable = {
-	input?: Schema;
-	output?: Schema;
-	run: (input: unknown, opts: any) => any;
-	/** Set on capability stubs: the capability's name. */
-	__cap?: string;
-};
-
-/** As on the host: `gives` says whether `run` returns a promise or an async iterable. */
-export function capability(definition: any): ProgramInvokable {
-	return { effect: 'none', sensitive: false, external: true, ...definition };
-}
-
-export function request(definition: any): ProgramInvokable {
-	return capability({ ...definition, gives: 'one' });
-}
-
-export function stream(definition: any): ProgramInvokable {
-	return capability({ ...definition, gives: 'many' });
-}
-
 /**
  * Made by the bundler for `import x from "caps/<group>/<name>"`: the
- * capability as a function. One that gives one value returns a promise of it;
- * one that gives many returns an async generator, as the program's types say.
- * Never both in one object: RxJS's `from()` takes anything with `then` for a
- * promise, and would read one value of a stream. It keeps its real schemas
- * for reuse, and works with `call` and `values` too. The host validates
- * values, so they aren't parsed again here.
+ * capability as a function. One that gives one value returns a promise of
+ * it; one that gives many returns an async generator; one that gives none
+ * returns a promise of nothing. Never two in one object: RxJS's `from()`
+ * takes anything with `then` for a promise, and would read one value of a
+ * stream. It keeps its real schemas for reuse. The host validates values, so
+ * they aren't parsed again here.
  */
-export function __cap(name: string, many: boolean, schemas: { input?: Schema; output: Schema }) {
-	const fn = many ? (input?: unknown) => fromHost(name, input) : (input?: unknown) => firstFromHost(name, input);
-	return Object.assign(fn, schemas, { __cap: name });
+export function __cap(name: string, gives: Gives, schemas: { input?: Schema; output?: Schema }) {
+	const call = {
+		one: (input?: unknown) => firstFromHost(name, input),
+		many: (input?: unknown) => fromHost(name, input),
+		none: (input?: unknown) => doneOnHost(name, input),
+	};
+	return Object.assign(call[gives], schemas);
 }
 
 async function firstFromHost(name: string, input: unknown): Promise<unknown> {
@@ -65,15 +47,11 @@ async function firstFromHost(name: string, input: unknown): Promise<unknown> {
 	throw new Error(`caps/${name} ended without giving a value.`);
 }
 
-/** Programs inside the sandbox are stopped by the host, never by a signal of their own. */
-const SIGNAL_THAT_NEVER_ABORTS = {
-	aborted: false,
-	addEventListener() { },
-	removeEventListener() { },
-} as unknown as AbortSignal;
-
-/** Stands in for a missing output schema: passes values through. */
-const UNCHECKED: Schema = { parse: (value) => value };
+async function doneOnHost(name: string, input: unknown): Promise<void> {
+	for await (const _nothing of fromHost(name, input)) {
+		// It gives none: wait for it to be done.
+	}
+}
 
 async function* fromHost(name: string, input: unknown): AsyncGenerator<unknown> {
 	if (!host) {
@@ -94,31 +72,22 @@ async function* fromHost(name: string, input: unknown): AsyncGenerator<unknown> 
 	}
 }
 
-type OnKind = (many: boolean) => void;
-
-/** Runs an invokable defined inside the program, with the same `invoke` the host uses. */
-function local(invokable: ProgramInvokable, input: unknown, onKind?: OnKind): AsyncGenerator<unknown> {
-	const withOutput = { ...invokable, output: invokable.output ?? UNCHECKED } as unknown as Invokable;
-	return invoke(withOutput, input, SIGNAL_THAT_NEVER_ABORTS, onKind);
+/** `request`, `stream` and `action` define capabilities, which a developer writes. A program is a plain function. */
+function notForPrograms(wrapper: string) {
+	return () => {
+		throw new Error(`${wrapper}() defines a capability, which only a developer writes. A program's default export is a plain function: export default async function (input) { … }`);
+	};
 }
+export const request = notForPrograms('request');
+export const stream = notForPrograms('stream');
+export const action = notForPrograms('action');
 
-/**
- * A program that is a plain function. What it returns says what it gives,
- * as for `run`: an async generator gives many values, a promise one.
- */
-function plain(fn: (input: unknown) => unknown, input: unknown, onKind?: OnKind): AsyncGenerator<unknown> {
-	return local({ run: () => fn(input) } as ProgramInvokable, undefined, onKind);
-}
-
-export function values(invokable: ProgramInvokable, input?: unknown, onKind?: OnKind): AsyncIterable<unknown> {
-	if (invokable.__cap) {
-		return fromHost(invokable.__cap, input);
-	}
-	if (typeof invokable === 'function') {
-		return plain(invokable, input, onKind);
-	}
-	return local(invokable, input, onKind);
-}
+/** Programs inside the sandbox are stopped by the host, never by a signal of their own. */
+const SIGNAL_THAT_NEVER_ABORTS = {
+	aborted: false,
+	addEventListener() { },
+	removeEventListener() { },
+} as unknown as AbortSignal;
 
 /**
  * Gives the program setTimeout and setInterval, made of the host's sleep, for
@@ -174,13 +143,6 @@ export function sleep(ms: number): Promise<void> {
 	return host.sleep(ms);
 }
 
-export async function call(invokable: ProgramInvokable, input?: unknown): Promise<unknown> {
-	for await (const value of values(invokable, input)) {
-		return value;
-	}
-	throw new Error('It ended without giving a value.');
-}
-
 function formatForLog(value: unknown): string {
 	if (typeof value === 'string') {
 		return value;
@@ -200,31 +162,29 @@ function installConsole(log: (text: string) => void) {
 	(globalThis as any).console = { log: print, info: print, warn: print, error: print };
 }
 
-type ProgramModule = { default: ProgramInvokable | Subscribable<unknown>; input?: Schema; output?: Schema };
+type Program = (input: unknown) => unknown;
+type ProgramModule = { default: Program | Subscribable<unknown>; input?: Schema; output?: Schema };
 
 /**
- * The default export as something to run. An Observable exported as it is
- * (`export default from(x()).pipe(…)`) runs as a plain function returning it.
+ * The default export as a function to call. An Observable exported as it is
+ * (`export default from(x()).pipe(…)`) runs as a function returning it.
  */
-function programOf(module: ProgramModule): ProgramInvokable {
+function programOf(module: ProgramModule): Program {
 	const exported = module.default;
-	if (typeof exported !== 'function' && typeof (exported as Subscribable<unknown>)?.subscribe === 'function') {
-		return (() => exported) as unknown as ProgramInvokable;
+	if (typeof exported === 'function') {
+		return exported;
 	}
-	return exported as ProgramInvokable;
+	if (typeof exported?.subscribe === 'function') {
+		return () => exported;
+	}
+	throw new Error("A program's default export is a function, or an Observable: export default async function (input) { … }");
 }
 
-/** The schemas a program declares, as zod source ("input: …\noutput: …"), or null if none. */
+/** The schemas a program declares (`export const input`, `export const output`), as zod source, or null if none. */
 function declaredSchemaSource(module: ProgramModule): string | null {
-	const program = programOf(module);
-	const isPlainFunction = typeof program === 'function';
-	const declared = {
-		input: isPlainFunction ? module.input : program.input,
-		output: isPlainFunction ? module.output : program.output,
-	};
 	const lines: string[] = [];
 	for (const key of ['input', 'output'] as const) {
-		const schema = declared[key];
+		const schema = module[key];
 		if (schema && '_zod' in schema) {
 			lines.push(`${key}: ${zodSource(schema as never)}`);
 		}
@@ -236,11 +196,40 @@ function declaredSchemaSource(module: ProgramModule): string | null {
 }
 
 /**
+ * For the host at save: the schemas the module declares, without starting
+ * the program. Loading the module ran its top level, and nothing else.
+ */
+export function schemasOf(module: ProgramModule): string | null {
+	return declaredSchemaSource(module);
+}
+
+/**
+ * What the program gives, from what its function returned: every value of an
+ * async iterable or an Observable; the one value a promise resolves to; or
+ * nothing, when that value is undefined.
+ */
+async function* valuesFrom(result: unknown): AsyncGenerator<unknown> {
+	if (isAsyncIterable(result)) {
+		yield* result;
+		return;
+	}
+	if (givesMany(result)) {
+		yield* valuesOf(result as Subscribable<unknown>, SIGNAL_THAT_NEVER_ABORTS);
+		return;
+	}
+	const value = await result;
+	if (value !== undefined) {
+		yield value;
+	}
+}
+
+/**
  * Called once by the host with the program's module. Gives a puller: each
  * `pull()` resolves to the program's next value as JSON, or null when it ends.
- * The default export is a plain function or one made with capability();
- * an `input` export, if any, parses the input first. Also says whether the
- * program gives many values, and the schemas it declares, as zod source.
+ * An `input` export, if any, parses the input first. Also says whether the
+ * program gives many values, which is known as soon as its function returns,
+ * and the schemas it declares, as zod source. Whether a program that doesn't
+ * give many gives one value or none is known only when it ends.
  */
 export function start(module: ProgramModule, givenHost: Host, inputJson: string) {
 	if (host) {
@@ -253,30 +242,31 @@ export function start(module: ProgramModule, givenHost: Host, inputJson: string)
 		throw new Error('The program has no default export.');
 	}
 	const program = programOf(module);
-	const isPlainFunction = typeof program === 'function';
 
 	const rawInput = JSON.parse(inputJson) ?? undefined;
-	let input = rawInput;
-	if (isPlainFunction && module.input) {
-		input = module.input.parse(rawInput ?? {});
-	}
+	const input = module.input ? module.input.parse(rawInput ?? {}) : rawInput;
 
-	// The first next() calls the program and sees what it returns, before its
-	// first await, so whether it gives many values is known right after.
-	let many = false;
-	const iterator = values(program, input, (givesManyValues) => (many = givesManyValues))[Symbol.asyncIterator]();
+	// Called here, not on the first pull, so what it returns says at once whether it gives many.
+	let result: unknown;
+	try {
+		result = program(input);
+	} catch (error) {
+		result = Promise.reject(error);
+	}
+	const iterator = valuesFrom(result);
+	// Started at once, so a rejection always has a reader.
 	let pending: Promise<IteratorResult<unknown>> | undefined = iterator.next();
 	return {
 		pull: async () => {
 			const next = pending ?? iterator.next();
 			pending = undefined;
-			const result = await next;
-			if (result.done) {
+			const pulled = await next;
+			if (pulled.done) {
 				return null;
 			}
-			return JSON.stringify(result.value);
+			return JSON.stringify(pulled.value);
 		},
-		many,
+		many: givesMany(result),
 		schema: declaredSchemaSource(module),
 	};
 }
