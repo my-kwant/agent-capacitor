@@ -6,7 +6,7 @@ import { outsideFiles } from '../src/programs/imports.ts';
 import { errorsThatCount, typecheck } from '../src/programs/typecheck.ts';
 import { openWorkspace, writeTsconfig } from '../src/programs/workspace.ts';
 import { after, before, beforeEach, describe, test } from 'node:test';
-import { Agents, HEADLESS, USER, Gate, newTaint, loadCaps, type Agent, type Approval, type CatalogueEntry, type CollectResult, collect, deliver, mayRead, readable, readableInstead } from '../src/index.ts';
+import { Agents, HEADLESS, Run, USER, Gate, Taint, loadCaps, type Agent, type Approval, type CatalogueEntry, type CollectResult, collect, deliver, mayRead, readable, readableInstead } from '../src/index.ts';
 
 /** The error a run failed with, or undefined if it didn't fail. */
 function failureOf(run: CollectResult): unknown {
@@ -69,12 +69,10 @@ describe('approvals', () => {
 		assert.equal(prompts[0]!.voice, false, 'a change must need a key or a click');
 	});
 
-	test('a refusal stops the run and is recorded as safe to show', async () => {
+	test('a refusal stops the run and is says so', async () => {
 		reply.answer = () => 'no';
 		const run = await collect(gate, { who: agent, owner: agent, name: 'caps/act/restart' });
-		assert.ok(run.ending.kind === 'failed' && run.ending.error instanceof Error);
-		assert.equal(run.taint.declined.length, 1);
-		assert.match(run.taint.declined[0]!, /declined/);
+		assert.match(String(failureOf(run)), /The user declined: Restart the box/);
 	});
 
 	test('"always" grants that change only, so running it again does not ask, and the policy stays', async () => {
@@ -90,7 +88,7 @@ describe('approvals', () => {
 		// What the agent layer does after each run: collect it, then ask whether the agent may read it.
 		const read = async (name: string) => {
 			const run = await collect(gate, { who: agent, owner: agent, name });
-			return mayRead(gate.ui, agent, run.values, run.taint, name);
+			return mayRead(gate.ui, agent, run.values, run.read, name);
 		};
 
 		reply.answer = () => 'always';
@@ -132,18 +130,18 @@ describe('decide', () => {
 
 		// A run that read the salary is withheld without asking; the shares alone are not.
 		const salary = await collect(gate, { who: agent, owner: agent, name: 'caps/secret/salary' });
-		assert.equal(await mayRead(gate.ui, agent, salary.values, salary.taint, 'salary'), false);
+		assert.equal(await mayRead(gate.ui, agent, salary.values, salary.read, 'salary'), false);
 		const shares = await collect(gate, { who: agent, owner: agent, name: 'caps/secret/shares' });
-		assert.equal(await mayRead(gate.ui, agent, shares.values, shares.taint, 'shares'), true);
+		assert.equal(await mayRead(gate.ui, agent, shares.values, shares.read, 'shares'), true);
 		assert.equal(prompts.length, 0);
 	});
 
-	test('a change denied by an override fails without asking, and is recorded as safe to show', async () => {
+	test('a change denied by an override fails without asking, and is says so', async () => {
 		agent.rules.set('act/restart', 'change', 'deny');
 		const run = await collect(gate, { who: agent, owner: agent, name: 'caps/act/restart' });
 		assert.equal(run.ending.kind, 'failed');
 		assert.equal(prompts.length, 0);
-		assert.match(run.taint.declined[0]!, /denies/);
+		assert.match(String(failureOf(run)), /denies/);
 	});
 
 	test('approval "always" asks whatever the policy or an override says, and never offers "always"', async () => {
@@ -171,7 +169,7 @@ describe('decide', () => {
 		assert.ok(narrow.capabilities().length > 0);
 		assert.ok(narrow.capabilities().every((cap) => cap.group === 'act'));
 		assert.equal(narrow.ruleFor('no/such', 'read'), 'deny');
-		assert.equal(readable(narrow, newTaint()), true, 'a run that read nothing is readable');
+		assert.equal(readable(narrow, Taint.none), true, 'a run that read nothing is readable');
 	});
 
 	test('sending asks at least: it can be denied for one capability or for the agent, never allowed', async () => {
@@ -184,7 +182,7 @@ describe('decide', () => {
 		const denied = await collect(gate, { who: agent, owner: agent, name: 'send-shares' });
 		assert.equal(denied.ending.kind, 'failed');
 		assert.equal(prompts.length, 0);
-		assert.match(denied.taint.declined[0]!, /may not send private data to out\/send/);
+		assert.match(String(failureOf(denied)), /may not send private data to out\/send/);
 		assert.equal(agent.ruleFor('out/ping', 'send'), 'ask');
 
 		agent.setPolicy({ send: 'deny' });
@@ -203,14 +201,14 @@ describe('contexts', () => {
 	const collectAs = (name: string, input?: unknown) => collect(gate, { who: agent, owner: agent, name, input });
 	const readAs = async (name: string) => {
 		const run = await collectAs(name);
-		return mayRead(gate.ui, agent, run.values, run.taint, name);
+		return mayRead(gate.ui, agent, run.values, run.read, name);
 	};
 	const leaving = () => prompts.filter((prompt) => /leaves your network/.test(prompt.text));
 
 	test('a conversation takes on what the agent reads, and an outside call then asks, even with no input', async () => {
 		assert.equal(await readAs('caps/secret/salary'), true);
-		assert.deepEqual([...agent.conversation.holds.labels], ['sensitive']);
-		assert.deepEqual([...agent.conversation.holds.sources], ['secret/salary']);
+		assert.deepEqual([...agent.conversation.taint.labels], ['sensitive']);
+		assert.deepEqual([...agent.conversation.taint.sources], ['secret/salary']);
 		reply.answer = (approval) => (/leaves your network/.test(approval.text) ? 'no' : 'once');
 		const ping = await collectAs('caps/out/ping');
 		assert.equal(ping.ending.kind, 'failed');
@@ -220,7 +218,7 @@ describe('contexts', () => {
 	test('a withheld run adds nothing', async () => {
 		reply.answer = () => 'no';
 		assert.equal(await readAs('caps/secret/salary'), false);
-		assert.equal(agent.conversation.holds.labels.size, 0);
+		assert.equal(agent.conversation.taint.labels.size, 0);
 		reply.answer = () => 'once';
 		await collectAs('caps/out/ping');
 		assert.equal(leaving().length, 0);
@@ -229,7 +227,7 @@ describe('contexts', () => {
 	test('starting fresh clears what the conversation held', async () => {
 		await readAs('caps/secret/salary');
 		agent.conversation.startFresh();
-		assert.equal(agent.conversation.holds.labels.size, 0);
+		assert.equal(agent.conversation.taint.labels.size, 0);
 		await collectAs('caps/out/ping');
 		assert.equal(leaving().length, 0);
 	});
@@ -238,7 +236,7 @@ describe('contexts', () => {
 		agent.setPolicy({ mutating: 'allow' });
 		agent.rules.set('act/restart', 'change', 'allow');
 		assert.equal(await readAs('caps/live/headlines'), true);
-		assert.ok(agent.conversation.holds.labels.has('untrusted'));
+		assert.ok(agent.conversation.taint.labels.has('untrusted'));
 		await collectAs('caps/act/restart');
 		assert.equal(prompts.length, 1);
 		assert.match(prompts[0]!.text, /outside text/);
@@ -250,7 +248,7 @@ describe('contexts', () => {
 		await program('obey', `import headlines from 'caps/live/headlines';\nimport restart from 'caps/act/restart';\nexport default async () => { await headlines(); return restart(); };`);
 		await collectAs('obey');
 		assert.equal(prompts.length, 1);
-		assert.equal(agent.conversation.holds.labels.size, 0, 'the run was never read, so the conversation holds nothing');
+		assert.equal(agent.conversation.taint.labels.size, 0, 'the run was never read, so the conversation holds nothing');
 	});
 
 	test('a private read that times out is held too: that nothing came can depend on it', async () => {
@@ -258,7 +256,7 @@ describe('contexts', () => {
 		await program('stalls', `import salary from 'caps/secret/salary';\nimport { sleep } from 'a-jit';\nexport default async () => { await salary(); await sleep(5000); return 1; };`);
 		const delivery = await deliver(gate, agent, { name: 'stalls', limit: 400 });
 		assert.equal(delivery.kind, 'nothing-arrived');
-		assert.deepEqual([...agent.conversation.holds.labels], ['sensitive']);
+		assert.deepEqual([...agent.conversation.taint.labels], ['sensitive']);
 	});
 
 	test('a read prompt says when the model runs off the machine', async () => {
@@ -280,8 +278,8 @@ export default async () => (await shares()).shares.reduce((sum, s) => sum + s.us
 		);
 		const run = await collect(gate, { who: agent, owner: agent, name: 'total' });
 		assert.deepEqual(run.values, [2742]);
-		assert.equal(run.taint.labels.has('sensitive'), true);
-		assert.equal(readable(agent, run.taint), false);
+		assert.equal(run.read.labels.has('sensitive'), true);
+		assert.equal(readable(agent, run.read), false);
 	});
 
 	test('an error from a tainted run carries the data, so it must not be readable', async () => {
@@ -292,14 +290,14 @@ export default async () => { throw new Error('LEAK ' + JSON.stringify(await shar
 		);
 		const run = await collect(gate, { who: agent, owner: agent, name: 'leak' });
 		assert.match(String(failureOf(run)), /LEAK/);
-		assert.equal(readable(agent, run.taint), false);
+		assert.equal(readable(agent, run.read), false);
 	});
 
 	test('a run that read nothing is readable whatever the policy', async () => {
 		agent.setPolicy({ read: 'deny' });
 		const run = await collect(gate, { who: agent, owner: agent, name: 'missing' });
 		assert.ok(run.ending.kind === 'failed' && run.ending.error instanceof Error);
-		assert.equal(readable(agent, run.taint), true);
+		assert.equal(readable(agent, run.read), true);
 	});
 
 	test('private data going off the network always asks, and not by voice', async () => {
@@ -322,7 +320,7 @@ export default async () => send({ text: JSON.stringify(await shares()) });`,
 		const narrow = agents.create('narrow', ['act']);
 		const run = await collect(gate, { who: narrow, owner: narrow, name: 'caps/secret/shares' });
 		assert.match(String(failureOf(run)), /isn't available/);
-		assert.equal(run.taint.sources.size, 0);
+		assert.equal(run.read.sources.size, 0);
 	});
 });
 
@@ -429,7 +427,7 @@ describe('a saved program', () => {
 		await writtenThenFresh('kept', `export default async () => 184000;`);
 		assert.equal((await deliverTo('kept')).kind, 'output');
 		assert.match(prompts[0]!.text, /wants to read private data from secret\/salary/);
-		assert.deepEqual([...agent.conversation.holds.sources], ['secret/salary']);
+		assert.deepEqual([...agent.conversation.taint.sources], ['secret/salary']);
 	});
 
 	test('asks before it sends, after a fresh start', async () => {
@@ -449,7 +447,7 @@ describe('a saved program', () => {
 	test('keeps its labels when a rewrite is refused, since the old source stays', async () => {
 		await writtenThenFresh('kept', `export default async () => 184000;`);
 		assert.equal((await agent.programs.save('kept', `import fs from 'node:fs';\nexport default async () => fs;`)).ok, false);
-		assert.ok(agent.programs.authoredFrom('kept').labels.has('sensitive'));
+		assert.ok(agent.programs.taintOf('kept').labels.has('sensitive'));
 	});
 
 	test('cannot be imported by a new one, whose check would tell what it holds', async () => {
@@ -501,7 +499,7 @@ describe('a saved program', () => {
 			agent.setPolicy({ readSensitive });
 			assert.deepEqual(await deliverTo('whole'), { kind: 'withheld', schema: undefined, instead: [] });
 		}
-		assert.equal(agent.conversation.holds.labels.size, 0);
+		assert.equal(agent.conversation.taint.labels.size, 0);
 	});
 
 	test('a withheld run does not show a schema its author could have written data into', async () => {
@@ -521,7 +519,7 @@ describe('a saved program', () => {
 		assert.deepEqual(await deliverTo('found'), { kind: 'output', output: 1 });
 		assert.match(prompts[0]!.text, /private data from a program with no record/);
 		assert.ok(!prompts[0]!.choices.some((choice) => choice.id === 'always'));
-		assert.deepEqual([...agent.conversation.holds.labels].sort(), ['sensitive', 'untrusted']);
+		assert.deepEqual([...agent.conversation.taint.labels].sort(), ['sensitive', 'untrusted']);
 	});
 });
 
@@ -529,11 +527,11 @@ describe('a run still open when the conversation starts over', () => {
 	/** Opens `name` as a view does, starts the conversation over once it is running, and waits for it to end. */
 	const openedThenFresh = async (name: string) => {
 		prompts.length = 0;
-		const { values } = gate.resolve(agent, agent, name).open(undefined, { taint: newTaint() });
+		const { values } = gate.resolve(agent, agent, name).open(undefined, { run: Run.startedBy(agent) });
 		await new Promise<void>((resolve) => {
 			values.subscribe({ next: () => agent.conversation.startFresh(), error: () => resolve(), complete: () => resolve() });
 		});
-		assert.equal(agent.conversation.holds.labels.size, 0, 'the conversation was started over');
+		assert.equal(agent.conversation.taint.labels.size, 0, 'the conversation was started over');
 	};
 	/** Gives a value, so the test knows it is running, then makes its call. */
 	const runningThen = (call: string) => `import { sleep } from 'a-jit';\nexport default async function* () { yield 'running'; await sleep(50); await ${call}; }`;
@@ -549,7 +547,7 @@ describe('a run still open when the conversation starts over', () => {
 	test('still asks before a change, if its agent had read outside text', async () => {
 		agent.setPolicy({ mutating: 'allow' });
 		await deliver(gate, agent, { name: 'caps/live/headlines', maxValues: 1 });
-		assert.ok(agent.conversation.holds.labels.has('untrusted'));
+		assert.ok(agent.conversation.taint.labels.has('untrusted'));
 		await program('restarts', `import restart from 'caps/act/restart';\n${runningThen('restart()')}`);
 		await openedThenFresh('restarts');
 		assert.equal(prompts.length, 1);
@@ -565,13 +563,13 @@ import ping from 'caps/out/ping';
 import restart from 'caps/act/restart';
 export default async function* () { yield 'running'; await sleep(200); await restart(); await ping(); yield 'done'; }`);
 		const given: unknown[] = [];
-		const { values } = gate.resolve(agent, agent, 'mechanical').open(undefined, { taint: newTaint() });
+		const { values } = gate.resolve(agent, agent, 'mechanical').open(undefined, { run: Run.startedBy(agent) });
 		await new Promise<void>((resolve, reject) => {
 			values.subscribe({
 				next: (value) => {
 					given.push(value);
 					if (value === 'running') {
-						agent.conversation.absorb({ labels: new Set(['sensitive', 'untrusted']), sources: new Set(['secret/salary', 'live/headlines']) });
+						agent.conversation.receive(new Taint(['sensitive', 'untrusted'], ['secret/salary', 'live/headlines']));
 					}
 				},
 				error: reject,
@@ -599,9 +597,9 @@ describe('projections', () => {
 		await program('used', `import { total } from 'caps/secret/shares';\nexport default async () => (await total()).usedGB;`);
 		const run = await collect(gate, { who: agent, owner: agent, name: 'used' });
 		assert.deepEqual(run.values, [2742]);
-		assert.equal(run.taint.labels.has('sensitive'), false);
-		assert.deepEqual([...run.taint.sources], ['secret/shares#total']);
-		assert.equal(readable(agent, run.taint), true);
+		assert.equal(run.read.labels.has('sensitive'), false);
+		assert.deepEqual([...run.read.sources], ['secret/shares#total']);
+		assert.equal(readable(agent, run.read), true);
 	});
 
 	test('one marked not sensitive stays so over input the agent picks: the developer decided for every input', () => {
@@ -612,7 +610,7 @@ describe('projections', () => {
 		await program('names', `import { names } from 'caps/secret/shares';\nexport default async () => names();`);
 		const run = await collect(gate, { who: agent, owner: agent, name: 'names' });
 		assert.deepEqual(run.values, [['photos', 'backups']]);
-		assert.equal(run.taint.labels.has('sensitive'), true);
+		assert.equal(run.read.labels.has('sensitive'), true);
 	});
 
 	test('a projection of a stream gives one projected value per value', async () => {
@@ -646,7 +644,7 @@ describe('projections', () => {
 		await program('raw', `import shares from 'caps/secret/shares';\nexport default async () => (await shares()).shares.length;`);
 		const run = await collect(gate, { who: agent, owner: agent, name: 'raw' });
 		assert.deepEqual(run.values, [2]);
-		assert.equal(readable(agent, run.taint), false);
+		assert.equal(readable(agent, run.read), false);
 		assert.deepEqual(await readableInstead(agent, 'raw'), [`import { total, broken } from 'caps/secret/shares';`]);
 	});
 
@@ -662,7 +660,7 @@ describe('projections', () => {
 		await program('asked', `import shares from 'caps/secret/shares';\nexport default async () => (await shares()).shares.length;`);
 		const run = await collect(gate, { who: agent, owner: agent, name: 'asked' });
 		assert.deepEqual(run.values, [2]);
-		assert.equal(run.taint.labels.has('sensitive'), true);
+		assert.equal(run.read.labels.has('sensitive'), true);
 	});
 });
 
@@ -694,7 +692,7 @@ describe('plain functions', () => {
 		const run = await collect(gate, { who: agent, owner: agent, name: 'count' });
 		assert.equal(run.ending.kind, 'complete');
 		assert.deepEqual(run.values, [2]);
-		assert.equal(run.taint.labels.has('sensitive'), true);
+		assert.equal(run.read.labels.has('sensitive'), true);
 	});
 
 	test('a stream capability gives values to for await, and a generator program yields them', async () => {
@@ -854,8 +852,8 @@ describe('shared runs', () => {
 		const insideRun = await inside;
 		assert.equal(outside.ending.kind, 'failed');
 		assert.deepEqual(outside.values, []);
-		assert.ok(insideRun.taint.sources.has('live/ticks'));
-		assert.equal(outside.taint.sources.size, 0);
+		assert.ok(insideRun.read.sources.has('live/ticks'));
+		assert.equal(outside.read.sources.size, 0);
 	});
 });
 
@@ -865,7 +863,7 @@ describe('inferred kinds', () => {
 		collect(gate, { who: agent, owner: agent, name: `caps/${name}`, maxValues, limit: 5000 });
 	/** What a run said it gives once it started, as the time limit hears it. */
 	async function startedAs(name: string): Promise<string> {
-		const opened = gate.resolve(USER, agent, name).open(undefined, { taint: newTaint() });
+		const opened = gate.resolve(USER, agent, name).open(undefined, { run: Run.startedBy(USER) });
 		const reading = opened.values.subscribe({ error: () => { } });
 		const shape = await opened.started;
 		reading.unsubscribe();
@@ -1001,7 +999,7 @@ export default () => combineLatest({ tick: ticks(), quote: quotes() }).pipe(map(
 		await program('share-count', `import { from, map } from 'rxjs';\nimport shares from 'caps/secret/shares';\nexport default () => from(shares()).pipe(map((s) => s.shares.length));`);
 		const run = await collect(gate, { who: agent, owner: agent, name: 'share-count', maxValues: 5 });
 		assert.deepEqual(run.values, [2]);
-		assert.equal(run.taint.labels.has('sensitive'), true);
+		assert.equal(run.read.labels.has('sensitive'), true);
 	});
 
 	test('an Observable exported as it is runs, and a view of it is typed by what it emits', async () => {
@@ -1152,7 +1150,7 @@ describe('delivering to an agent', () => {
 		agent.setPolicy({ readSensitive: 'allow' });
 		const delivery = await deliver(gate, agent, { name: 'caps/secret/shares' });
 		assert.equal(delivery.kind, 'output');
-		assert.equal(agent.conversation.holds.labels.has('sensitive'), true);
+		assert.equal(agent.conversation.taint.labels.has('sensitive'), true);
 	});
 
 	test('a run it may not read is withheld the same way whether it returned, threw or gave nothing', async () => {
@@ -1166,7 +1164,7 @@ describe('delivering to an agent', () => {
 		}
 		assert.match(deliveries[0]!, /"kind":"withheld"/);
 		assert.equal(new Set(deliveries).size, 1, deliveries.join('\n'));
-		assert.equal(agent.conversation.holds.sources.size, 0, 'a withheld run adds nothing to the conversation');
+		assert.equal(agent.conversation.taint.sources.size, 0, 'a withheld run adds nothing to the conversation');
 		assert.equal(prompts.length, 0);
 	});
 

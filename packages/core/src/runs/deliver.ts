@@ -1,6 +1,5 @@
 import type { Agent } from '../agents/agents.ts';
 import { parseTarget, targetLabel } from '../capability/target.ts';
-import { holdsAll } from '../policy/taint.ts';
 import { collect, type Limit } from './collect.ts';
 import type { Gate } from './gate.ts';
 import { readableInstead } from './instead.ts';
@@ -34,7 +33,7 @@ export async function deliver(gate: Gate, agent: Agent, request: DeliverRequest)
 	const invokable = gate.resolve(agent, agent, name);
 	const run = await collect(gate, { who: agent, owner: agent, ...request });
 	const { ending } = run;
-	const mayReadIt = readable(agent, run.taint);
+	const mayReadIt = readable(agent, run.read);
 	// Built from what was known before it ran, so how the run ended can't signal a secret.
 	const withheld = async (): Promise<Delivery> => {
 		const declared = invokable.shape ? invokable.shape.schema : run.schema;
@@ -44,7 +43,7 @@ export async function deliver(gate: Gate, agent: Agent, request: DeliverRequest)
 
 	if (ending.kind === 'failed') {
 		if (mayReadIt) {
-			agent.conversation.absorb(run.taint);
+			agent.conversation.receive(run.read);
 			return { kind: 'failed', error: ending.error };
 		}
 		ui.log(agent.name, `${title} failed`, errorText(ending.error));
@@ -52,7 +51,7 @@ export async function deliver(gate: Gate, agent: Agent, request: DeliverRequest)
 	}
 	if (ending.kind === 'timed-out' && run.values.length === 0) {
 		if (mayReadIt) {
-			agent.conversation.absorb(run.taint);
+			agent.conversation.receive(run.read);
 			return { kind: 'nothing-arrived', afterMs: run.limit };
 		}
 		ui.log(agent.name, `${title} gave nothing within ${run.limit / 1000} s`);
@@ -63,12 +62,12 @@ export async function deliver(gate: Gate, agent: Agent, request: DeliverRequest)
 		if (!mayReadIt) {
 			return withheld();
 		}
-		agent.conversation.absorb(run.taint);
+		agent.conversation.receive(run.read);
 		return { kind: 'done' };
 	}
 
 	const output = run.values.length === 1 ? run.values[0] : run.values;
-	if (!(await mayRead(ui, agent, output, run.taint, title))) {
+	if (!(await mayRead(ui, agent, output, run.read, title))) {
 		return withheld();
 	}
 	if (ending.kind === 'timed-out') {
@@ -80,7 +79,7 @@ export async function deliver(gate: Gate, agent: Agent, request: DeliverRequest)
 /** A schema can hold a constant its author had read, so it is shown only where that is already held. */
 function mayKnowSource(agent: Agent, name: string): boolean {
 	const target = parseTarget(name);
-	return target.kind === 'capability' || holdsAll(agent.holds, agent.programs.authoredFrom(target.name));
+	return target.kind === 'capability' || agent.taint.covers(agent.programs.taintOf(target.name));
 }
 
 function errorText(error: unknown): string {

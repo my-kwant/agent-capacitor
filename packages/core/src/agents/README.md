@@ -7,7 +7,8 @@ The gate in [runs](../runs/README.md) asks it, and keeps no table of agents.
 
 | File | Job |
 |---|---|
-| `agents.ts` | `Agents`, the registry, and the `Agent` and `Conversation` it makes |
+| `agents.ts` | `Agents`, the registry, and the `Agent` it makes |
+| `conversation.ts` | `Conversation`: an agent's messages, and their taint |
 | `capability-rules.ts` | One agent's rules for single capabilities |
 | `store.ts` | What is remembered, as an interface, and a store in memory |
 | `sqlite-store.ts` | The same store in one SQLite file |
@@ -19,11 +20,11 @@ The gate in [runs](../runs/README.md) asks it, and keeps no table of agents.
 | `groups` | the capability groups it reaches | set when it is created |
 | `policy` | its rules by kind of capability | `setPolicy` |
 | `rules` | its rules for single capabilities, which come first | "always" answers, `/allow`, `/ask`, `/deny`, `/reset` |
-| `conversation` | its messages, and the labels and sources they hold | `keep`, `absorb`, `startFresh` |
+| `conversation` | its messages, and their taint | `keep`, `receive`, `startFresh` |
 | `programs` | the programs in its home | [programs](../programs/README.md) |
 
-Each run starts out holding what the conversation holds, so what an agent read
-earlier still counts. Only `startFresh` clears that, along with the messages. Programs
+An agent's taint is its conversation's, and each run it starts takes a copy, so what
+it read earlier still counts. Only `startFresh` clears that, along with the messages. Programs
 keep what the agent held when it wrote them.
 
 Only `Agents` can make an agent, so any agent in hand has its record in the store.
@@ -31,13 +32,13 @@ Only `Agents` can make an agent, so any agent in hand has its record in the stor
 ## The store
 
 Six tables, each with a Map's methods. Only this group holds the store; it gives
-`Programs` the two it needs. Two registries share nothing unless they are given
+`Programs` the two it needs. Two of them hold taints: `contexts` for conversations, `authored` for programs. Two registries share nothing unless they are given
 the same store.
 
 A store may rely on this:
 
 - Every change arrives as a `set` or a `delete`, with a whole new value.
-- Values are plain data, apart from the Sets in what a conversation or a program holds.
+- Values are plain data, apart from taints, which hold Sets.
 
 The server uses the SQLite store when `AJIT_STORE` is set. Conversations carry
 private data, so the file is readable by its owner only. Keep it outside every

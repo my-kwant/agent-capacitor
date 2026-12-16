@@ -1,9 +1,10 @@
 import { take, type Subscription } from 'rxjs';
 import type { Gives } from '../capability/define.ts';
-import { newTaint, type Taint } from '../policy/taint.ts';
+import type { Taint } from '../policy/taint.ts';
 import type { Shape } from '../programs/sandbox/quickjs.ts';
 import { Deadline } from './deadline.ts';
 import type { Gate, RunTarget } from './gate.ts';
+import { Run } from './run.ts';
 
 /** Milliseconds. `one`: how long to wait for a value. `many`: how long to keep sampling after a stream's first. */
 export type Limit = number | { one: number; many: number };
@@ -26,7 +27,8 @@ export type CollectResult = {
 	values: unknown[];
 	/** A stream that ended empty is still "many"; "none" has no values by design. */
 	gives: Gives;
-	taint: Taint;
+	/** What it read. What it started with, whoever started it holds already. */
+	read: Taint;
 	ending: Ending;
 	/** The schemas the run declares, as zod source, once it has started. */
 	schema: string | undefined;
@@ -38,7 +40,7 @@ export type CollectResult = {
 export function collect(gate: Gate, request: CollectRequest): Promise<CollectResult> {
 	const { maxValues = 10, limit = 4000 } = request;
 	const limits = typeof limit === 'number' ? { one: limit, many: limit } : limit;
-	const taint = newTaint();
+	const run = Run.startedBy(request.who);
 	const values: unknown[] = [];
 	let shape: Shape | undefined;
 
@@ -52,12 +54,12 @@ export function collect(gate: Gate, request: CollectRequest): Promise<CollectRes
 			ended = true;
 			deadline.stop();
 			reading?.unsubscribe();
-			resolve({ values, gives: givesOf(shape, values, ending), taint, ending, schema: shape?.schema, limit: deadline.limitMs });
+			resolve({ values, gives: givesOf(shape, values, ending), read: run.read, ending, schema: shape?.schema, limit: deadline.limitMs });
 		};
 		const deadline = new Deadline(limits.one, () => end({ kind: 'timed-out' }));
 
 		const opened = gate.resolve(request.who, request.owner, request.name).open(request.input, {
-			taint,
+			run,
 			hold: (waiting) => deadline.pauseWhile(waiting),
 		});
 		void opened.started.then((startedShape) => {

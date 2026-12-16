@@ -280,13 +280,13 @@ export class Shell {
 		return [...own, ...single].join(', ');
 	}
 
-	/** What an agent's conversation already holds, which a tighter rule doesn't take back. */
+	/** What an agent's conversation has already read, which a tighter rule doesn't take back. */
 	private heldText(agent: Agent): string {
-		const { sources: held } = agent.conversation.holds;
-		if (held.size === 0) {
+		const { sources: read } = agent.conversation.taint;
+		if (read.size === 0) {
 			return '';
 		}
-		const sources = [...held].sort().map((source) => (source === NO_RECORD ? source : `${CAPS_PREFIX}${source}`));
+		const sources = [...read].sort().map((source) => (source === NO_RECORD ? source : `${CAPS_PREFIX}${source}`));
 		return `. Its conversation still holds what it read from ${sources.join(', ')}: /fresh @${agent.name} starts it over.`;
 	}
 

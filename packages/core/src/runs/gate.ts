@@ -1,11 +1,12 @@
 import type { Observable } from 'rxjs';
 import type { Agent } from '../agents/agents.ts';
 import type { Principal } from '../policy/principal.ts';
-import { holdsAll, recordHeld, recordRead, type Held, type Taint } from '../policy/taint.ts';
+import { Taint } from '../policy/taint.ts';
 import { runInSandbox, type Shape } from '../programs/sandbox/quickjs.ts';
 import { joinSchemas, type CatalogueEntry } from '../capability/catalogue.ts';
 import { capabilityRefText, parseCapabilityRef, parseTarget } from '../capability/target.ts';
 import { askBeforeStarting } from './approve.ts';
+import type { Run } from './run.ts';
 import { SharedRuns } from './shared.ts';
 import { fromLater, fromRun, project, type ProjectionErrors } from './streams.ts';
 import type { GateUi, Hold } from './ui.ts';
@@ -29,8 +30,8 @@ export type Invokable = {
 };
 
 export type OpenOptions = {
-	/** Filled in with what the output is derived from. */
-	taint: Taint;
+	/** What its calls are judged by, and what its reads are added to. */
+	run: Run;
 	/** Wraps every wait on the user. */
 	hold?: Hold;
 };
@@ -41,9 +42,6 @@ export type Opened = {
 	/** Resolves once the run has started. One that fails before then never says. */
 	started: Promise<Shape>;
 };
-
-/** An open run. `startedWith`: what `who` held when it opened, which the run keeps if `who` forgets. */
-type Run = OpenOptions & { startedWith: Held };
 
 const withoutHolding: Hold = (waiting) => waiting;
 
@@ -86,9 +84,7 @@ export class Gate {
 	private capabilityInvokable(who: Principal, target: string): Invokable {
 		const { cap: capName, projection } = parseCapabilityRef(target);
 		const cap = this.find(who, capName);
-		const open = (input: unknown, options: OpenOptions) => {
-			return this.openCapability(who, target, input, { ...options, startedWith: who.holds });
-		};
+		const open = (input: unknown, options: OpenOptions) => this.openCapability(who, target, input, options);
 		if (!cap) {
 			return { open: (input, options) => ({ values: open(input, options), started: NEVER_STARTED }) };
 		}
@@ -101,11 +97,9 @@ export class Gate {
 		return {
 			...(recorded ? { shape: recorded } : {}),
 			open: (input, options) => {
-				// Taken here, not once it is subscribed to: `who` could forget in between.
-				const run: Run = { ...options, startedWith: who.holds };
 				let started!: (shape: Shape) => void;
 				const shape = new Promise<Shape>((resolve) => (started = resolve));
-				const values = fromRun((signal) => this.runProgram(who, owner, name, input, run, signal, started));
+				const values = fromRun((signal) => this.runProgram(who, owner, name, input, options, signal, started));
 				return { values, started: shape };
 			},
 		};
@@ -117,7 +111,7 @@ export class Gate {
 		owner: Agent,
 		name: string,
 		input: unknown,
-		run: Run,
+		options: OpenOptions,
 		signal: AbortSignal,
 		started: (shape: Shape) => void,
 	): AsyncGenerator<unknown> {
@@ -133,26 +127,26 @@ export class Gate {
 			this.ui.log(who.name, `~/${name}.ts: ${text.slice(0, 500)}`);
 		};
 		const bundle = await owner.programs.bundle(name);
+		const { run } = options;
 		// What the run started with is judged anyway, and needs no second question to read.
-		if (!holdsAll(run.startedWith, bundle.carries)) {
-			recordHeld(run.taint, bundle.carries);
+		if (!run.startedWith.covers(bundle.taint)) {
+			run.add(bundle.taint);
 		}
 		// Only now: the error can quote the programs it was built from.
 		if (!bundle.ok) {
 			throw new Error(bundle.error);
 		}
-		const host = { open: (target: string, capInput: unknown) => this.openCapability(who, target, capInput, run), log, started };
+		const host = { open: (target: string, capInput: unknown) => this.openCapability(who, target, capInput, options), log, started };
 		yield* runInSandbox(bundle.script, input, host, signal);
 	}
 
-	private openCapability(who: Principal, target: string, capInput: unknown, run: Run): Observable<unknown> {
-		return fromLater((signal) => this.admit(who, target, capInput, run, signal));
+	private openCapability(who: Principal, target: string, capInput: unknown, options: OpenOptions): Observable<unknown> {
+		return fromLater((signal) => this.admit(who, target, capInput, options, signal));
 	}
 
 	/** The checks, in order. Resolves with the values once the call may start; rejects to refuse it. */
-	private async admit(who: Principal, target: string, capInput: unknown, run: Run, signal: AbortSignal): Promise<Observable<unknown>> {
-		const { taint, startedWith } = run;
-		const hold = run.hold ?? withoutHolding;
+	private async admit(who: Principal, target: string, capInput: unknown, options: OpenOptions, signal: AbortSignal): Promise<Observable<unknown>> {
+		const { run, hold = withoutHolding } = options;
 		const ref = parseCapabilityRef(target);
 		const cap = this.find(who, ref.cap);
 		if (!cap) {
@@ -163,11 +157,11 @@ export class Gate {
 		if (ref.projection !== undefined && (!projection || !projectionInfo)) {
 			throw new Error(`"caps/${ref.cap}" has no projection "${ref.projection}".`);
 		}
-		await askBeforeStarting(this.ui, this.caps, { who, cap, input: capInput, startedWith, taint, signal, hold });
+		await askBeforeStarting(this.ui, this.caps, { who, cap, input: capInput, taint: run.taint, signal, hold });
 
 		const values = this.shared.open(cap, capInput);
 		// A projection taints as itself, not as its capability.
-		recordRead(taint, cap, ref);
+		run.add(Taint.ofRead(cap, ref));
 		if (!projection || !projectionInfo) {
 			return values;
 		}

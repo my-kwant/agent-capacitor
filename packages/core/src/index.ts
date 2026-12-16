@@ -18,7 +18,8 @@ export type { CheckResult } from './programs/typecheck.ts';
 export type { ViewImports } from './programs/view-check.ts';
 export type { Dirs } from './programs/workspace.ts';
 
-export { Agents, type Agent, type Conversation, type ModelLocation } from './agents/agents.ts';
+export { Agents, type Agent, type ModelLocation } from './agents/agents.ts';
+export type { Conversation } from './agents/conversation.ts';
 export { memoryStore, type AgentRecord, type Store, type SubjectRules, type Table } from './agents/store.ts';
 export { sqliteStore, type SqliteStore } from './agents/sqlite-store.ts';
 
@@ -27,6 +28,7 @@ export * from './runs/deliver.ts';
 export * from './runs/gate.ts';
 export { readableInstead } from './runs/instead.ts';
 export * from './runs/read.ts';
+export { Run } from './runs/run.ts';
 export * from './runs/ui.ts';
 /** What an Invokable's values are, and what a sink subscribes to. */
 export type { Observable } from 'rxjs';

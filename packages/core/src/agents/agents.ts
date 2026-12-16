@@ -1,14 +1,15 @@
 import { CapabilityRules } from './capability-rules.ts';
+import { Conversation } from './conversation.ts';
 import { DEFAULT_POLICY, decide, judgedWithin, subjectOf, type Policy } from '../policy/decide.ts';
 import type { Principal } from '../policy/principal.ts';
 import { strictest, type Action, type Rule } from '../policy/rule.ts';
-import { NOTHING_HELD, NO_RECORD, holdsAll, merged, type Held } from '../policy/taint.ts';
+import { NO_RECORD, type Taint } from '../policy/taint.ts';
 import { Programs } from '../programs/programs.ts';
 import type { Dirs } from '../programs/workspace.ts';
 import type { CatalogueEntry } from '../capability/catalogue.ts';
 import { memoryStore, type AgentRecord, type Store } from './store.ts';
 
-// Only `Agents` makes agents, so the classes are exported as types alone.
+// Only `Agents` makes agents, so `Agent` is exported as a type alone.
 
 /** Where the agents' model runs: what an agent reads is sent there. */
 export type ModelLocation = 'local' | 'external';
@@ -20,37 +21,6 @@ type Shared = {
 	readonly dirs: Dirs;
 	model: ModelLocation;
 };
-
-/** Messages with the model, and what they hold. Neither means anything without the other, so both clear together. */
-class Conversation {
-	constructor(
-		private readonly store: Store,
-		private readonly agentName: string,
-	) { }
-
-	/** The caller's own type: core never reads them. */
-	get messages(): unknown[] {
-		return this.store.conversations.get(this.agentName) ?? [];
-	}
-
-	get holds(): Held {
-		return this.store.contexts.get(this.agentName) ?? NOTHING_HELD;
-	}
-
-	keep(messages: unknown[]) {
-		this.store.conversations.set(this.agentName, messages);
-	}
-
-	/** The agent received output that holds `more`. */
-	absorb(more: Held) {
-		this.store.contexts.set(this.agentName, merged(this.holds, more));
-	}
-
-	startFresh() {
-		this.store.conversations.delete(this.agentName);
-		this.store.contexts.delete(this.agentName);
-	}
-}
 
 class Agent implements Principal {
 	readonly conversation: Conversation;
@@ -83,6 +53,11 @@ class Agent implements Principal {
 		return this.shared.model;
 	}
 
+	/** Its reasoning can depend on anything in its conversation. */
+	get taint(): Taint {
+		return this.conversation.taint;
+	}
+
 	setPolicy(change: Partial<Policy>) {
 		this.record = { ...this.record, policy: { ...this.record.policy, ...change } };
 		this.shared.store.agents.set(this.record.name, this.record);
@@ -96,25 +71,25 @@ class Agent implements Principal {
 		return [...this.shared.caps.values()].filter((cap) => this.reaches(cap));
 	}
 
-	/** Its runs start out holding what its conversation holds. */
-	get holds(): Held {
-		return this.conversation.holds;
-	}
-
-	takeIn(held: Held): boolean {
-		if (holdsAll(this.holds, held)) {
+	takeIn(taint: Taint): boolean {
+		if (this.taint.covers(taint)) {
 			return true;
 		}
-		if (strictest(this.readRules(held).map(({ rule }) => rule)) !== 'allow') {
+		if (this.readRule(taint) !== 'allow') {
 			return false;
 		}
-		this.conversation.absorb(held);
+		this.conversation.receive(taint);
 		return true;
 	}
 
-	/** Each source in `held`, with its rule for reading it there. One the catalogue doesn't have is denied. */
-	readRules(held: Held): { source: string; rule: Rule }[] {
-		return [...held.sources].map((source) => {
+	/** Whether it may read something derived from `taint`: the strictest rule across its sources. */
+	readRule(taint: Taint): Rule {
+		return strictest(this.readRules(taint).map(({ rule }) => rule));
+	}
+
+	/** Each source in `taint`, with its rule for reading it there. One the catalogue doesn't have is denied. */
+	readRules(taint: Taint): { source: string; rule: Rule }[] {
+		return [...taint.sources].map((source) => {
 			if (source === NO_RECORD) {
 				return { source, rule: this.record.policy.readSensitive };
 			}
@@ -122,7 +97,7 @@ class Agent implements Principal {
 			if (!subject) {
 				return { source, rule: 'deny' as const };
 			}
-			return { source, rule: decide(this.record.policy, judgedWithin(held, subject), 'read', this.rules.get(source, 'read')) };
+			return { source, rule: decide(this.record.policy, judgedWithin(taint, subject), 'read', this.rules.get(source, 'read')) };
 		});
 	}
 
@@ -136,7 +111,7 @@ class Agent implements Principal {
 	}
 }
 
-export type { Agent, Conversation };
+export type { Agent };
 
 /** The registry: every agent of one installation. */
 export class Agents {

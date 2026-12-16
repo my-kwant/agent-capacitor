@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
-import { HEADLESS, Gate, USER, capabilityRefText, collect, labelsOfRead, loadCaps, merged, newTaint, parseCapabilityRef, parseTarget, recordRead, targetLabel, withoutCapsPrefix, type Approval } from '../src/index.ts';
+import { HEADLESS, Gate, USER, capabilityRefText, collect, Run, Taint, loadCaps, parseCapabilityRef, parseTarget, targetLabel, withoutCapsPrefix, type Approval } from '../src/index.ts';
 
 // The small pure pieces the gate and the sinks are built from: how things are
 // named, what a read puts on a run, and what the user answers as a principal.
@@ -30,26 +30,34 @@ describe('what a read puts on a run', () => {
 	const shares = caps.get('secret/shares')!;
 
 	test('a private capability labels the run, and a projection marked not sensitive does not', () => {
-		assert.deepEqual(labelsOfRead(shares), ['sensitive']);
-		assert.deepEqual(labelsOfRead(shares, 'total'), []);
+		assert.deepEqual([...Taint.ofRead(shares, { cap: 'secret/shares' }).labels], ['sensitive']);
+		assert.deepEqual([...Taint.ofRead(shares, { cap: 'secret/shares', projection: 'total' }).labels], []);
 	});
 
 	test('a read is recorded as its own source', () => {
-		const taint = newTaint();
-		recordRead(taint, shares, { cap: 'secret/shares', projection: 'total' });
-		assert.deepEqual([...taint.sources], ['secret/shares#total']);
-		assert.equal(taint.labels.size, 0);
-		recordRead(taint, shares, { cap: 'secret/shares' });
-		assert.deepEqual([...taint.labels], ['sensitive']);
+		const run = Run.startedBy(USER);
+		run.add(Taint.ofRead(shares, { cap: 'secret/shares', projection: 'total' }));
+		assert.deepEqual(run.read, new Taint([], ['secret/shares#total']));
+		run.add(Taint.ofRead(shares, { cap: 'secret/shares' }));
+		assert.deepEqual(run.read, new Taint(['sensitive'], ['secret/shares#total', 'secret/shares']));
 	});
 
-	test('merging keeps what both hold and changes neither', () => {
-		const first = newTaint();
-		recordRead(first, shares, { cap: 'secret/shares' });
-		const both = merged(first, { labels: new Set(['untrusted'] as const), sources: new Set(['mail/search']) });
-		assert.deepEqual([...both.labels].sort(), ['sensitive', 'untrusted']);
-		assert.deepEqual([...both.sources].sort(), ['mail/search', 'secret/shares']);
-		assert.deepEqual([...first.labels], ['sensitive']);
+	test('combining two taints keeps what both hold and changes neither', () => {
+		const first = Taint.ofRead(shares, { cap: 'secret/shares' });
+		const both = first.plus(new Taint(['untrusted'], ['mail/search']));
+		assert.deepEqual(both, new Taint(['sensitive', 'untrusted'], ['secret/shares', 'mail/search']));
+		assert.deepEqual(first, new Taint(['sensitive'], ['secret/shares']));
+		assert.ok(both.covers(first));
+		assert.ok(!first.covers(both));
+	});
+
+	test('a run holds what its starter held then, apart from what it reads', () => {
+		const starter = { ...USER, taint: new Taint(['untrusted'], ['mail/search']) };
+		const run = Run.startedBy(starter);
+		starter.taint = Taint.none;
+		run.add(Taint.ofRead(shares, { cap: 'secret/shares' }));
+		assert.deepEqual(run.read, new Taint(['sensitive'], ['secret/shares']));
+		assert.deepEqual(run.taint, new Taint(['untrusted', 'sensitive'], ['mail/search', 'secret/shares']));
 	});
 });
 
@@ -57,7 +65,7 @@ describe('the user as a principal', () => {
 	test('reaches every capability, reads anything, and holds nothing', () => {
 		assert.ok([...caps.values()].every((cap) => USER.reaches(cap)));
 		assert.equal(USER.ruleFor('secret/salary', 'read'), 'allow');
-		assert.equal(USER.holds.labels.size, 0);
+		assert.equal(USER.taint.labels.size, 0);
 	});
 
 	test('is asked before a change, and never offered "always": it has nowhere to keep one', async () => {

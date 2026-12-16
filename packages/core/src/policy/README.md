@@ -9,7 +9,7 @@ these functions, then acts on the answer.
 |---|---|
 | `decide.ts` | Every decision, as pure functions |
 | `rule.ts` | The words: a rule, an action, and the strictest of several rules |
-| `taint.ts` | What data carries: its labels and sources |
+| `taint.ts` | `Taint`: the labels and sources something is derived from, and how two combine |
 | `principal.ts` | Who is asking: the user, an agent, or a view |
 
 ## The three rules
@@ -27,7 +27,7 @@ has a rule of its own, `read`.
 ## Words
 
 - **Label**: `sensitive` (private data) or `untrusted` (outside text that could carry instructions).
-- **Held**: the labels and sources something is derived from. The table below says who holds what.
+- **Taint**: the labels and sources something is derived from. It never changes. A conversation, a run and a saved program each hold their own, and a move passes a copy.
 - **Subject**: a capability, or one projection of it, as far as policy cares.
 - **Rule**: `allow`, `ask` or `deny`. Where several apply, the strictest wins.
 - **Action**: `read` a run's output, start a `change`, or `send` (call outside while holding private data).
@@ -36,9 +36,9 @@ has a rule of its own, `read`.
 
 | From | To | Kept by |
 |---|---|---|
-| a capability | the run that called it | `recordRead` |
-| a run | the conversation that received its result | `Conversation.absorb` |
-| a conversation | the runs it starts, which keep the labels if it starts over | `startedWith`, in `Gate` |
+| a capability | the run that called it | `Taint.ofRead`, `Run.add` |
+| a run | the conversation that received its result | `Conversation.receive` |
+| a conversation | the runs it starts, which keep the labels if it starts over | `Run.startedWith` |
 | a conversation | a view the agent writes | `viewPrincipal`, in `@ajit/agents` |
 | a conversation | a program the agent writes | `Programs.save` |
 | a program | its runs, programs that import it, and its build errors | `Programs.bundle` |
@@ -107,7 +107,7 @@ For one capability and one action, `decide` looks in this order:
 
 1. The gate checks that the principal reaches the capability.
 2. `ruleToSend`, then `ruleToChange`, each judged on what the run started with and what it has read. What its principal reads later doesn't count.
-3. The read is recorded on the run's taint.
+3. What it read is added to the run's taint.
 4. When the run ends, `deliver` applies the read rule. Output the agent receives is added to its conversation; a withheld run adds nothing.
 
 ## Known gaps

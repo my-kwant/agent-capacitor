@@ -40,11 +40,11 @@ page (apps/web) ──POST /input──▶ http.ts ──▶ commands.ts Shell
     │                                             → programs/sandbox/quickjs.runInSandbox
     │                                                 host: open · next · close · sleep · log
     │                                                     ▼
-    │                            the gate asks who: reaches · ruleFor · holds; asks the user (GateUi)
+    │                            the gate asks who: reaches · ruleFor; asks the user (GateUi)
     │                                    · taint · SharedRuns.open → an Observable over invoke(capability)
     │                            sinks subscribe: collect · a view · the Inbox a program pulls from
     │                                                     ▼
-    │                            agent.readRules(taint) decide; mayRead shows, asks, absorbs  
+    │                            agent.readRules(taint) decide; mayRead shows, asks, `receive`s
     └──────────── Terminal.emit(PageEvent) ◀── GateUi / Surface ◀─────┘
 ```
 

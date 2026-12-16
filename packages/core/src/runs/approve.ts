@@ -1,6 +1,6 @@
 import { ruleToChange, ruleToSend, subjectOf } from '../policy/decide.ts';
 import type { Principal } from '../policy/principal.ts';
-import { merged, type Held, type Taint } from '../policy/taint.ts';
+import type { Taint } from '../policy/taint.ts';
 import type { CatalogueEntry } from '../capability/catalogue.ts';
 import type { Approval, Choice, GateUi, Hold } from './ui.ts';
 
@@ -8,9 +8,7 @@ export type StartRequest = {
 	who: Principal;
 	cap: CatalogueEntry;
 	input: unknown;
-	/** What `who` held when the run opened. */
-	startedWith: Held;
-	/** What the run has read since. */
+	/** Everything the run holds, not what `who` holds now. */
 	taint: Taint;
 	signal: AbortSignal;
 	hold: Hold;
@@ -18,15 +16,9 @@ export type StartRequest = {
 
 /** Follows the rules for starting a call (policy/README.md), asking the user where they say to. Throws if refused. */
 export async function askBeforeStarting(ui: GateUi, caps: ReadonlyMap<string, CatalogueEntry>, request: StartRequest) {
-	const { who, cap, input, startedWith, taint, signal, hold } = request;
-	// Not what `who` holds now: what it read after the run opened can't be in the run.
-	const held = merged(startedWith, taint);
+	const { who, cap, input, taint, signal, hold } = request;
 	const detail = input === undefined || input === null ? undefined : JSON.stringify(input, null, 2);
 
-	const refuse = (message: string) => {
-		taint.declined.push(message);
-		return new Error(message);
-	};
 	// Not by voice: a misheard "yes" mustn't send or change anything.
 	const ask = (text: string, choices: Choice[]) => {
 		const approval: Approval = { text, choices, voice: false };
@@ -36,30 +28,30 @@ export async function askBeforeStarting(ui: GateUi, caps: ReadonlyMap<string, Ca
 		return hold(ui.ask(approval, signal));
 	};
 
-	const toSend = ruleToSend(who, cap, held);
+	const toSend = ruleToSend(who, cap, taint);
 	if (toSend === 'deny') {
-		throw refuse(`${who.name} may not send private data to ${cap.name}: the user's policy denies it.`);
+		throw new Error(`${who.name} may not send private data to ${cap.name}: the user's policy denies it.`);
 	}
 	if (toSend === 'ask') {
 		const answer = await ask(sendQuestion(who, cap), [ALLOW_ONCE, NO]);
 		if (answer !== 'once') {
-			throw refuse(`The user declined sending private data to ${cap.name}.`);
+			throw new Error(`The user declined sending private data to ${cap.name}.`);
 		}
 	}
 
 	// Decided after the wait above, so a rule set meanwhile counts.
 	const { description } = cap.capability;
-	const toChange = ruleToChange(who, subjectOf(caps, cap.name)!, held);
+	const toChange = ruleToChange(who, subjectOf(caps, cap.name)!, taint);
 	if (toChange.rule === 'allow') {
 		return;
 	}
 	if (toChange.rule === 'deny') {
-		throw refuse(`${who.name} may not ${description.toLowerCase()} (${cap.name}): the user's policy denies it.`);
+		throw new Error(`${who.name} may not ${description.toLowerCase()} (${cap.name}): the user's policy denies it.`);
 	}
 	const always: Choice[] = toChange.offerAlways ? [{ id: 'always', label: `always for ${who.name}` }] : [];
 	const answer = await ask(changeQuestion(who, cap, toChange.afterOutsideText), [YES, ...always, NO]);
 	if (answer === 'no') {
-		throw refuse(`The user declined: ${description}.`);
+		throw new Error(`The user declined: ${description}.`);
 	}
 	if (answer === 'always' && who.rules) {
 		who.rules.set(cap.name, 'change', 'allow');

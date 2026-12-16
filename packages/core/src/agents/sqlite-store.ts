@@ -1,6 +1,6 @@
 import { chmodSync, closeSync, openSync } from 'node:fs';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
-import type { Held, Label } from '../policy/taint.ts';
+import { Taint, type Label } from '../policy/taint.ts';
 import type { Store, Table } from './store.ts';
 
 // A Store in one SQLite file: one table of JSON values, read whole at open and
@@ -12,12 +12,12 @@ function asItIs<Value>(): Codec<Value> {
 	return { encode: (value) => value, decode: (json) => json as Value };
 }
 
-/** Held labels and sources are Sets, which JSON has no form for. */
-const HELD: Codec<Held> = {
-	encode: (held) => ({ labels: [...held.labels], sources: [...held.sources] }),
+/** Labels and sources are Sets, which JSON has no form for. */
+const TAINT: Codec<Taint> = {
+	encode: (taint) => ({ labels: [...taint.labels], sources: [...taint.sources] }),
 	decode: (json) => {
 		const stored = json as { labels: Label[]; sources: string[] };
-		return { labels: new Set(stored.labels), sources: new Set(stored.sources) };
+		return new Taint(stored.labels, stored.sources);
 	},
 };
 
@@ -74,10 +74,10 @@ export function sqliteStore(path: string): SqliteStore {
 	return {
 		agents: tableIn(statements, 'agents', asItIs()),
 		overrides: tableIn(statements, 'overrides', asItIs()),
-		contexts: tableIn(statements, 'contexts', HELD),
+		contexts: tableIn(statements, 'contexts', TAINT),
 		conversations: tableIn(statements, 'conversations', asItIs()),
 		programs: tableIn(statements, 'programs', asItIs()),
-		authored: tableIn(statements, 'authored', HELD),
+		authored: tableIn(statements, 'authored', TAINT),
 		close: () => database.close(),
 	};
 }

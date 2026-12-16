@@ -57,11 +57,11 @@ A capability can be both outside and a change. Then both rules apply.
 
 | From | To | Labels carried by | Holds? |
 |---|---|---|---|
-| a capability | the run that called it | `recordRead` | yes |
+| a capability | the run that called it | `Taint.ofRead`, `Run.add` | yes |
 | a run | a capability | checked in `Gate.admit` | yes, but see **stored data** |
 | a run | your screen | nothing to carry | yes |
-| a run | the conversation | `absorb`, in `deliver` and `mayRead` | yes |
-| the conversation | a run it starts | `startedWith`, in `Gate` | yes, since leak 1 was fixed |
+| a run | the conversation | `Conversation.receive`, in `deliver` and `mayRead` | yes |
+| the conversation | a run it starts | `Run.startedWith` | yes, since leak 1 was fixed |
 | the conversation | a program it writes | `Programs.save` | yes |
 | the conversation | a view it writes | `viewPrincipal` | yes |
 | a program | its run, or its build error | `Programs.bundle` | yes, since leak 2 was fixed |

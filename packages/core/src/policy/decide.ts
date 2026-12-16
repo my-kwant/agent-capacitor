@@ -3,7 +3,7 @@ import type { CatalogueEntry } from '../capability/catalogue.ts';
 import { parseCapabilityRef } from '../capability/target.ts';
 import type { Principal } from './principal.ts';
 import { strictest, type Action, type Rule } from './rule.ts';
-import type { Held } from './taint.ts';
+import type { Taint } from './taint.ts';
 
 // Every policy decision, as pure functions. README.md has the rules in one table.
 
@@ -58,14 +58,14 @@ export function decide(policy: Policy, subject: Subject, action: Action, overrid
 	return rule;
 }
 
-/** A source as judged within `held`: mixed with private data, it counts as private too. */
-export function judgedWithin(held: Held, subject: Subject): Subject {
-	return held.labels.has('sensitive') ? { ...subject, sensitive: true } : subject;
+/** A source as judged within `taint`: mixed with private data, it counts as private too. */
+export function judgedWithin(taint: Taint, subject: Subject): Subject {
+	return taint.labels.has('sensitive') ? { ...subject, sensitive: true } : subject;
 }
 
 /** Flow rule 1: holding private data, a call that leaves the network asks at least. */
-export function ruleToSend(who: Principal, cap: CatalogueEntry, held: Held): Rule {
-	const isSend = cap.capability.external && held.labels.has('sensitive');
+export function ruleToSend(who: Principal, cap: CatalogueEntry, taint: Taint): Rule {
+	const isSend = cap.capability.external && taint.labels.has('sensitive');
 	if (!isSend) {
 		return 'allow';
 	}
@@ -76,11 +76,11 @@ export function ruleToSend(who: Principal, cap: CatalogueEntry, held: Held): Rul
 export type ChangeRule = { rule: Rule; afterOutsideText: boolean; offerAlways: boolean };
 
 /** Flow rule 2: holding outside text, a change asks at least. */
-export function ruleToChange(who: Principal, subject: Subject, held: Held): ChangeRule {
+export function ruleToChange(who: Principal, subject: Subject, taint: Taint): ChangeRule {
 	if (!isGated(subject)) {
 		return { rule: 'allow', afterOutsideText: false, offerAlways: false };
 	}
-	const afterOutsideText = subject.effect !== 'none' && held.labels.has('untrusted');
+	const afterOutsideText = subject.effect !== 'none' && taint.labels.has('untrusted');
 	const ownRule = who.ruleFor(subject.name, 'change');
 	return {
 		rule: afterOutsideText ? strictest([ownRule, 'ask']) : ownRule,
