@@ -33,12 +33,12 @@ class Conversation {
 		return this.store.conversations.get(this.agentName) ?? [];
 	}
 
-	keep(messages: unknown[]) {
-		this.store.conversations.set(this.agentName, messages);
-	}
-
 	get holds(): Held {
 		return this.store.contexts.get(this.agentName) ?? NOTHING_HELD;
+	}
+
+	keep(messages: unknown[]) {
+		this.store.conversations.set(this.agentName, messages);
 	}
 
 	/** The agent received output that holds `more`. */
@@ -155,6 +155,10 @@ export class Agents {
 		return this.shared.model;
 	}
 
+	get size(): number {
+		return this.byName.size;
+	}
+
 	set model(model: ModelLocation) {
 		this.shared.model = model;
 	}
@@ -165,10 +169,6 @@ export class Agents {
 
 	has(name: string): boolean {
 		return this.byName.has(name);
-	}
-
-	get size(): number {
-		return this.byName.size;
 	}
 
 	names(): string[] {

@@ -46,9 +46,9 @@ const HOOK_MODULE = 'a-jit';
 
 /** The module each library adds to what a view may import. Tailwind adds none: it is classes. */
 const MODULES: Record<ViewLibrary, string | undefined> = {
-  recharts: 'recharts',
-  tailwind: undefined,
-  lucide: 'lucide-react',
+	recharts: 'recharts',
+	tailwind: undefined,
+	lucide: 'lucide-react',
 };
 
 /** What a view may import besides React, for the prompt and for the build. */
@@ -78,10 +78,10 @@ declare global {
 
 /** What a view may import besides React, for its typecheck. */
 export function viewImports(setup: ViewSetup): ViewImports {
-  if (setup.calls === 'none') {
-    return { modules: viewModules(setup), calls: 'none' };
-  }
-  return { modules: [...viewModules(setup), HOOK_MODULE], calls: 'capabilities', declarations: `${VALUE_OF}${HOOK_TYPES}` };
+	if (setup.calls === 'none') {
+		return { modules: viewModules(setup), calls: 'none' };
+	}
+	return { modules: [...viewModules(setup), HOOK_MODULE], calls: 'capabilities', declarations: `${VALUE_OF}${HOOK_TYPES}` };
 }
 
 /**
@@ -220,58 +220,58 @@ export type GivesOf = (capName: string) => 'one' | 'many' | 'none' | undefined;
 
 /** A view's capability imports and its hook, built into the frame. */
 function viewCalls(setup: ViewSetup, givesOf: GivesOf): esbuild.Plugin {
-  return {
-    name: 'view-calls',
-    setup(build) {
-      build.onResolve({ filter: /^ajit-channel$/ }, () => ({ path: 'channel', namespace: 'view-calls' }));
-      build.onResolve({ filter: /.*/ }, (args) => {
-        if (args.namespace !== 'view' || setup.calls === 'none') {
-          return undefined;
-        }
-        if (args.path === HOOK_MODULE) {
-          return { path: 'hook', namespace: 'view-calls' };
-        }
-        if (args.path.startsWith(CAPS_PREFIX)) {
-          const capName = args.path.slice(CAPS_PREFIX.length).replace(/\.(ts|js)$/, '');
-          const gives = givesOf(capName);
-          if (gives === undefined) {
-            return { errors: [{ text: `There is no capability ${args.path}.` }] };
-          }
-          return { path: `${gives}:${capName}`, namespace: 'view-cap' };
-        }
-        return undefined;
-      });
-      build.onLoad({ filter: /.*/, namespace: 'view-calls' }, (args) => ({
-        contents: args.path === 'channel' ? CHANNEL : HOOK,
-        loader: 'js',
-        resolveDir: ROOT,
-      }));
-      build.onLoad({ filter: /.*/, namespace: 'view-cap' }, (args) => {
-        const [gives, capName] = args.path.split(':') as [string, string];
-        const call = gives === 'many' ? 'many' : 'one';
-        const name = JSON.stringify(`${CAPS_PREFIX}${capName}`);
-        return {
-          contents: `import { ${call} } from 'ajit-channel';\nexport default (input) => ${call}(${name}, input);`,
-          loader: 'js',
-          resolveDir: ROOT,
-        };
-      });
-    },
-  };
+	return {
+		name: 'view-calls',
+		setup(build) {
+			build.onResolve({ filter: /^ajit-channel$/ }, () => ({ path: 'channel', namespace: 'view-calls' }));
+			build.onResolve({ filter: /.*/ }, (args) => {
+				if (args.namespace !== 'view' || setup.calls === 'none') {
+					return undefined;
+				}
+				if (args.path === HOOK_MODULE) {
+					return { path: 'hook', namespace: 'view-calls' };
+				}
+				if (args.path.startsWith(CAPS_PREFIX)) {
+					const capName = args.path.slice(CAPS_PREFIX.length).replace(/\.(ts|js)$/, '');
+					const gives = givesOf(capName);
+					if (gives === undefined) {
+						return { errors: [{ text: `There is no capability ${args.path}.` }] };
+					}
+					return { path: `${gives}:${capName}`, namespace: 'view-cap' };
+				}
+				return undefined;
+			});
+			build.onLoad({ filter: /.*/, namespace: 'view-calls' }, (args) => ({
+				contents: args.path === 'channel' ? CHANNEL : HOOK,
+				loader: 'js',
+				resolveDir: ROOT,
+			}));
+			build.onLoad({ filter: /.*/, namespace: 'view-cap' }, (args) => {
+				const [gives, capName] = args.path.split(':') as [string, string];
+				const call = gives === 'many' ? 'many' : 'one';
+				const name = JSON.stringify(`${CAPS_PREFIX}${capName}`);
+				return {
+					contents: `import { ${call} } from 'ajit-channel';\nexport default (input) => ${call}(${name}, input);`,
+					loader: 'js',
+					resolveDir: ROOT,
+				};
+			});
+		},
+	};
 }
 
 export type ViewProps = {
-  /** Every value the program has given, oldest first (the last 200). */
-  values: unknown[];
-  /** The latest value, or undefined before the first. */
-  latest: unknown;
-  status: 'loading' | 'open' | 'done' | 'error';
-  error?: string;
+	/** Every value the program has given, oldest first (the last 200). */
+	values: unknown[];
+	/** The latest value, or undefined before the first. */
+	latest: unknown;
+	status: 'loading' | 'open' | 'done' | 'error';
+	error?: string;
 };
 
 /** Draws the view; how depends on the runtime. `showError` puts a failure on screen. */
 const DRAW: Record<ViewSetup['runtime'], string> = {
-  preact: `
+	preact: `
 import { createElement as h, render } from 'preact/compat';
 const draw = () => {
   try {
@@ -280,7 +280,7 @@ const draw = () => {
     showError(err);
   }
 };`,
-  react: `
+	react: `
 import { createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
 // React reports a render error here, after unmounting the view.
@@ -335,75 +335,75 @@ a { color: #6cb6ff; }
  * Under Preact, `react/x` becomes `preact/compat/x`.
  */
 function oneReact(runtime: ViewSetup['runtime']): esbuild.Plugin {
-  return {
-    name: 'one-react',
-    setup(build) {
-      build.onResolve({ filter: /^react(-dom)?(\/.*)?$/ }, (args) => {
-        if (args.pluginData === 'one-react') {
-          return undefined;
-        }
-        const target = runtime === 'preact' ? `preact/compat${args.path.replace(/^react(-dom)?/, '')}` : args.path;
-        return build.resolve(target, { kind: 'import-statement', resolveDir: ROOT, pluginData: 'one-react' });
-      });
-    },
-  };
+	return {
+		name: 'one-react',
+		setup(build) {
+			build.onResolve({ filter: /^react(-dom)?(\/.*)?$/ }, (args) => {
+				if (args.pluginData === 'one-react') {
+					return undefined;
+				}
+				const target = runtime === 'preact' ? `preact/compat${args.path.replace(/^react(-dom)?/, '')}` : args.path;
+				return build.resolve(target, { kind: 'import-statement', resolveDir: ROOT, pluginData: 'one-react' });
+			});
+		},
+	};
 }
 
 export type CompileResult = { ok: true; html: string } | { ok: false; errors: string };
 
 export async function compileView(source: string, setup: ViewSetup = DEFAULT_VIEWS, givesOf: GivesOf = () => undefined): Promise<CompileResult> {
-  try {
-    const result = await esbuild.build({
-      stdin: { contents: mount(setup.runtime), resolveDir: ROOT, loader: 'js' },
-      bundle: true,
-      write: false,
-      format: 'iife',
-      target: 'es2020',
-      jsx: 'automatic',
-      jsxImportSource: 'react',
-      define: { 'process.env.NODE_ENV': '"production"' },
-      logLevel: 'silent',
-      plugins: [
-        oneReact(setup.runtime),
-        viewCalls(setup, givesOf),
-        {
-          name: 'view',
-          setup(build) {
-            build.onResolve({ filter: /^view$/ }, () => ({ path: 'view', namespace: 'view' }));
-            build.onLoad({ filter: /.*/, namespace: 'view' }, () => ({ contents: source, loader: 'tsx', resolveDir: ROOT }));
-            // The view's own imports follow the same rule as when it was
-            // checked: React, the setup's libraries and, when it has them, calls. No files. What those
-            // libraries import themselves is theirs.
-            build.onResolve({ filter: /.*/ }, (args) => {
-              if (args.namespace !== 'view') {
-                return undefined;
-              }
-              const { modules, calls } = viewImports(setup);
-              const reason = importRefusal(args.path, ROOT, { kind: 'view', modules, calls });
-              return reason ? { errors: [{ text: reason }] } : undefined;
-            });
-          },
-        },
-      ],
-    });
-    const script = result.outputFiles[0]!.text.replace(/<\/script/gi, '<\\/script');
-    const classes = setup.libraries.includes('tailwind') ? `<style>${await tailwindFor(source)}</style>` : '';
-    const html = `<!doctype html><html><head><meta charset="utf-8">
+	try {
+		const result = await esbuild.build({
+			stdin: { contents: mount(setup.runtime), resolveDir: ROOT, loader: 'js' },
+			bundle: true,
+			write: false,
+			format: 'iife',
+			target: 'es2020',
+			jsx: 'automatic',
+			jsxImportSource: 'react',
+			define: { 'process.env.NODE_ENV': '"production"' },
+			logLevel: 'silent',
+			plugins: [
+				oneReact(setup.runtime),
+				viewCalls(setup, givesOf),
+				{
+					name: 'view',
+					setup(build) {
+						build.onResolve({ filter: /^view$/ }, () => ({ path: 'view', namespace: 'view' }));
+						build.onLoad({ filter: /.*/, namespace: 'view' }, () => ({ contents: source, loader: 'tsx', resolveDir: ROOT }));
+						// The view's own imports follow the same rule as when it was
+						// checked: React, the setup's libraries and, when it has them, calls. No files. What those
+						// libraries import themselves is theirs.
+						build.onResolve({ filter: /.*/ }, (args) => {
+							if (args.namespace !== 'view') {
+								return undefined;
+							}
+							const { modules, calls } = viewImports(setup);
+							const reason = importRefusal(args.path, ROOT, { kind: 'view', modules, calls });
+							return reason ? { errors: [{ text: reason }] } : undefined;
+						});
+					},
+				},
+			],
+		});
+		const script = result.outputFiles[0]!.text.replace(/<\/script/gi, '<\\/script');
+		const classes = setup.libraries.includes('tailwind') ? `<style>${await tailwindFor(source)}</style>` : '';
+		const html = `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
 <style>${STYLE}</style>${classes}</head><body><div id="root"></div><script>${script}</script></body></html>`;
-    return { ok: true, html };
-  } catch (err) {
-    const buildErrors = (err as esbuild.BuildFailure).errors ?? [];
-    const lines = buildErrors.map((buildError) => {
-      const location = buildError.location;
-      if (location) {
-        return `${location.line}:${location.column} ${buildError.text}`;
-      }
-      return buildError.text;
-    });
-    const errors = lines.join('\n');
-    return { ok: false, errors: errors || String(err) };
-  }
+		return { ok: true, html };
+	} catch (err) {
+		const buildErrors = (err as esbuild.BuildFailure).errors ?? [];
+		const lines = buildErrors.map((buildError) => {
+			const location = buildError.location;
+			if (location) {
+				return `${location.line}:${location.column} ${buildError.text}`;
+			}
+			return buildError.text;
+		});
+		const errors = lines.join('\n');
+		return { ok: false, errors: errors || String(err) };
+	}
 }
 
 let tailwind: ReturnType<typeof compileTailwind> | undefined;
@@ -414,13 +414,13 @@ let tailwind: ReturnType<typeof compileTailwind> | undefined;
  * left out, so the frame keeps the page's dark, monospace look.
  */
 async function tailwindFor(source: string): Promise<string> {
-  tailwind ??= compileTailwind('@import "tailwindcss/theme.css" layer(theme);\n@import "tailwindcss/utilities.css" layer(utilities);', {
-    base: ROOT,
-    loadStylesheet: async (id: string, base: string) => {
-      const path = require.resolve(id, { paths: [base] });
-      return { path, base: dirname(path), content: await readFile(path, 'utf8') };
-    },
-  });
-  const candidates = source.split(/[\s"'`{}(),;<>=]+/).filter(Boolean);
-  return (await tailwind).build(candidates).replace(/<\/style/gi, '<\\/style');
+	tailwind ??= compileTailwind('@import "tailwindcss/theme.css" layer(theme);\n@import "tailwindcss/utilities.css" layer(utilities);', {
+		base: ROOT,
+		loadStylesheet: async (id: string, base: string) => {
+			const path = require.resolve(id, { paths: [base] });
+			return { path, base: dirname(path), content: await readFile(path, 'utf8') };
+		},
+	});
+	const candidates = source.split(/[\s"'`{}(),;<>=]+/).filter(Boolean);
+	return (await tailwind).build(candidates).replace(/<\/style/gi, '<\\/style');
 }

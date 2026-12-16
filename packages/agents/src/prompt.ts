@@ -11,14 +11,14 @@ import { DEFAULT_VIEWS, viewModules, type ViewSetup } from './views.ts';
 export type Listing = 'full' | 'slim';
 
 export async function systemPrompt(agent: Agent, listingStyle: Listing = 'full', views: ViewSetup = DEFAULT_VIEWS): Promise<string> {
-  const caps = agent.capabilities();
-  const ruleOf: RuleOf = (subjectName, action) => agent.ruleFor(subjectName, action);
-  const entries = caps.map((cap) => describeCapability(cap, listingStyle, ruleOf));
-  let listing = entries.join('\n\n');
-  if (!listing) {
-    listing = '(none: ask root to add groups)';
-  }
-  return `${INSTRUCTIONS(agent.name, views)}
+	const caps = agent.capabilities();
+	const ruleOf: RuleOf = (subjectName, action) => agent.ruleFor(subjectName, action);
+	const entries = caps.map((cap) => describeCapability(cap, listingStyle, ruleOf));
+	let listing = entries.join('\n\n');
+	if (!listing) {
+		listing = '(none: ask root to add groups)';
+	}
+	return `${INSTRUCTIONS(agent.name, views)}
 
 ## Your capabilities
 ${listing}
@@ -33,44 +33,44 @@ export const KIND = { one: 'request', many: 'stream', none: 'action' } as const;
 type RuleOf = (subjectName: string, action: Action) => Rule;
 
 function describeCapability(cap: CatalogueEntry, listingStyle: Listing, ruleOf: RuleOf): string {
-  const { effect, sensitive, external, untrusted, description } = cap.capability;
-  const flags: string[] = [KIND[cap.gives]];
-  if (effect !== 'none') {
-    flags.push(effect);
-  }
-  if (sensitive) {
-    flags.push('sensitive');
-  }
-  if (external) {
-    flags.push('external');
-  }
-  if (untrusted) {
-    flags.push('untrusted');
-  }
-  const flagText = flags.join(', ');
-  const capUsage = usage(cap);
+	const { effect, sensitive, external, untrusted, description } = cap.capability;
+	const flags: string[] = [KIND[cap.gives]];
+	if (effect !== 'none') {
+		flags.push(effect);
+	}
+	if (sensitive) {
+		flags.push('sensitive');
+	}
+	if (external) {
+		flags.push('external');
+	}
+	if (untrusted) {
+		flags.push('untrusted');
+	}
+	const flagText = flags.join(', ');
+	const capUsage = usage(cap);
 
-  const notes: string[] = [];
-  if (ruleOf(cap.name, 'change') === 'deny') {
-    notes.push('You may not run it: the user denies it to you.');
-  }
-  if (external && ruleOf(cap.name, 'send') === 'deny') {
-    notes.push('You may not call it once you have read private data: the user denies sending it there.');
-  }
-  if (ruleOf(cap.name, 'read') === 'deny') {
-    notes.push('You may not read it: show it with show_view, or read a projection below.');
-  }
-  const rawNote = notes.join(' ');
-  const projections = describeProjections(cap, listingStyle, ruleOf);
+	const notes: string[] = [];
+	if (ruleOf(cap.name, 'change') === 'deny') {
+		notes.push('You may not run it: the user denies it to you.');
+	}
+	if (external && ruleOf(cap.name, 'send') === 'deny') {
+		notes.push('You may not call it once you have read private data: the user denies sending it there.');
+	}
+	if (ruleOf(cap.name, 'read') === 'deny') {
+		notes.push('You may not read it: show it with show_view, or read a projection below.');
+	}
+	const rawNote = notes.join(' ');
+	const projections = describeProjections(cap, listingStyle, ruleOf);
 
-  if (listingStyle === 'slim') {
-    const directRunLine = capUsage.split('\n')[1];
-    const slimNote = rawNote ? ` ${rawNote}` : '';
-    return `- caps/${cap.name} (${flagText}): ${description}.${slimNote} ${directRunLine}${projections}`;
-  }
-  const fullNote = rawNote ? `\n${rawNote}` : '';
-  const schemas = cap.schemaSource ? `\n\n${cap.schemaSource}` : '';
-  return `### caps/${cap.name} (${flagText})\n${description}${fullNote}\n\`\`\`ts\n${capUsage}${schemas}\n\`\`\`${projections}`;
+	if (listingStyle === 'slim') {
+		const directRunLine = capUsage.split('\n')[1];
+		const slimNote = rawNote ? ` ${rawNote}` : '';
+		return `- caps/${cap.name} (${flagText}): ${description}.${slimNote} ${directRunLine}${projections}`;
+	}
+	const fullNote = rawNote ? `\n${rawNote}` : '';
+	const schemas = cap.schemaSource ? `\n\n${cap.schemaSource}` : '';
+	return `### caps/${cap.name} (${flagText})\n${description}${fullNote}\n\`\`\`ts\n${capUsage}${schemas}\n\`\`\`${projections}`;
 }
 
 /**
@@ -79,83 +79,83 @@ function describeCapability(cap: CatalogueEntry, listingStyle: Listing, ruleOf: 
  * one that isn't sensitive when its capability is.
  */
 function describeProjections(cap: CatalogueEntry, listingStyle: Listing, ruleOf: RuleOf): string {
-  const entries = Object.entries(cap.projections);
-  if (entries.length === 0) {
-    return '';
-  }
-  const lines = entries.map(([projectionName, projection]) => {
-    const rule = ruleOf(capabilityRefText({ cap: cap.name, projection: projectionName }), 'read');
-    let readability = projection.sensitive ? 'sensitive' : 'readable';
-    if (rule === 'deny') {
-      readability = projection.sensitive ? 'sensitive, not readable by you' : 'not readable by you';
-    }
-    // Indented under its bullet, so a schema over several lines stays in the list.
-    const output = listingStyle === 'full' ? `\n    output: ${projection.output.replace(/\n/g, '\n    ')}` : '';
-    return `  - ${projectionName} (${readability}): ${projection.description}.${output}`;
-  });
-  const names = entries.map(([projectionName]) => projectionName).join(', ');
-  return `\nProjections, same input, imported by name (import { ${names} } from 'caps/${cap.name}'):\n${lines.join('\n')}`;
+	const entries = Object.entries(cap.projections);
+	if (entries.length === 0) {
+		return '';
+	}
+	const lines = entries.map(([projectionName, projection]) => {
+		const rule = ruleOf(capabilityRefText({ cap: cap.name, projection: projectionName }), 'read');
+		let readability = projection.sensitive ? 'sensitive' : 'readable';
+		if (rule === 'deny') {
+			readability = projection.sensitive ? 'sensitive, not readable by you' : 'not readable by you';
+		}
+		// Indented under its bullet, so a schema over several lines stays in the list.
+		const output = listingStyle === 'full' ? `\n    output: ${projection.output.replace(/\n/g, '\n    ')}` : '';
+		return `  - ${projectionName} (${readability}): ${projection.description}.${output}`;
+	});
+	const names = entries.map(([projectionName]) => projectionName).join(', ');
+	return `\nProjections, same input, imported by name (import { ${names} } from 'caps/${cap.name}'):\n${lines.join('\n')}`;
 }
 
 /** "nas/telemetry" → "nasTelemetry", so two groups' capabilities never share a name. */
 export function importName(cap: CatalogueEntry): string {
-  return cap.name.replace(/[/-](\w)/g, (_match, letter: string) => letter.toUpperCase());
+	return cap.name.replace(/[/-](\w)/g, (_match, letter: string) => letter.toUpperCase());
 }
 
 type ObjectShape = Record<string, { isOptional?: () => boolean }>;
 
 /** The capability's required input fields, or undefined if it takes no input object. */
 function requiredFields(cap: CatalogueEntry): string[] | undefined {
-  const input = cap.capability.input as { shape?: ObjectShape } | undefined;
-  const shape = input?.shape;
-  if (!shape) {
-    return undefined;
-  }
-  const required: string[] = [];
-  for (const [field, fieldSchema] of Object.entries(shape)) {
-    const isOptional = fieldSchema.isOptional?.() ?? false;
-    if (!isOptional) {
-      required.push(field);
-    }
-  }
-  return required;
+	const input = cap.capability.input as { shape?: ObjectShape } | undefined;
+	const shape = input?.shape;
+	if (!shape) {
+		return undefined;
+	}
+	const required: string[] = [];
+	for (const [field, fieldSchema] of Object.entries(shape)) {
+		const isOptional = fieldSchema.isOptional?.() ?? false;
+		if (!isOptional) {
+			required.push(field);
+		}
+	}
+	return required;
 }
 
 /** How to import and call a capability, ready to copy. */
 function usage(cap: CatalogueEntry): string {
-  const name = importName(cap);
-  const fields = requiredFields(cap);
-  const takesInput = fields !== undefined;
-  const required = fields ?? [];
+	const name = importName(cap);
+	const fields = requiredFields(cap);
+	const takesInput = fields !== undefined;
+	const required = fields ?? [];
 
-  let callExpression = `${name}()`;
-  let directInput = '';
-  if (required.length > 0) {
-    const programArgs = required.map((field) => `${field}: …`).join(', ');
-    callExpression = `${name}({ ${programArgs} })`;
-    const jsonArgs = required.map((field) => `"${field}": …`).join(', ');
-    directInput = `, "input": { ${jsonArgs} }`;
-  }
+	let callExpression = `${name}()`;
+	let directInput = '';
+	if (required.length > 0) {
+		const programArgs = required.map((field) => `${field}: …`).join(', ');
+		callExpression = `${name}({ ${programArgs} })`;
+		const jsonArgs = required.map((field) => `"${field}": …`).join(', ');
+		directInput = `, "input": { ${jsonArgs} }`;
+	}
 
-  const inProgram = {
-    one: `const value = await ${callExpression};`,
-    many: `from(${callExpression}).pipe(…)`,
-    none: `await ${callExpression};`,
-  };
-  const remarks: string[] = [];
-  if (!takesInput) {
-    remarks.push('takes no input');
-  }
-  if (cap.gives === 'none') {
-    remarks.push('gives nothing back');
-  }
-  let useInProgram = inProgram[cap.gives];
-  if (remarks.length > 0) {
-    useInProgram += `  // ${remarks.join(', ')}`;
-  }
+	const inProgram = {
+		one: `const value = await ${callExpression};`,
+		many: `from(${callExpression}).pipe(…)`,
+		none: `await ${callExpression};`,
+	};
+	const remarks: string[] = [];
+	if (!takesInput) {
+		remarks.push('takes no input');
+	}
+	if (cap.gives === 'none') {
+		remarks.push('gives nothing back');
+	}
+	let useInProgram = inProgram[cap.gives];
+	if (remarks.length > 0) {
+		useInProgram += `  // ${remarks.join(', ')}`;
+	}
 
-  const directRun = `run_program { "name": "caps/${cap.name}"${directInput} }`;
-  return `// run directly:\n${directRun}\n// in a program:\nimport ${name} from 'caps/${cap.name}';\n${useInProgram}`;
+	const directRun = `run_program { "name": "caps/${cap.name}"${directInput} }`;
+	return `// run directly:\n${directRun}\n// in a program:\nimport ${name} from 'caps/${cap.name}';\n${useInProgram}`;
 }
 
 const INSTRUCTIONS = (agentName: string, views: ViewSetup) => `You are "${agentName}", an agent in a-jit. The user is root and talks to you in a terminal-style page.
@@ -251,25 +251,25 @@ const [fan, setFan, status] = useValue(fanSpeed, (next) => setFanSpeed({ rpm: ne
  * the one paragraph every eval before 2026-12-13 measured.
  */
 function viewRules(views: ViewSetup): string {
-  const modules = viewModules(views);
-  const imports =
-    modules.length === 0
-      ? `Import only from "react" (hooks such as useState, useMemo, useEffect)${views.calls === 'none' ? '' : ', and what is named below'}; JSX needs no import.`
-      : `Import only from ${['react', ...modules].map((m) => `"${m}"`).join(', ')}; hooks such as useState, useMemo, useEffect come from "react"; JSX needs no import.`;
-  const styling = views.libraries.includes('tailwind')
-    ? 'style with Tailwind classes in className, not inline styles: light text on the dark background (text-slate-200, bg-slate-800, border-slate-700)'
-    : 'use inline styles';
-  const rules = [`${imports} No network. The page is dark and monospace; ${styling}, keep it compact. Handle latest being undefined while loading.`];
-  if (views.libraries.includes('recharts')) {
-    rules.push(
-      'Draw charts with recharts (LineChart, BarChart, AreaChart, PieChart, with XAxis, YAxis, Tooltip, Cell). Wrap each in <ResponsiveContainer width="100%" height={200}>, and give axes, lines and bars colours that show on a dark background.',
-    );
-  }
-  if (views.libraries.includes('lucide')) {
-    rules.push('Icons come from "lucide-react", e.g. <Cpu size={14} />.');
-  }
-  if (views.calls === 'capabilities') {
-    rules.push(VIEW_CALLS);
-  }
-  return rules.join('\n');
+	const modules = viewModules(views);
+	const imports =
+		modules.length === 0
+			? `Import only from "react" (hooks such as useState, useMemo, useEffect)${views.calls === 'none' ? '' : ', and what is named below'}; JSX needs no import.`
+			: `Import only from ${['react', ...modules].map((m) => `"${m}"`).join(', ')}; hooks such as useState, useMemo, useEffect come from "react"; JSX needs no import.`;
+	const styling = views.libraries.includes('tailwind')
+		? 'style with Tailwind classes in className, not inline styles: light text on the dark background (text-slate-200, bg-slate-800, border-slate-700)'
+		: 'use inline styles';
+	const rules = [`${imports} No network. The page is dark and monospace; ${styling}, keep it compact. Handle latest being undefined while loading.`];
+	if (views.libraries.includes('recharts')) {
+		rules.push(
+			'Draw charts with recharts (LineChart, BarChart, AreaChart, PieChart, with XAxis, YAxis, Tooltip, Cell). Wrap each in <ResponsiveContainer width="100%" height={200}>, and give axes, lines and bars colours that show on a dark background.',
+		);
+	}
+	if (views.libraries.includes('lucide')) {
+		rules.push('Icons come from "lucide-react", e.g. <Cpu size={14} />.');
+	}
+	if (views.calls === 'capabilities') {
+		rules.push(VIEW_CALLS);
+	}
+	return rules.join('\n');
 }
