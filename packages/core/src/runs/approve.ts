@@ -19,8 +19,8 @@ export type StartRequest = {
 /** Follows the rules for starting a call (policy/README.md), asking the user where they say to. Throws if refused. */
 export async function askBeforeStarting(ui: GateUi, caps: ReadonlyMap<string, CatalogueEntry>, request: StartRequest) {
 	const { who, cap, input, startedWith, taint, signal, hold } = request;
-	// What `who` has come to hold since counts too: it could have stored it where this run reads.
-	const held = [startedWith, taint, who.holds].reduce(merged);
+	// Not what `who` holds now: what it read after the run opened can't be in the run.
+	const held = merged(startedWith, taint);
 	const detail = input === undefined || input === null ? undefined : JSON.stringify(input, null, 2);
 
 	const refuse = (message: string) => {

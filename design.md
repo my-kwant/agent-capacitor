@@ -216,7 +216,8 @@ directly, reads everything and is asked before a change. (Decided
 what an agent's conversation already held was forgotten. Now each agent's
 conversation holds the labels (`sensitive`, `untrusted`) and sources of
 every output it has read, beside its messages; the agent carries it, and the
-gate asks the agent what it holds. A run withheld from it adds nothing. Every run the agent starts
+gate asks the agent what it holds when a run opens. What the agent reads after
+that doesn't count against the run. A run withheld from it adds nothing. Every run the agent starts
 holds its context's labels as well as its own, for two flow rules:
 
 - Holding private data, any call to an `external` capability asks, with or

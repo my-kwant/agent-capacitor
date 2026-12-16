@@ -49,7 +49,7 @@ gives it a record.
 
 ## Decision tree: may this call start?
 
-"Holding" means the run and whoever it is for, together.
+"Holding" means what the run started with and what it has read, together.
 
 ```mermaid
 flowchart TD
@@ -106,12 +106,12 @@ For one capability and one action, `decide` looks in this order:
 ## Order of a call
 
 1. The gate checks that the principal reaches the capability.
-2. `ruleToSend`, then `ruleToChange`, each judged on what the run started with, what it has read, and what its principal holds now.
+2. `ruleToSend`, then `ruleToChange`, each judged on what the run started with and what it has read. What its principal reads later doesn't count.
 3. The read is recorded on the run's taint.
 4. When the run ends, `deliver` applies the read rule. Output the agent receives is added to its conversation; a withheld run adds nothing.
 
 ## Known gaps
 
-- **Capabilities that store data.** a-jit can't see inside one, so private data saved to a local capability comes back with only the labels its developer gave it. Mark such a capability `sensitive`, and `untrusted` if it can hold outside text.
+- **Capabilities that store data.** a-jit can't see inside one, so private data saved to a local capability comes back with only the labels its developer gave it. A view already open can read it there and send it out without asking. Mark such a capability `sensitive`, and `untrusted` if it can hold outside text.
 
 Open issues across the project are in [ARCHITECTURE.md](../../../../ARCHITECTURE.md#open-issues).

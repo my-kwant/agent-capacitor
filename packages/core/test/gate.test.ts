@@ -557,6 +557,42 @@ describe('a run still open when the conversation starts over', () => {
 	});
 });
 
+describe('a run already open when its agent reads something', () => {
+	test('is not judged by it, while the next run the agent starts is', async () => {
+		agent.setPolicy({ mutating: 'allow' });
+		await program('mechanical', `import { sleep } from 'a-jit';
+import ping from 'caps/out/ping';
+import restart from 'caps/act/restart';
+export default async function* () { yield 'running'; await sleep(200); await restart(); await ping(); yield 'done'; }`);
+		const given: unknown[] = [];
+		const { values } = gate.resolve(agent, agent, 'mechanical').open(undefined, { taint: newTaint() });
+		await new Promise<void>((resolve, reject) => {
+			values.subscribe({
+				next: (value) => {
+					given.push(value);
+					if (value === 'running') {
+						agent.conversation.absorb({ labels: new Set(['sensitive', 'untrusted']), sources: new Set(['secret/salary', 'live/headlines']) });
+					}
+				},
+				error: reject,
+				complete: resolve,
+			});
+		});
+		assert.deepEqual(given, ['running', 'done']);
+		assert.equal(prompts.length, 0);
+
+		await collect(gate, { who: agent, owner: agent, name: 'mechanical' });
+		assert.match(prompts[0]!.text, /after reading outside text/);
+		assert.match(prompts[1]!.text, /to call out\/ping, which leaves your network, after reading private data/);
+	});
+
+	test('is still judged by what it reads itself', async () => {
+		await program('sends-own', `import salary from 'caps/secret/salary';\nimport send from 'caps/out/send';\nexport default async () => send({ text: String((await salary()).yearlyUsd) });`);
+		await collect(gate, { who: agent, owner: agent, name: 'sends-own' });
+		assert.match(prompts[0]!.text, /may come from private data to out\/send/);
+	});
+});
+
 describe('projections', () => {
 	test('one marked not sensitive is readable where its capability is not', async () => {
 		agent.setPolicy({ readSensitive: 'deny' });

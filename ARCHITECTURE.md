@@ -404,7 +404,8 @@ Still open:
   gets the other's verdict (`programs/view-check.ts`). Reproduced
   2026-12-14.
 - **Stored data loses its labels.** Private data an agent saves to a local
-  capability comes back with only the labels that capability's developer gave it.
+  capability comes back with only the labels that capability's developer gave it,
+  and a view already open can read it there and send it out without asking.
   One option: ask before private data goes into any change, unless its output is
   marked `sensitive`. Not decided; it would prompt more.
 - Conversations are never trimmed, and a tool result can be any size.

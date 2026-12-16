@@ -21,6 +21,26 @@ program can't move data any other way.
 3. **Labels come off only on purpose.** There are three ways: a projection marked not sensitive, `/fresh` (for the conversation only), and writing a program again from a clean start. Saying yes to a prompt lets one movement through; it takes no labels off.
 4. **Unknown counts as both labels.**
 
+## Who is judged by what
+
+Taint belongs to an agent's reasoning. Once an agent has read something, anything it
+decides afterward could depend on it. A task that was already defined can't.
+
+> A task is judged by what its agent held when it was written or started, plus what it
+> reads itself.
+
+| | Judged by |
+|---|---|
+| An agent deciding something: starting a run, writing a program or a view | what it holds at that moment |
+| A task already running | what it was made with, plus what it reads itself |
+
+- **Made before the taint**: nothing the agent reads later affects it.
+- **Made after**: it carries what the agent held. `/fresh` doesn't remove that; writing it again from a clean conversation does.
+- **It wakes the agent** (not built yet): the agent is reasoning again, so what it holds now counts.
+
+`/fresh` works because it clears an agent's memory and its taint together. An agent that
+remembers nothing has nothing to give away or be steered by.
+
 ## Destinations
 
 | Destination | Rule | Afterward |
@@ -63,13 +83,13 @@ read to build it.
 Each has a scenario that fails on the old code.
 
 **Stored data** is the known gap: a local capability that saves private data gives it
-back with only the labels its developer chose.
+back with only the labels its developer chose. An agent can save something private there
+while a view is open, and the view can read it and send it out without asking.
 
 ## What would change
 
 | Today | After |
 |---|---|
-| A call is judged by what the run started with, what it read, and what its agent holds now | Only the first two. This drops a prompt in one case: see decision 2 |
 | A result is handed over in one step and its labels in another, in six places | A value and its labels go into a conversation together, through one function |
 | A new kind of destination works whether or not it has a rule | It doesn't compile until it names one |
 
@@ -88,7 +108,7 @@ If a feature doesn't fit a row in "Destinations", stop and decide its rule first
 ## To decide
 
 1. **What should `/fresh` do to a view that is still open?** Decided 2026-12-15: it stays open and keeps its labels.
-2. **Should stored data be a destination with its own rule?** Suggested: not yet. Leave it to the capability's developer until there is a real one to design against, since asking every time would prompt a lot. Until then, keep judging a run by what its agent holds now as well: the agent could save private data where an open view reads it.
+2. **Should stored data be a destination with its own rule?** Suggested: not yet. Leave it to the capability's developer until there is a real one to design against, since asking every time would prompt a lot. If it is, the label belongs on the stored data, not on whatever reads it.
 3. **May a fresh conversation learn small facts about an older program?** Today it can learn that one exists, has type errors, and some of the capabilities it imports. Suggested: accept it, and say so here.
 
 Suggested order: the two leaks first (done), then the larger change, then fold this page
