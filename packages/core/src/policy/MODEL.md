@@ -101,7 +101,7 @@ The rules, the prompts, the commands and the capability files stay as they are.
 ## Trying it on what comes next
 
 - **Camera**: a capability, to a run, to your screen. The agent's conversation isn't on the path, so it gets no picture.
-- **Triggers**: one that notifies you is a run moving to a capability. One that wakes an agent is a run moving to a conversation. Neither needs a new rule.
+- **Triggers**: one that notifies you is a run moving to your screen. One that wakes an agent is a run moving to a conversation. Neither needs a new rule.
 
 If a feature doesn't fit a row in "Destinations", stop and decide its rule first.
 

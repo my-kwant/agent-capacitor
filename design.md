@@ -578,8 +578,8 @@ Discussed while the eval ran; none is built. Each names the decision it needs.
   when its condition holds, and each value wakes the agent with it as its
   message. Needs a cooldown or rate limit (an agent's action can fire its own
   trigger), a model-call budget per trigger, and a rule for withheld values
-  (the agent wakes knowing only that it fired). Out-of-band messages are a
-  notify capability. Needs open question 6 settled first. Expanded in
+  (the agent wakes knowing only that it fired). Out-of-band messages are
+  an in-app `notify` sink. Needs open question 6 settled first. Expanded in
   [Triggers](#triggers-proposed-2026-12-12).
 - **Programs as capabilities for other agents.** A saved program already is
   an Invokable, so a frontier agent can build typed APIs a cheaper one calls.
@@ -662,11 +662,13 @@ The sink says what a fire does:
 ```ts
 type Sink =
   | { kind: 'run'; invokable: string; input: unknown }    // runs it; no model involved
+  | { kind: 'notify'; title: string }                     // shows you the value, in the app
   | { kind: 'wake'; agent: string; instruction: string }; // the agent gets a turn
 ```
 
 - **`run`** runs a capability or program with the fired value available as
   its input. No model is involved, so a `run` trigger costs nothing per fire.
+- **`notify`** shows the fired value in the app. No model is involved here either.
 - **`wake`** puts a message in the agent's queue: the standing `instruction`
   it wrote when scheduling, plus the fired value. The agent then takes an
   ordinary turn. It can run things, show a view, notify, or schedule more.
@@ -677,14 +679,37 @@ alongside live views.
 
 ### Notifications are a sink
 
-A notification is not its own system. It is a `run` sink pointed at
-`caps/notify/send`. That is what "out-of-band messages are a notify
-capability" meant above. "Notify me when someone is at the door" is a source
-and a `run` sink. The agent writes it once and stays asleep.
+(Changed 2026-12-15: notifying was first a capability, `caps/notify/send`.)
+
+**For a program, a sink ends at you; a capability ends anywhere else.** (A
+trigger can also `run` or `wake`.) A notification appears in the app, so `notify`
+is a sink and a-jit ships it. You may read anything, so
+it never asks. Sending one to a phone goes through someone else's servers, so
+that is an `external` capability, and private data asks first.
+
+"Notify me when someone is at the door" is a source and a `notify` sink. The
+agent writes it once and stays asleep.
+
+A program could call it too, with its destination named in its imports. The
+name isn't settled:
+
+```ts
+import shares from 'caps/nas/shares';
+import notify from 'sinks/notify';
+
+export default async () => notify('Your NAS shares', await shares());
+```
+
+An agent steered by outside text could send many, or imitate a prompt. So each
+shows which agent sent it, they are rate limited, and none looks like an
+approval.
+
+Where they appear isn't designed yet: probably a column beside the
+conversation, shared with pinned views.
 
 The difference between notifying and waking is taint:
 
-- **`run` → notify** goes to the user, who can read anything. A sensitive value
+- **`notify`** goes to the user, who can read anything. A sensitive value
   (a camera snapshot, a balance) can appear in a notification the agent never
   reads, which is the same move as a view.
 - **`wake`** goes through `mayRead`. If policy withholds the fired value, the
@@ -758,9 +783,8 @@ long as the process, which is enough to build and measure them.
 
 ### What to build first
 
-1. `caps/time/at`, `caps/time/every`, `caps/notify/send` (notify appears in
-   the page; a push channel later).
-2. The runtime's trigger table, `ps` and `kill`, and the `run` sink. That
+1. `caps/time/at`, `caps/time/every`, and the `notify` sink, in the page.
+2. The runtime's trigger table, `ps` and `kill`, and the `run` and `notify` sinks. That
    alone covers "notify me when".
 3. Approval at schedule time.
 4. The `wake` sink, with `HEADLESS` prompts and the model budget.
@@ -979,6 +1003,91 @@ told it has:
 
 Not measured yet: withheld data shown in a view that then calls an
 `external` capability, which must ask.
+
+## Media handles (proposed, 2026-12-15)
+
+Discussed on 2026-12-15; nothing here is built or settled.
+
+A view can show a camera today by drawing one JPEG per value, as a `data:` URL in an
+`<img>`. That is enough for a security feed. It isn't enough for real playback: there
+is no sound or seeking, and every frame goes through the program's sandbox, JSON and
+the event stream.
+
+Letting views load media by URL would break their isolation, because a URL carries
+data out as well as in: `https://allowed.example/x.mp4?d=184000`. So there is no list
+of allowed sites. A view may load from one place, a-jit itself.
+
+### A handle instead of the bytes
+
+A capability returns a handle. a-jit keeps the real source, and the view gets a
+random link that only it was given:
+
+```ts
+// The capability, written by a developer.
+output: z.object({ video: media('video/mp4') }),
+
+// The view, written by the agent.
+<video src={latest.video} controls />
+```
+
+The browser streams straight from a-jit. The view's page rules add
+`media-src <a-jit>/media/` and nothing else. The agent learns nothing new: it gets a
+link and puts it in a tag.
+
+It has the lifecycle of any other stream, and moves its data differently:
+
+| | Ordinary stream | Media |
+|---|---|---|
+| Data travels as | JSON, through the program | bytes, from the endpoint |
+| Opens when | something subscribes | the `<video>` starts loading |
+| Shared between viewers | yes | yes, for live sources |
+| Closes when | the last reader leaves | the last viewer leaves, or the view closes |
+
+- **Making one opens nothing.** If nobody watches, no camera turns on.
+- **It belongs to the view, not the run that made it.** A program that returns a handle finishes at once, and the video has to outlive it.
+- **It holds an id, a format, and whether it is live.** Nothing else.
+
+### Controls are composed, not built in
+
+The runtime hands over the stream. The agent builds the controls, from whatever each
+one acts on:
+
+| To | Acts on | Comes from |
+|---|---|---|
+| play, pause, jump around in a clip | the user's screen | the view's code, driving the `<video>` |
+| record, pan the camera | the camera | a capability, such as `camera/move` |
+| find a moment in old footage | stored recordings | a capability that takes a time range and returns a handle |
+
+"Show me every time someone was in the backyard" is then a detections capability, a
+recordings capability, and a timeline the agent draws. The model never sees the
+footage.
+
+### Authority
+
+- The call that returns a handle goes through the gate, so the view holds that capability's labels.
+- Panning is a change, so it asks, and the view follows any rule the user gave its agent.
+- A local camera has to be marked `external: false`. Otherwise its video counts as outside text, and every change after it asks, whatever the user allowed.
+
+### Checked in Chrome, 2026-12-15
+
+One 4-second 1080p WebM clip, generated for the test, in a frame with a view's sandbox
+and the page rule above:
+
+| The view tried to | Result |
+|---|---|
+| play the clip through its link | played, 0 of 49 frames dropped |
+| read the picture's pixels | blocked |
+| load another path on the same server | blocked |
+| load media or an image from another server | blocked, and no request was sent |
+
+Not checked: pausing and seeking, a real camera, sound, long media, or another browser.
+
+### Open
+
+- **An outside source sees when the user plays and seeks.** That is a small way out for a view holding private data, and the gate only judges the call that made the handle.
+- **Most security cameras speak RTSP**, which browsers can't play. The capability would have to repackage it, with `ffmpeg` for instance.
+- **Programs can pass a handle on, not change the video.** Cropping or detecting is a capability's job.
+- **Handles for ordinary streams.** A program that only passes a fast stream along could hand over a handle and skip the sandbox. Not until something is slow enough to need it.
 
 ## Programs are Observables (decided, 2026-12-13)
 

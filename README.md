@@ -1,24 +1,35 @@
-# a-jit
+# Agent Capacitor
 
-**Agents don't need to see your data to be useful with it.**
+An OpenAI compatible harness that provides agents with a computing environment while letting users control what agents see, for what purpose, for general computing tasks. Regardless of if you're working with a local model or a cloud provider, I believe what you share should be opt-in, while the reasoning capabilities you pay for should remain available. Something became increasingly clear to me as I created and refined this project is that **agents don't HAVE to see your data to be useful with it, and it comes down to a few things:**
 
-a-jit is a local-first runtime where agents write small, typed programs over
-capabilities you write. The programs run on your machine, the results go to your
-screen, and you decide what reaches the model.
+### Write capabilities with just a few lines of code to give your agent a way off your computer.
 
-> **"Show me the front door camera."**
-> The agent writes the screen and the code behind it. You get live video. The model is
-> told that the view opened, and never sees the picture.
+```ts
+// caps/nas/shares.ts
+import { z } from "zod";
+import { request } from "@ajit/core/define";
 
-![The a-jit terminal. An agent writes and runs a program combining computer and NAS telemetry and shows it as a live two-panel view; the runtime then asks before the agent may read that telemetry itself.](image.png)
-
-### Write capabilities, not plugins
+export default request({
+	description: "Shared folders on the NAS and how full each is",
+	sensitive: true, // an agent must be allowed before it reads this
+	output: z.object({
+		shares: z.array(
+			z.object({
+				name: z.string(),
+				usedGB: z.number(),
+				quotaGB: z.number(),
+			}),
+		),
+	}),
+	run: async () => ({ shares: await readShares() }),
+});
+```
 
 A plugin gives an agent access. A capability is a typed function that also says what
 its data is: private or not, and whether it leaves your machine. You write it once, and
 any agent you give it to can combine it with the others, under the same rules.
 
-### Decide where your data goes
+### Decide what your agents can do with it.
 
 Private data doesn't reach the model until you allow it. Once an agent has read
 some, every call that leaves your network asks you first. Once it has read outside
@@ -36,12 +47,12 @@ models work too; they see what you type and whatever you let the agent read.
 
 ## What you can ask for
 
-| You ask | The agent writes | The model sees |
-|---|---|---|
-| "Show me the front door camera" | a live view over the camera | that the view opened |
-| "How full is the NAS?" | a total over every share | the total, if you allow it |
-| "Chart AAPL and NVDA live" | one live view over two symbols | that the view opened |
-| "Restart the NAS" | a call to one capability | the result, once you approve the restart |
+| You ask                         | The agent writes               | The model sees                           |
+| ------------------------------- | ------------------------------ | ---------------------------------------- |
+| "Show me the front door camera" | a live view over the camera    | that the view opened                     |
+| "How full is the NAS?"          | a total over every share       | the total, if you allow it               |
+| "Chart AAPL and NVDA live"      | one live view over two symbols | that the view opened                     |
+| "Restart the NAS"               | a call to one capability       | the result, once you approve the restart |
 
 The NAS and market examples run on the demo data that ships with a-jit. The camera is
 one you add: none is included yet, and live video has only been tried with a generated
@@ -72,11 +83,11 @@ Programs live in the agent's home (`/home/<agent>`).
 
 **Policy and taint.** Every run records whether it touched sensitive data
 (its taint). The agent's policy decides two things separately: whether a call
-may *run*, and whether its result may be *read* by the agent. An agent can be
+may _run_, and whether its result may be _read_ by the agent. An agent can be
 allowed to run something and still not see what it returns: it gets the
 output's schema and can pass the output on to a program or a view. Where
-policy says *ask*, the runtime asks you before the result reaches the agent;
-answering *always* covers the capabilities that prompt named, never others.
+policy says _ask_, the runtime asks you before the result reaches the agent;
+answering _always_ covers the capabilities that prompt named, never others.
 A rule can also be set for one capability, before the agent's own:
 `/deny @finance read caps/secret/salary`. Output from several capabilities
 takes the strictest of their rules, and anything mixed with private data
@@ -96,7 +107,7 @@ conversation over and forgets both, though programs it wrote keep what it
 held when it wrote them, and a view still open keeps what it started with. If the model runs off this machine, the
 prompt to read private data says so; set `AJIT_MODEL_LOCATION=local` when it
 doesn't. Only the runtime raises these prompts, so an agent can't
-word a question that passes for one. A capability can offer *projections*,
+word a question that passes for one. A capability can offer _projections_,
 narrower views of its output such as a total, and mark one as not sensitive,
 so an agent that may not read the capability can still read the total.
 
@@ -155,14 +166,14 @@ Then open the address it prints. Type `help` for the commands.
 - **With a model**, point it at any OpenAI-compatible endpoint, local or not.
   Put these in a `.env` file (it is git-ignored):
 
-  ```bash
-  AJIT_MODEL=<model name>
-  AJIT_BASE_URL=http://localhost:8080/v1
-  AJIT_API_KEY=<only if your server needs one>
-  AJIT_MODEL_LOCATION=local          # if the model runs on this machine or your network
-  AJIT_TIME_ZONE=America/New_York   # if the machine's zone isn't yours
-  AJIT_STORE=.proto-home/kept.sqlite # to keep agents, rules, conversations and programs across restarts
-  ```
+    ```bash
+    AJIT_MODEL=<model name>
+    AJIT_BASE_URL=http://localhost:8080/v1
+    AJIT_API_KEY=<only if your server needs one>
+    AJIT_MODEL_LOCATION=local          # if the model runs on this machine or your network
+    AJIT_TIME_ZONE=America/New_York   # if the machine's zone isn't yours
+    AJIT_STORE=.proto-home/kept.sqlite # to keep agents, rules, conversations and programs across restarts
+    ```
 
 - **Capabilities.** With no `caps/` folder of your own, the app uses the
   evals' demo set (`evals/caps`): a NAS, a host, market data, news search and
@@ -177,16 +188,22 @@ Then open the address it prints. Type `help` for the commands.
 
 ```ts
 // caps/nas/shares.ts
-import { z } from 'zod';
-import { request } from '@ajit/core/define';
+import { z } from "zod";
+import { request } from "@ajit/core/define";
 
 export default request({
-  description: 'Shared folders on the NAS and how full each is',
-  sensitive: true, // an agent must be allowed before it reads this
-  output: z.object({
-    shares: z.array(z.object({ name: z.string(), usedGB: z.number(), quotaGB: z.number() })),
-  }),
-  run: async () => ({ shares: await readShares() }),
+	description: "Shared folders on the NAS and how full each is",
+	sensitive: true, // an agent must be allowed before it reads this
+	output: z.object({
+		shares: z.array(
+			z.object({
+				name: z.string(),
+				usedGB: z.number(),
+				quotaGB: z.number(),
+			}),
+		),
+	}),
+	run: async () => ({ shares: await readShares() }),
 });
 ```
 
@@ -222,23 +239,27 @@ Then `/new @sysadmin nas` and ask it something.
 
 ```ts
 export default request({
-  description: 'Shared folders on the NAS and how full each is',
-  sensitive: true,
-  output: z.object({ shares: z.array(z.object({ name: z.string(), usedGB: z.number() })) }),
-  run: async () => ({ shares: await readShares() }),
-  projections: {
-    total: {
-      description: 'Space used across all shares',
-      output: z.object({ usedGB: z.number() }),
-      sensitive: false, // reveals no share's name or size
-      transform: ({ shares }) => ({ usedGB: shares.reduce((sum, s) => sum + s.usedGB, 0) }),
-    },
-  },
+	description: "Shared folders on the NAS and how full each is",
+	sensitive: true,
+	output: z.object({
+		shares: z.array(z.object({ name: z.string(), usedGB: z.number() })),
+	}),
+	run: async () => ({ shares: await readShares() }),
+	projections: {
+		total: {
+			description: "Space used across all shares",
+			output: z.object({ usedGB: z.number() }),
+			sensitive: false, // reveals no share's name or size
+			transform: ({ shares }) => ({
+				usedGB: shares.reduce((sum, s) => sum + s.usedGB, 0),
+			}),
+		},
+	},
 });
 ```
 
 - A program imports a projection by name, `import { total } from
-  'caps/nas/shares'`, typed from its own `output`. It takes the capability's
+'caps/nas/shares'`, typed from its own `output`. It takes the capability's
   input and gives one value or many, as the capability does.
 - `transform` runs on the host, so a program never sees the values it was
   made from. Its result is checked against the projection's `output`.
@@ -253,7 +274,7 @@ export default request({
   not by the capability. An error from such a projection reaches only you,
   since it could carry the private values.
 - A program over a sensitive capability still runs under `readSensitive:
-  deny`, and its output is withheld from the agent as any other. The withheld
+deny`, and its output is withheld from the agent as any other. The withheld
   result names the projections of what it imports that the agent may read.
 
 ## Evals
@@ -284,24 +305,24 @@ The evals take `--base`, `--key` and `--model` for any OpenAI-compatible endpoin
 Results so far, on **Qwen4 35B A3B** (a 3B-active mixture of experts) at an
 IQ3_XXS quant, temperature 1.0:
 
-| Eval | What | Result |
-|---|---|---|
+| Eval      | What                                                                                                                                                 | Result                                                                                                                          |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | Authoring | 25 tasks × 5 trials: views, live combined views, fan-outs, loops over streams, withheld data shown through a view, follow-ups, multi-step arithmetic | **120/125 passed**; 96% of programs and views accepted by the typechecker on the first try, 99% by the second, all by the third |
-| Selection | 20 questions, agent holding 5, 15 or 40 capabilities with look-alike distractors | 90 to 95% right with full schemas; 80 to 90% with one-line listings, at half the tokens |
-| Routing | 37 messages across six agents: follow-ups, topic changes, look-alikes, requests no agent can do | **37/37**, about 0.9 s each with reasoning off |
+| Selection | 20 questions, agent holding 5, 15 or 40 capabilities with look-alike distractors                                                                     | 90 to 95% right with full schemas; 80 to 90% with one-line listings, at half the tokens                                         |
+| Routing   | 37 messages across six agents: follow-ups, topic changes, look-alikes, requests no agent can do                                                      | **37/37**, about 0.9 s each with reasoning off                                                                                  |
 
 What moved the authoring numbers, one change at a time
 ([ARCHITECTURE.md](ARCHITECTURE.md#evals) has the runs). The first four were
 measured on a smaller, noisier quant (18 tasks × 3); the last on the IQ3_XXS
 quant above (25 × 5):
 
-| Change | First try accepted |
-|---|---|
-| Baseline | 39% |
-| Standard `strict` tsconfig | 44% |
-| Capabilities and programs as plain functions | 66% |
-| Views in React (`preact/compat`), not a custom API | 86% |
-| Prompt examples that destructure their parameter (IQ3_XXS) | 82% → 96% |
+| Change                                                     | First try accepted |
+| ---------------------------------------------------------- | ------------------ |
+| Baseline                                                   | 39%                |
+| Standard `strict` tsconfig                                 | 44%                |
+| Capabilities and programs as plain functions               | 66%                |
+| Views in React (`preact/compat`), not a custom API         | 86%                |
+| Prompt examples that destructure their parameter (IQ3_XXS) | 82% → 96%          |
 
 The pattern: every refusal that named a-jit's own API went away when the API
 was replaced by something models already know.
@@ -350,15 +371,15 @@ Next, roughly in order (see [design.md](design.md)):
 
 ## Layout
 
-| Path | What it is |
-|---|---|
-| `packages/core` | The kernel: the capability contract, registry, agents, programs, QuickJS sandbox, the gate, sinks, policy and taint |
-| `packages/agents` | The agent loop and its tools, the router, an OpenAI-compatible client, view compilation |
-| `packages/protocol` | What the page and server exchange, as zod schemas |
-| `apps/server` | The app's server: shell, conversations, terminal, HTTP (Hono), scripted model ([apps/README.md](apps/README.md)) |
-| `apps/web` | The page: Preact components, markdown replies, live views, voice (Silero VAD) |
-| `evals/` | The three evals and their fixed capabilities |
-| `scripts/run-cap.ts` | Runs one capability on its own |
+| Path                 | What it is                                                                                                          |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `packages/core`      | The kernel: the capability contract, registry, agents, programs, QuickJS sandbox, the gate, sinks, policy and taint |
+| `packages/agents`    | The agent loop and its tools, the router, an OpenAI-compatible client, view compilation                             |
+| `packages/protocol`  | What the page and server exchange, as zod schemas                                                                   |
+| `apps/server`        | The app's server: shell, conversations, terminal, HTTP (Hono), scripted model ([apps/README.md](apps/README.md))    |
+| `apps/web`           | The page: Preact components, markdown replies, live views, voice (Silero VAD)                                       |
+| `evals/`             | The three evals and their fixed capabilities                                                                        |
+| `scripts/run-cap.ts` | Runs one capability on its own                                                                                      |
 
 ```bash
 npm test
