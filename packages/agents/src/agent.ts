@@ -1,9 +1,9 @@
-import { PROGRAM_NAME, Run, askTheUser, deliver, targetLabel, type Observable, type Agent, type Choice, type Gate, type Invoker, type Signal } from '@ajit/core';
+import { PROGRAM_NAME, Run, askTheUser, deliver, targetLabel, type Observable, type Agent, type Choice, type Gate, type Invoker, type Signal, type Triggers } from '@ajit/core';
 import { stamped, systemClock, type Clock } from './clock.ts';
 import { systemPrompt } from './prompt.ts';
 import { DEFAULT_VIEWS, compileView, viewImports, type ViewSetup } from './views.ts';
 
-// One agent's turn: a model, four tools, and a prompt that says what it can
+// One agent's turn: a model, its tools, and a prompt that says what it can
 // reach. Its output can only reach it through run_program. The messages are
 // the agent's own (`agent.conversation`): a turn reads them and keeps what it added.
 
@@ -105,12 +105,45 @@ export const TOOLS: ToolSpec[] = [
 	},
 ];
 
+/** Offered where programs can be attached. */
+export const TRIGGER_TOOLS: ToolSpec[] = [
+	{
+		name: 'attach',
+		description:
+			'Keep something going after this conversation: each value the trigger gives starts a run of the program. The user approves it first. What the program returns is dropped, so it should notify or change something. It lasts until detached, or until a-jit restarts. Returns an id.',
+		parameters: {
+			type: 'object',
+			properties: {
+				trigger: { type: 'string', description: 'What says when: one of your programs that returns an Observable, or a stream such as "caps/nas/telemetry".' },
+				input: { description: "The trigger's input. Omit if it has none." },
+				program: { type: 'string', description: 'What to run: one of your programs that returns a promise, or a capability. It gets the value as its input, if it takes one.' },
+				keep: {
+					type: 'string',
+					enum: ['none', 'all'],
+					description: 'Values that arrive while a run is going: "none" (default) skips them, when only the latest matters; "all" queues them, when each one matters, such as each new email.',
+				},
+			},
+			required: ['trigger', 'program'],
+		},
+	},
+	{
+		name: 'detach',
+		description: 'Stop something you attached. Omit the id to list what you have attached.',
+		parameters: {
+			type: 'object',
+			properties: { id: { type: 'string', description: 'From attach, such as "t1".' } },
+		},
+	},
+];
+
 /** How a conversation runs, where it differs from the app's. */
 export type ConverseSettings = {
 	/** What "now" is, stamped on each user message. */
 	clock?: Clock;
 	/** What views are built with, and told about in the prompt. */
 	views?: ViewSetup;
+	/** Where the agent's programs are attached. Left out, it isn't told that they can be. */
+	triggers?: Triggers;
 };
 
 /** Runs one user message through the agent until it answers in text, and keeps the conversation it grew. */
@@ -120,15 +153,16 @@ export async function converse(
 	model: Model,
 	agent: Agent,
 	text: string,
-	{ clock = systemClock, views = DEFAULT_VIEWS }: ConverseSettings = {},
+	{ clock = systemClock, views = DEFAULT_VIEWS, triggers }: ConverseSettings = {},
 ) {
 	const history = [...(agent.conversation.messages as Message[])];
-	history[0] = { role: 'system', content: await systemPrompt(agent, 'full', views) };
+	history[0] = { role: 'system', content: await systemPrompt(agent, 'full', views, triggers ? 'offered' : 'absent') };
+	const tools = triggers ? [...TOOLS, ...TRIGGER_TOOLS] : TOOLS;
 	history.push({ role: 'user', content: stamped(text, clock) });
 	surface.busy(agent.name, true);
 	try {
 		for (let step = 0; step < MAX_STEPS; step++) {
-			const reply = await model.complete(agent, history, TOOLS);
+			const reply = await model.complete(agent, history, tools);
 			const toolCalls = reply.tool_calls ?? [];
 
 			const assistantMessage: Message = { role: 'assistant', content: reply.content };
@@ -146,7 +180,7 @@ export async function converse(
 			}
 
 			// Calls in one reply run together, like independent tool calls anywhere.
-			const results = await Promise.all(toolCalls.map((call) => runTool(gate, surface, agent, call, views)));
+			const results = await Promise.all(toolCalls.map((call) => runTool(gate, surface, agent, call, views, triggers)));
 			toolCalls.forEach((call, index) => {
 				history.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(results[index]) });
 			});
@@ -162,7 +196,7 @@ export async function converse(
 
 type Note = (text: string, detail?: string) => void;
 
-async function runTool(gate: Gate, surface: Surface, agent: Agent, call: ToolCall, views: ViewSetup): Promise<unknown> {
+async function runTool(gate: Gate, surface: Surface, agent: Agent, call: ToolCall, views: ViewSetup, triggers: Triggers | undefined): Promise<unknown> {
 	let args: Record<string, any> = {};
 	try {
 		if (call.arguments.trim()) {
@@ -185,6 +219,10 @@ async function runTool(gate: Gate, surface: Surface, agent: Agent, call: ToolCal
 				return await showView(gate, surface, agent, args, note, views);
 			case 'ask':
 				return await askUser(surface, agent, args);
+			case 'attach':
+				return triggers ? await attachProgram(triggers, agent, args, note) : NO_TRIGGERS;
+			case 'detach':
+				return triggers ? detachProgram(triggers, agent, args, note) : NO_TRIGGERS;
 			default:
 				return { error: `Unknown tool "${call.name}".` };
 		}
@@ -269,6 +307,42 @@ function viewInvoker(agent: Agent, title: string): Invoker {
 		rules: undefined,
 		escalate: askTheUser,
 	};
+}
+
+const NO_TRIGGERS = { error: 'Nothing can be attached here.' };
+
+async function attachProgram(triggers: Triggers, agent: Agent, args: Record<string, any>, note: Note) {
+	const trigger = String(args.trigger ?? '');
+	const program = String(args.program ?? '');
+	for (const name of [trigger, program]) {
+		if (!TARGET.test(name)) {
+			return { error: `Invalid name "${name}": give a program name or "caps/<group>/<name>".` };
+		}
+	}
+	const keep = args.keep ?? 'none';
+	if (keep !== 'none' && keep !== 'all') {
+		return { error: 'Invalid keep: use "none" or "all".' };
+	}
+	const attached = await triggers.attach(agent, { trigger, program, keep, input: args.input });
+	if (attached.ok) {
+		note(`attached ${targetLabel(program)} to ${targetLabel(trigger)} as ${attached.id}`);
+	} else {
+		note(`${targetLabel(program)} was not attached to ${targetLabel(trigger)}`, attached.error);
+	}
+	return attached;
+}
+
+function detachProgram(triggers: Triggers, agent: Agent, args: Record<string, any>, note: Note) {
+	const attached = () => triggers.knownTo(agent).map(({ id, trigger, program, keep }) => ({ id, trigger, program, keep }));
+	if (args.id === undefined) {
+		return { attached: attached() };
+	}
+	const id = String(args.id);
+	if (!triggers.detach(id, agent)) {
+		return { error: `You have nothing attached as "${id}".`, attached: attached() };
+	}
+	note(`detached ${id}`);
+	return { ok: true };
 }
 
 async function askUser(surface: Surface, agent: Agent, args: Record<string, any>) {

@@ -269,10 +269,13 @@ iframe {
 }
 
 .prompt .head {
+	white-space: pre-line;
 	color: var(--warn);
 }
 
 .prompt.agent .head {
+	/* An agent's words stay one paragraph, so they can't lay out a question of their own. */
+	white-space: normal;
 	color: #6cb6ff;
 }
 

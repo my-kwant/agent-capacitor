@@ -3,7 +3,8 @@ import type { Gives } from '../capability/define.ts';
 import type { Labels } from '../policy/labels.ts';
 import type { Shape } from '../programs/sandbox/quickjs.ts';
 import { Deadline } from './deadline.ts';
-import type { Gate, RunTarget } from './gate.ts';
+import type { Gate, Invokable, RunTarget } from './gate.ts';
+import type { Invoker } from './invoker.ts';
 import { Run } from './run.ts';
 
 /** Milliseconds. `one`: how long to wait for a value. `many`: how long to keep sampling after a stream's first. */
@@ -20,6 +21,8 @@ export type Ending =
 	| { kind: 'complete' }
 	/** `values` holds what it gave before its time ran out. */
 	| { kind: 'timed-out' }
+	/** Whoever asked for it stopped it. */
+	| { kind: 'stopped' }
 	/** Not rethrown, so the caller decides who may see the error. */
 	| { kind: 'failed'; error: unknown };
 
@@ -38,7 +41,21 @@ export type CollectResult = {
 
 /** Gathers a run's values until it ends, gives `maxValues`, or runs out of time. Never throws. */
 export function collect(gate: Gate, request: CollectRequest): Promise<CollectResult> {
-	const { maxValues = 10, limit = 4000 } = request;
+	return gather(gate.resolve(request.who, request.owner, request.name), request);
+}
+
+export type GatherRequest = {
+	who: Invoker;
+	input?: unknown;
+	maxValues?: number;
+	limit?: Limit;
+	/** Aborting it ends the run. */
+	stop?: AbortSignal;
+};
+
+/** The same, for something already resolved. */
+export function gather(invokable: Invokable, request: GatherRequest): Promise<CollectResult> {
+	const { maxValues = 10, limit = 4000, stop } = request;
 	const limits = typeof limit === 'number' ? { one: limit, many: limit } : limit;
 	const values: unknown[] = [];
 	let shape: Shape | undefined;
@@ -46,19 +63,21 @@ export function collect(gate: Gate, request: CollectRequest): Promise<CollectRes
 	return new Promise((resolve) => {
 		let reading: Subscription | undefined;
 		let ended = false;
+		const onStop = () => end({ kind: 'stopped' });
 		const end = (ending: Ending) => {
 			if (ended) {
 				return;
 			}
 			ended = true;
 			deadline.stop();
+			stop?.removeEventListener('abort', onStop);
 			reading?.unsubscribe();
 			resolve({ values, gives: givesOf(shape, values, ending), read: run.read, ending, schema: shape?.schema, limit: deadline.limitMs });
 		};
 		const deadline = new Deadline(limits.one, () => end({ kind: 'timed-out' }));
 		const run = Run.startedBy(request.who, (waiting) => deadline.pauseWhile(waiting));
 
-		const opened = gate.resolve(request.who, request.owner, request.name).open(request.input, run);
+		const opened = invokable.open(request.input, run);
 		void opened.started.then((startedShape) => {
 			shape = startedShape;
 		});
@@ -86,6 +105,7 @@ export function collect(gate: Gate, request: CollectRequest): Promise<CollectRes
 					return end({ kind: 'complete' });
 			}
 		});
+		stop?.addEventListener('abort', onStop, { once: true });
 		// It may have ended while subscribing, before there was anything to unsubscribe.
 		if (ended) {
 			reading.unsubscribe();

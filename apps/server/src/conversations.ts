@@ -1,5 +1,5 @@
 import { converse, route, type Model } from '@ajit/agents';
-import { grantableGroups, type Agents, type Gate } from '@ajit/core';
+import { grantableGroups, type Agents, type Gate, type Triggers } from '@ajit/core';
 import type { Terminal } from './terminal.ts';
 
 // Who a message goes to, and in what order.
@@ -72,6 +72,7 @@ export class Conversations {
 		private readonly agents: Agents,
 		private readonly terminal: Terminal,
 		private readonly model: Model,
+		private readonly triggers: Triggers,
 	) { }
 
 	private say(text: string) {
@@ -95,7 +96,7 @@ export class Conversations {
 		}
 
 		const done = waitFor(line)
-			.then(() => converse(this.gate, this.terminal, this.model, agent, text))
+			.then(() => converse(this.gate, this.terminal, this.model, agent, text, { triggers: this.triggers }))
 			.catch((err) => {
 				this.say(`${name} failed: ${errorMessage(err)}`);
 			})

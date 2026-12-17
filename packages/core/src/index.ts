@@ -35,5 +35,7 @@ export * from './runs/receiver.ts';
 export { Run } from './runs/run.ts';
 export { withoutLabels, type Signal } from './runs/signal.ts';
 export * from './runs/ui.ts';
+export { Triggers, type AttachRequest, type AttachResult, type AttachedInfo } from './triggers/triggers.ts';
+export type { Keep } from './triggers/turns.ts';
 /** How signals arrive: a sink subscribes. */
 export type { Observable } from 'rxjs';

@@ -1,4 +1,4 @@
-import { CAPS_PREFIX, NO_RECORD, PROGRAM_NAME, USER, collect, grantableGroups, parseCapabilityRef, withoutCapsPrefix, type Action, type Agent, type Agents, type Rule, type Gate } from '@ajit/core';
+import { CAPS_PREFIX, NO_RECORD, PROGRAM_NAME, USER, collect, grantableGroups, parseCapabilityRef, targetLabel, withoutCapsPrefix, type Action, type Agent, type Agents, type Rule, type Gate, type Triggers } from '@ajit/core';
 import { KIND } from '@ajit/agents';
 import type { Conversations } from './conversations.ts';
 import { RESERVED_NAMES, type Terminal } from './terminal.ts';
@@ -32,6 +32,7 @@ Commands start with "/":
                                   a capability's schema, or a program's source
   /run @<agent>/<program> [json]  run a program yourself
   /views, /stop <id>              live views
+  /triggers, /detach <id>         programs agents have attached, which go on without them
   /clear                          clear the screen`;
 
 const RULE_USAGE = 'Usage: /allow, /ask or /deny @<agent> <read|change|send> [sensitive | caps/<group>/<name>]';
@@ -58,6 +59,7 @@ export class Shell {
 		private readonly agents: Agents,
 		private readonly terminal: Terminal,
 		private readonly conversations: Conversations,
+		private readonly triggers: Triggers,
 	) { }
 
 	private say(text: string) {
@@ -133,6 +135,10 @@ export class Shell {
 				return this.listViews();
 			case '/stop':
 				return this.stopView(rest[0] ?? '');
+			case '/triggers':
+				return this.listTriggers();
+			case '/detach':
+				return this.detach(rest[0] ?? '');
 			case '/clear':
 				// Handled by the page.
 				return;
@@ -376,6 +382,30 @@ export class Shell {
 	private listViews() {
 		const rows = [...this.terminal.live.values()].map((view) => `${view.id.padEnd(5)} ${view.who.padEnd(12)} ${view.title}`);
 		return this.say(rows.join('\n') || 'Nothing is running.');
+	}
+
+	private listTriggers() {
+		const rows = this.triggers.list().map((each) => {
+			const counts = [`${each.runs} run${each.runs === 1 ? '' : 's'}`];
+			if (each.running) {
+				counts.push('one going');
+			}
+			if (each.waiting > 0) {
+				counts.push(`${each.waiting} waiting`);
+			}
+			if (each.skipped > 0) {
+				counts.push(`${each.skipped} skipped`);
+			}
+			return `${each.id.padEnd(5)} ${each.agent.padEnd(12)} ${targetLabel(each.trigger)} → ${targetLabel(each.program)}  (${counts.join(', ')})`;
+		});
+		return this.say(rows.join('\n') || 'Nothing is attached.');
+	}
+
+	private detach(id: string) {
+		if (!this.triggers.detach(id)) {
+			return this.say(`/detach: nothing is attached as ${id || '(none given)'}. See: /triggers`);
+		}
+		return this.say(`Detached ${id}.`);
 	}
 
 	private stopView(id: string) {

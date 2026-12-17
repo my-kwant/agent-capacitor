@@ -2,6 +2,7 @@ import type { Observable } from 'rxjs';
 import type { Agent } from '../agents/agents.ts';
 import type { Principal } from '../policy/principal.ts';
 import { Labels } from '../policy/labels.ts';
+import type { Bundle, Kept, Programs } from '../programs/programs.ts';
 import { runInSandbox, type Shape } from '../programs/sandbox/quickjs.ts';
 import { NOTIFY } from '../capability/built-ins.ts';
 import { notifyWith } from '../capability/built-in/notify.ts';
@@ -90,7 +91,18 @@ export class Gate {
 	 * opened, where sinks already handle a failed run.
 	 */
 	resolve(who: Principal, owner: Agent | undefined, name: string): Invokable {
-		const source = this.sourceOf(who, owner, name);
+		return this.labelled(this.sourceOf(who, owner, name));
+	}
+
+	/** The same, for something kept as it was. A program is one of `owner`'s. */
+	resolveKept(who: Principal, owner: Agent, kept: Kept): Invokable {
+		if (kept.kind === 'capability') {
+			return this.resolve(who, owner, kept.name);
+		}
+		return this.labelled(this.programSource(owner, kept.name, kept.shape, async () => kept.bundle));
+	}
+
+	private labelled(source: Resolved): Invokable {
 		return {
 			...(source.shape ? { shape: source.shape } : {}),
 			open: (input, run) => {
@@ -109,7 +121,8 @@ export class Gate {
 			const refused = () => failing(`"${name}" is a program, and no agent's home was given to find it in.`);
 			return { open: () => ({ values: fromRun(refused), started: NEVER_STARTED }) };
 		}
-		return this.programSource(owner, target.name);
+		const { programs } = owner;
+		return this.programSource(owner, target.name, programs.shapeOf(target.name), () => savedBundle(programs, target.name));
 	}
 
 	private capabilitySource(who: Principal, target: string): Resolved {
@@ -123,14 +136,13 @@ export class Gate {
 		return { shape, open: (input, run) => ({ values: open(input, run), started: Promise.resolve(shape) }) };
 	}
 
-	private programSource(owner: Agent, name: string): Resolved {
-		const recorded = owner.programs.shapeOf(name);
+	private programSource(owner: Agent, name: string, known: Shape | undefined, bundle: () => Promise<Bundle>): Resolved {
 		return {
-			...(recorded ? { shape: recorded } : {}),
+			...(known ? { shape: known } : {}),
 			open: (input, run) => {
 				let started!: (shape: Shape) => void;
 				const shape = new Promise<Shape>((resolve) => (started = resolve));
-				const values = fromRun((signal) => this.runProgram(run, owner, name, input, signal, started));
+				const values = fromRun((signal) => this.runProgram(run, owner, name, bundle, input, signal, started));
 				return { values, started: shape };
 			},
 		};
@@ -141,22 +153,15 @@ export class Gate {
 		run: Run,
 		owner: Agent,
 		name: string,
+		load: () => Promise<Bundle>,
 		input: unknown,
 		signal: AbortSignal,
 		started: (shape: Shape) => void,
 	): AsyncGenerator<unknown> {
-		const source = await owner.programs.read(name);
-		if (source === undefined) {
-			throw new Error(`There is no program "${name}". Write it with write_program first.`);
-		}
-		if (owner.programs.isBroken(name)) {
-			throw new Error(`~/${name}.ts has type errors. Fix them with write_program before running it.`);
-		}
-
 		const log = (text: string) => {
 			this.ui.log(run.name, `~/${name}.ts: ${text.slice(0, 500)}`);
 		};
-		const bundle = await owner.programs.bundle(name);
+		const bundle = await load();
 		// What the run started with is judged anyway, and needs no second question to read.
 		if (!run.startedWith.covers(bundle.labels)) {
 			run.add(bundle.labels);
@@ -165,7 +170,14 @@ export class Gate {
 		if (!bundle.ok) {
 			throw new Error(bundle.error);
 		}
-		const open = (target: string, capInput: unknown) => this.openCapability({ run, sender: owner.name, target, input: capInput });
+		const imported = new Set(bundle.capabilities);
+		const open = (target: string, capInput: unknown) => {
+			// What the user was told it can call is what it imports.
+			if (!imported.has(parseCapabilityRef(target).cap)) {
+				throw new Error(`~/${name}.ts doesn't import caps/${target}.`);
+			}
+			return this.openCapability({ run, sender: owner.name, target, input: capInput });
+		};
 		const host = { open, log, started };
 		yield* runInSandbox(bundle.script, input, host, signal);
 	}
@@ -223,6 +235,18 @@ export class Gate {
 			report: (error) => this.ui.log(who.name, `caps/${target} failed: ${error instanceof Error ? error.message : String(error)}`),
 		};
 	}
+}
+
+/** A program as it is saved now. */
+async function savedBundle(programs: Programs, name: string): Promise<Bundle> {
+	const source = await programs.read(name);
+	if (source === undefined) {
+		throw new Error(`There is no program "${name}". Write it with write_program first.`);
+	}
+	if (programs.isBroken(name)) {
+		throw new Error(`~/${name}.ts has type errors. Fix them with write_program before running it.`);
+	}
+	return programs.bundle(name);
 }
 
 /** The schemas of a capability, or of one projection of it. */

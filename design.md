@@ -619,7 +619,7 @@ Each can be measured with the authoring eval: a task that asks for the same
 view twice (the second should write nothing), memory tasks across episodes,
 a dry run whose recorded list is checked.
 
-## Triggers (agreed 2026-12-16, not built)
+## Triggers (agreed 2026-12-16, attaching built that day)
 
 Something happens, and a program runs. No model is involved, so it can stay on
 for as long as you like.
@@ -754,8 +754,19 @@ Asked for a notification (a program, a repeat alert, a view's button), it got 9 
 | One run, plain program | about 3 ms |
 | One run, program that imports zod | about 46 ms, 14 of it bundling, which a kept bundle avoids |
 
-Coinbase sent about 21 prices a second. A plain program keeps up with that; one with
-zod would take most of the server's time. Filter a busy stream in the trigger.
+A program that calls a capability loads zod too, which takes about 30 ms even from a kept
+bundle. At one run every 20 ms the server spent all its time on it, and saving a program
+took 4 s in place of 0.2 s. So each run is followed by a 250 ms rest. Loading zod only
+where a schema is used would make the runs themselves cheaper.
+
+Coinbase sent about 21 prices a second. Filter a busy stream in the trigger.
+
+Attaching, tried with the local model, three times each:
+
+| Asked for | Result |
+|---|---|
+| NAS over 40 °C, a quote every 10 minutes, every AAPL trade, a reminder in 20 minutes | 12 of 12 attached. The trades all used `keep: 'all'`, and the quote was always read in the program, not in the interval |
+| A question, a live view, one notification | 0 of 9 attached anything |
 
 ### What it needs
 
@@ -768,7 +779,7 @@ zod would take most of the server's time. Filter a busy stream in the trigger.
 ### Build order
 
 1. `notify`, called by an agent, a program or a view. **Done.**
-2. Attaching and detaching, with the prompt, and one run at a time.
+2. Attaching and detaching, with the prompt, and one run at a time. **Done**, see [triggers](packages/core/src/triggers/README.md).
 3. Pausing a call, with its question in the notifications column.
 4. `daily`, and streams to try it on. These answered without a key on 2026-12-16: Coinbase prices (push), USGS earthquakes (poll), Hacker News top stories (push, outside text).
 5. The other limits, then keeping attachments across restarts.

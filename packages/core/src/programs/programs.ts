@@ -2,8 +2,10 @@ import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Gives } from '../capability/define.ts';
 import type { CatalogueEntry } from '../capability/catalogue.ts';
+import { parseTarget } from '../capability/target.ts';
 import { Labels } from '../policy/labels.ts';
-import { bundleProgram } from './bundle.ts';
+import { bundleProgram, type Script } from './bundle.ts';
+import { checkFit } from './fit-check.ts';
 import { importsRefused } from './imports.ts';
 import { kindFromTypes } from './kind.ts';
 import { declaredSchemas, type Shape } from './sandbox/quickjs.ts';
@@ -16,10 +18,10 @@ export type ProgramRecord =
 	| { state: 'broken' }
 	| { state: 'checked'; gives?: Gives; schema?: string };
 
-type Kept<Value> = { get(key: string): Value | undefined; set(key: string, value: Value): void };
+type Table<Value> = { get(key: string): Value | undefined; set(key: string, value: Value): void };
 
 /** Both keyed "<agent>/<name>". `authored`: what each program's agent held when it wrote it. */
-type ProgramTables = { readonly programs: Kept<ProgramRecord>; readonly authored: Kept<Labels> };
+type ProgramTables = { readonly programs: Table<ProgramRecord>; readonly authored: Table<Labels> };
 
 /** What writes the programs: the owner's conversation. */
 export type Author = {
@@ -32,7 +34,12 @@ export type Author = {
  * A program ready to run, or why it doesn't build. `labels`: its own and that of the
  * programs it imports. `error` can quote them, so it has the same.
  */
-export type Bundle = { labels: Labels } & ({ ok: true; script: string } | { ok: false; error: string });
+export type Bundle = { labels: Labels } & (({ ok: true } & Script) | { ok: false; error: string });
+
+/** Something to run later as it is now, whatever is saved meanwhile. A capability has only one version. */
+export type Kept =
+	| { kind: 'capability'; name: string }
+	| { kind: 'program'; name: string; bundle: Bundle & { ok: true }; shape: Shape | undefined };
 
 /** Excludes the working files a check leaves in the home, such as x.kind.ts. */
 const PROGRAM_FILE = /^[a-z][a-z0-9-]*\.ts$/;
@@ -148,6 +155,25 @@ export class Programs {
 		const { result, programs } = await checkView(await openWorkspace(this.dirs, this.owner), target, source, imports);
 		const buildable = await this.buildOn(programs);
 		return buildable.ok ? result : buildable;
+	}
+
+	/** Whether `program` can take what `trigger` gives. */
+	async checkFit(trigger: string, program: string): Promise<CheckResult> {
+		const { result, programs } = await checkFit(await openWorkspace(this.dirs, this.owner), trigger, program);
+		const buildable = await this.buildOn(programs);
+		return buildable.ok ? result : buildable;
+	}
+
+	/** `target`, a program or "caps/…", as it is now. */
+	async keep(target: string): Promise<{ ok: true; kept: Kept } | { ok: false }> {
+		if (parseTarget(target).kind === 'capability') {
+			return { ok: true, kept: { kind: 'capability', name: target } };
+		}
+		const bundle = await this.bundle(target);
+		if (!bundle.ok) {
+			return { ok: false };
+		}
+		return { ok: true, kept: { kind: 'program', name: target, bundle, shape: this.shapeOf(target) } };
 	}
 
 	async bundle(name: string): Promise<Bundle> {

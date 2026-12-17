@@ -53,7 +53,7 @@ remembers nothing has nothing to give away or be steered by.
 | A capability that changes something | the agent's change rule; holding outside text, asks at least | the same |
 | An agent's conversation, and so its model | the agent's read rule | the conversation holds the labels |
 | A saved program or a view | always allowed | it keeps the labels |
-| A trigger (not built yet) | attaching a program asks, every time | it keeps the labels |
+| A trigger | attaching a program asks, every time | it keeps the labels |
 
 A capability can be both outside and a change. Then both rules apply.
 
@@ -66,7 +66,7 @@ A starter begins a run, and the run starts out holding what its starter holds.
 | You | you use `/run` | nothing |
 | An agent | it decides to | what its conversation holds now |
 | A view | it opens, or something in it calls, such as a button | what its agent held when writing it, plus what it has been shown |
-| A trigger (not built yet) | its program gives a value | what its agent held when attaching, plus what the trigger had read by then |
+| A trigger | its program gives a value | what its agent held when attaching, plus what the trigger had read by then |
 
 An agent, a view and a trigger are destinations too: they are given something, and start
 runs later. A view and a trigger do it without the agent deciding again, so what they hold
@@ -112,7 +112,7 @@ while a view is open, and the view can read it and send it out without asking.
 
 ## The proposed shape
 
-Agreed in outline 2026-12-16. Built, except triggers, grants and messages between agents. The aim is that a new kind of invoker or
+Agreed in outline 2026-12-16. Built, except grants, messages between agents, and waiting questions in the notifications column. The aim is that a new kind of invoker or
 receiver is one new type, and can't be added without saying what it holds and what it accepts.
 
 ```ts
@@ -218,7 +218,7 @@ Behaviour stays the same through step 3. The scenarios must pass unchanged after
 1. **Done 2026-12-16.** `Labels` per source, in `policy/labels.ts`. Private data still makes everything mixed with it count as private.
 2. **Done 2026-12-16.** `Signal` and `Receiver`, in [runs](../runs/README.md#handing-over). A receiver has a list of checks, not one `accepts`, since a call that both sends and changes asks two questions. A run stopped by a time limit sends no last signal, so its labels come from the run. Nothing acts on a signal's own labels until triggers: today's sinks either accept anything or judge a run whole.
 3. **Done 2026-12-16.** `Invoker`, in `runs/invoker.ts`. An agent is a `Principal` and holds nothing; its conversation, its views and their runs are invokers. A directory is still `reaches`, by group: granting one capability at a time can come with grants.
-4. Triggers, the first new kind. If one needs a special case in the runtime, the shape is wrong.
+4. **Done 2026-12-16, without the column.** Triggers, the first new kind, in [triggers](../triggers/README.md). The runtime needed no special case: a trigger is one more `Invoker`, attaching is one more `Receiver`, and the labels on a signal start each run. A call that has to ask waits, but its question is an ordinary prompt.
 5. Declassifiers written by agents, then messages between agents.
 
 The prompts, the commands and the capability files stay as they are through step 3.

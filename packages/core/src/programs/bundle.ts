@@ -1,5 +1,6 @@
+import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { dirname, join, sep } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import * as esbuild from 'esbuild';
 import type { CatalogueEntry, Schemas } from '../capability/catalogue.ts';
 import type { Gives } from '../capability/define.ts';
@@ -12,14 +13,19 @@ const require = createRequire(import.meta.url);
 /** The node_modules that holds zod and rxjs. */
 const MODULES = dirname(dirname(require.resolve('zod/package.json')));
 
+/** A script for the sandbox. `capabilities`: every one it imports. `sources`: each program in it as it was built, by name. */
+export type Script = { script: string; capabilities: string[]; sources: Record<string, string> };
+
 /** `programs`: every program in the home it read, imports included. `error` can quote any of them. */
-export type Built = { programs: string[] } & ({ ok: true; script: string } | { ok: false; error: string });
+export type Built = { programs: string[] } & (({ ok: true } & Script) | { ok: false; error: string });
 
 /** Bundles a saved program with the sandbox runtime into one script for QuickJS. Throws only if esbuild itself fails. */
 export async function bundleProgram(home: string, name: string, caps: ReadonlyMap<string, CatalogueEntry>): Promise<Built> {
 	const entry = join(home, `${name}.ts`);
 	const rule: ImportRule = { kind: 'program', home };
 	const filesRead = [entry];
+	const capabilities = new Set<string>();
+	const sources: Record<string, string> = {};
 
 	const plugin: esbuild.Plugin = {
 		name: 'a-jit',
@@ -35,16 +41,23 @@ export async function bundleProgram(home: string, name: string, caps: ReadonlyMa
 
 			build.onLoad({ filter: /.*/, namespace: 'cap' }, (args) => {
 				const capName = args.path;
+				capabilities.add(capName);
 				const cap = caps.get(capName);
 				// An unknown or ungranted capability still loads; the host refuses it when the program calls it.
 				const contents = capModule(capName, cap?.schemas ?? {}, cap?.gives ?? 'one', cap?.projections ?? {});
 				return { contents, resolveDir: HERE, loader: 'js' };
 			});
 
-			build.onLoad({ filter: /.*/, namespace: 'file' }, (args) => {
+			build.onLoad({ filter: /.*/, namespace: 'file' }, async (args) => {
 				filesRead.push(args.path);
-				// esbuild loads it as usual.
-				return undefined;
+				if (dirname(args.path) !== home) {
+					// esbuild loads it as usual.
+					return undefined;
+				}
+				// Read here, so the source shown to the user is the one that was built.
+				const contents = await readFile(args.path, 'utf8');
+				sources[basename(args.path, '.ts')] = contents;
+				return { contents, loader: 'ts' };
 			});
 
 			// Without this, a relative path could bundle any file on disk, with no policy check and no labels.
@@ -81,7 +94,7 @@ export async function bundleProgram(home: string, name: string, caps: ReadonlyMa
 	};
 	try {
 		const result = await esbuild.build({ ...options, write: false });
-		return { ok: true, script: result.outputFiles[0]!.text, programs: programsAmong(filesRead, home) };
+		return { ok: true, script: result.outputFiles[0]!.text, capabilities: [...capabilities].sort(), sources, programs: programsAmong(filesRead, home) };
 	} catch (error) {
 		// esbuild's message for a refused import is the rule's own.
 		const messages = (error as { errors?: { text: string }[] }).errors ?? [];

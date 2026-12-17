@@ -10,7 +10,7 @@ import { DEFAULT_VIEWS, viewModules, type ViewSetup } from './views.ts';
  */
 export type Listing = 'full' | 'slim';
 
-export async function systemPrompt(agent: Agent, listingStyle: Listing = 'full', views: ViewSetup = DEFAULT_VIEWS): Promise<string> {
+export async function systemPrompt(agent: Agent, listingStyle: Listing = 'full', views: ViewSetup = DEFAULT_VIEWS, triggers: 'offered' | 'absent' = 'absent'): Promise<string> {
 	const caps = agent.capabilities();
 	const ruleOf: RuleOf = (subjectName, action) => agent.ruleFor(subjectName, action);
 	const entries = caps.map((cap) => describeCapability(cap, listingStyle, ruleOf));
@@ -18,7 +18,7 @@ export async function systemPrompt(agent: Agent, listingStyle: Listing = 'full',
 		entries.unshift('(no groups yet: ask root to add some)');
 	}
 	const listing = entries.join('\n\n');
-	return `${INSTRUCTIONS(agent.name, views)}
+	return `${INSTRUCTIONS(agent.name, views)}${triggers === 'offered' ? TRIGGERS : ''}
 
 ## Your capabilities
 ${listing}
@@ -221,6 +221,22 @@ export default () => from(hostTelemetry()).pipe(map((t) => ({ load: t.cpu.loadPe
 You can import capabilities, "zod", "rxjs", files in your own home, and \`sleep\` from "a-jit". The sandbox is plain JavaScript (QuickJS): \`Date\`, \`Math\`, \`JSON\` and \`console.log\` work (logs show on the user's screen, not to you), and RxJS's time operators (\`interval\`, \`timer\`, \`debounceTime\`) work; there is no network, \`fetch\` or \`Intl\`. Return the Observable: never subscribe in a program, the runtime does.
 
 `;
+
+/** How to keep something going. Both checks in one loop would ask from the second pass on. */
+const TRIGGERS = `
+
+## Triggers
+To do something later, repeatedly, or when something happens, write two programs and attach them with the attach tool. The trigger says when: it returns an Observable, and each value it gives starts a fresh run of the other program, with the value as its input if it takes one.
+\`\`\`ts
+// nas-got-hot: gives a value each time it becomes true, not while it stays true
+import { distinctUntilChanged, filter, from, map } from 'rxjs';
+import nasTelemetry from 'caps/nas/telemetry';
+
+export default () => from(nasTelemetry()).pipe(map(({ tempC }) => tempC > 40), distinctUntilChanged(), filter(Boolean));
+\`\`\`
+- On a clock, the trigger is \`interval(300_000)\` or \`timer(new Date(…), period)\`, and the other program does the checking. Don't call capabilities from inside an interval.
+- A run remembers nothing from the one before. Comparing with earlier values belongs in the trigger, with \`distinctUntilChanged\`, \`pairwise\` or \`scan\`.
+- Only attach when the user wants something to keep going. To watch something on screen, use show_view.`;
 
 /** What a view that may call capabilities is told: a button, and a value bound to a control. */
 const VIEW_CALLS = `A view can also call your capabilities itself, for buttons and controls. Import one as "caps/<group>/<name>", as in a program, and call it from a handler: it returns a promise. A call that changes something asks the user first, so the promise can take a while, and it rejects if they say no. Never ask for confirmation yourself: confirm(), alert() and prompt() do nothing in a view.
