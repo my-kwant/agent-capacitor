@@ -6,7 +6,7 @@ import { outsideFiles } from '../src/programs/imports.ts';
 import { errorsThatCount, typecheck } from '../src/programs/typecheck.ts';
 import { openWorkspace, writeTsconfig } from '../src/programs/workspace.ts';
 import { after, before, beforeEach, describe, test } from 'node:test';
-import { Agents, HEADLESS, Run, USER, Gate, Taint, loadCaps, type Agent, type Approval, type CatalogueEntry, type CollectResult, collect, deliver, mayRead, readable, readableInstead } from '../src/index.ts';
+import { Agents, HEADLESS, Run, USER, Gate, NOTIFY, Taint, loadCaps, type Agent, type Approval, type CatalogueEntry, type CollectResult, collect, deliver, mayRead, readable, readableInstead } from '../src/index.ts';
 
 /** The error a run failed with, or undefined if it didn't fail. */
 function failureOf(run: CollectResult): unknown {
@@ -48,6 +48,7 @@ beforeEach(() => {
 		show: () => { },
 		say: () => { },
 		log: () => { },
+		notify: () => { },
 	});
 	agents = new Agents(caps, DIRS);
 	agent = agents.create('tester', ['secret', 'act', 'slow', 'out', 'live']);
@@ -167,7 +168,7 @@ describe('decide', () => {
 	test('an agent answers for itself: what it reaches, and its rule for anything else', () => {
 		const narrow = agents.create('narrow', ['act']);
 		assert.ok(narrow.capabilities().length > 0);
-		assert.ok(narrow.capabilities().every((cap) => cap.group === 'act'));
+		assert.ok(narrow.capabilities().every((cap) => cap.group === 'act' || cap.name === NOTIFY), 'its groups, and what every agent has');
 		assert.equal(narrow.ruleFor('no/such', 'read'), 'deny');
 		assert.equal(readable(narrow, Taint.none), true, 'a run that read nothing is readable');
 	});

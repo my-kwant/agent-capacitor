@@ -2,7 +2,9 @@
 
 export * from './capability/define.ts';
 export * from './capability/target.ts';
-export { loadCaps, type CatalogueEntry, type Schemas } from './capability/catalogue.ts';
+export { NOTIFY } from './capability/built-ins.ts';
+export type { Notification } from './capability/built-in/notify.ts';
+export { grantableGroups, isBuiltIn, loadCaps, type CatalogueEntry, type Schemas } from './capability/catalogue.ts';
 export { invoke } from './capability/invoke.ts';
 export { zodSource } from './capability/zod-source.ts';
 

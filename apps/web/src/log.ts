@@ -1,9 +1,11 @@
 import type { PageEvent } from '@ajit/protocol';
 
 // What the page shows, as data: the server's events fold into a list of log
-// entries plus who is busy. No DOM here, so it is tested without a browser.
+// entries, the notifications beside it, and who is busy. No DOM here, so it is tested without a browser.
 
 export type PromptEvent = Extract<PageEvent, { kind: 'prompt' }>;
+
+export type NotificationEvent = Extract<PageEvent, { kind: 'notification' }>;
 
 export type ViewState = { kind: 'open' } | { kind: 'done' } | { kind: 'error'; error: string | undefined };
 
@@ -15,12 +17,18 @@ export type Entry =
 	/** `answer` is set once the prompt is settled. */
 	| { kind: 'prompt'; key: number; prompt: PromptEvent; answer: string | undefined };
 
-export type Page = { entries: readonly Entry[]; busy: readonly string[]; nextKey: number };
+export type Page = {
+	entries: readonly Entry[];
+	/** Newest first. */
+	notifications: readonly NotificationEvent[];
+	busy: readonly string[];
+	nextKey: number;
+};
 
 /** An event from the server, or `clear`, which empties the log on this page only. */
 export type PageAction = PageEvent | { kind: 'clear' };
 
-export const emptyPage: Page = { entries: [], busy: [], nextKey: 0 };
+export const emptyPage: Page = { entries: [], notifications: [], busy: [], nextKey: 0 };
 
 export function applyEvent(page: Page, action: PageAction): Page {
 	switch (action.kind) {
@@ -62,6 +70,10 @@ export function applyEvent(page: Page, action: PageAction): Page {
 			return update(page, (entry) =>
 				entry.kind === 'prompt' && entry.prompt.id === action.id ? { ...entry, answer: action.answer } : entry,
 			);
+		case 'notification':
+			return { ...page, notifications: [action, ...without(page.notifications, [action.id])] };
+		case 'notifications-gone':
+			return { ...page, notifications: without(page.notifications, action.ids) };
 	}
 }
 
@@ -85,6 +97,10 @@ export function queuePlace(page: Page, promptId: string): QueuePlace {
 		return { kind: 'alone' };
 	}
 	return index === 0 ? { kind: 'answering', waiting: open.length - 1 } : { kind: 'waiting', place: index };
+}
+
+function without(notifications: readonly NotificationEvent[], ids: readonly string[]): NotificationEvent[] {
+	return notifications.filter((notification) => !ids.includes(notification.id));
 }
 
 function append(page: Page, entry: Entry): Page {

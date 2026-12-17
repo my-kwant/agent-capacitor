@@ -1,7 +1,8 @@
 # The movement model
 
-Status: **proposed**, 2026-12-15. The tables say what the code does today, with both
-leaks this page found now fixed. "What would change" isn't built. Edit anything that doesn't match how you think about it.
+Status, 2026-12-16: everything up to "Every movement today" says what the code does, with
+both leaks this page found now fixed. "The proposed shape" isn't built. Edit anything that
+doesn't match how you think about it.
 
 ## The idea
 
@@ -11,7 +12,9 @@ leaks this page found now fixed. "What would change" isn't built. Edit anything 
 [Policy](README.md) picks the rule, the gate enforces it, and the sandbox makes sure a
 program can't move data any other way.
 
-- **Holder**: whatever has the data: a run, an agent's conversation, a saved program or a view. You are one too, and what you type has no labels.
+- **Holder**: whatever has the data: a run, an agent's conversation, a saved program, a view or a trigger. You are one too, and what you type has no labels.
+- **Destination**: where data goes. Most become holders; see [Destinations](#destinations).
+- **Starter**: what begins a run; see [Starters](#starters).
 - **Labels**: `sensitive` (private) and `untrusted` (outside text), with the sources they came from.
 
 ## Four laws
@@ -45,13 +48,33 @@ remembers nothing has nothing to give away or be steered by.
 
 | Destination | Rule | Afterward |
 |---|---|---|
-| Your screen | always allowed | |
+| Your screen, notifications included | always allowed | |
 | A capability outside your network | holding private data, asks at least | what comes back has that capability's labels |
 | A capability that changes something | the agent's change rule; holding outside text, asks at least | the same |
 | An agent's conversation, and so its model | the agent's read rule | the conversation holds the labels |
 | A saved program or a view | always allowed | it keeps the labels |
+| A trigger (not built yet) | attaching a program asks, every time | it keeps the labels |
 
 A capability can be both outside and a change. Then both rules apply.
+
+## Starters
+
+A starter begins a run, and the run starts out holding what its starter holds.
+
+| Starter | Begins a run when | Holds |
+|---|---|---|
+| You | you use `/run` | nothing |
+| An agent | it decides to | what its conversation holds now |
+| A view | it opens, or something in it calls, such as a button | what its agent held when writing it, plus what it has been shown |
+| A trigger (not built yet) | an event arrives | what its agent held when attaching the program, plus what the stream holds |
+
+An agent, a view and a trigger are destinations too: they are given something, and start
+runs later. A view and a trigger do it without the agent deciding again, so what they hold
+is fixed when they are made. A trigger is a view with no screen, and the event is the click.
+Both still act as their agent, under its rules as they are now.
+
+**The test for anything new:** if it can be given something now and start a run, or be
+run, later, it keeps the labels it was given.
 
 ## Every movement today
 
@@ -60,6 +83,7 @@ A capability can be both outside and a change. Then both rules apply.
 | a capability | the run that called it | `Taint.ofRead`, `Run.add` | yes |
 | a run | a capability | checked in `Gate.admit` | yes, but see **stored data** |
 | a run | your screen | nothing to carry | yes |
+| a run | a notification | nothing to carry; the sender is told nothing, not even whether it was shown | yes |
 | a run | the conversation | `Conversation.receive`, in `deliver` and `mayRead` | yes |
 | the conversation | a run it starts | `Run.startedWith` | yes, since leak 1 was fixed |
 | the conversation | a program it writes | `Programs.save` | yes |
@@ -86,30 +110,122 @@ Each has a scenario that fails on the old code.
 back with only the labels its developer chose. An agent can save something private there
 while a view is open, and the view can read it and send it out without asking.
 
-## What would change
+## The proposed shape
 
-| Today | After |
-|---|---|
-| A result is handed over in one step and its labels in another, in six places | A value and its labels go into a conversation together, through one function |
-| A new kind of destination works whether or not it has a rule | It doesn't compile until it names one |
+Agreed in outline 2026-12-16. Not built. The aim is that a new kind of invoker or
+receiver is one new type, and can't be added without saying what it holds and what it accepts.
 
-A run already keeps what it started with apart from what it read since. Otherwise you
-would be asked again about data the agent already has.
+```ts
+type Source = string; // "mail/search", "mail/search#count", or "agent/<name>"
+type Labels = ReadonlyMap<Source, { sensitive: boolean; untrusted: boolean }>;
 
-The rules, the prompts, the commands and the capability files stay as they are.
+type Signal<O> =
+	| { kind: 'value'; value: O; labels: Labels }
+	| { kind: 'done'; labels: Labels }
+	| { kind: 'failed'; error: unknown; labels: Labels };
+
+interface Invokable<I, O> {
+	/** Unknown until it starts, for a program whose types don't say. */
+	gives: 'none' | 'one' | 'many' | undefined;
+	open(input: I, by: Invoker): AsyncIterable<Signal<O>>;
+}
+
+interface Invoker {
+	/** The agent it acts as, or the user. */
+	agent: string;
+	directory: ReadonlyMap<string, Invokable<any, unknown>>;
+	/** Copied into a run when it starts. */
+	holds: Labels;
+	rules: Rules;
+	escalate(question: Question): Promise<'once' | 'always' | 'no'>;
+}
+
+interface Receiver {
+	accepts(labels: Labels, by: Invoker): 'allow' | 'ask' | 'deny';
+	receive(signal: Signal<unknown> | { kind: 'withheld' }): void;
+}
+```
+
+Capabilities, programs and projections are invokables. A developer still writes a plain
+`run` function, and the runtime adds the labels. `done` and `failed` carry them too,
+since how a run ends can tell a secret.
+
+| | Invokes | Receives | `accepts` | `escalate` |
+|---|---|---|---|---|
+| You | yes | yes | anything | asks you |
+| A conversation | yes | yes | its agent's read rule | asks you, may offer "always" |
+| A program's run | yes | yes | anything, and keeps the labels | passes it to whoever started the run |
+| A view | yes | yes | anything, and keeps the labels | asks you, never "always" |
+| A trigger | yes | yes | attaching asks, then it keeps the labels | "no": nobody may be there |
+| A capability's input | no | yes | its invoker's send and change rules, from `external` and `effect` | |
+
+An **agent** is the name, directory and rules that its conversations, views and triggers
+share. It holds no labels itself: `/fresh` is a new conversation.
+
+### What must stay true
+
+1. **Every hand-over goes through one function**, which gives the receiver a value and its labels together.
+2. **A source is kept even when it has no labels.** A rule can deny one that is neither private nor outside text.
+3. **A conversation gets a run whole.** It is judged once, when the run ends, and a withheld run looks the same however it ended. Judging a stream value by value would tell the agent when a value it may not read arrived.
+4. **The runtime writes every question.** An invoker chooses who is asked, never the words.
+5. **Only you widen what an agent can do.** No invokable changes a directory, a rule or a grant.
+6. **What one agent tells another counts as outside text**, from `agent/<name>`, on top of the labels it carries. Otherwise an agent that can't restart the NAS could ask one that may do so unasked.
+
+### Taking a label off
+
+A developer's projection may declassify. An agent's can't: it is an ordinary program, and
+its output keeps every label. Clearing one takes a grant from you:
+
+```ts
+type Declassification = {
+	for: string;         // the one agent
+	source: Source;      // the one source it clears
+	program: string;     // a hash of this version and all it imports
+};
+```
+
+- It clears `sensitive` only. Outside text stays outside text.
+- The program only transforms that source's output. It calls nothing, and only you see its errors.
+- What its author held when writing it stays on.
+- The prompt shows the output's schema and a real result, and says the agent chooses the input (finding 3).
+- "Let this one value through" comes first; the standing grant second.
+
+### Order of work
+
+Behaviour stays the same through step 3. The scenarios must pass unchanged after each.
+
+1. `Labels` per source, and `Signal`, in place of `Taint` and bare values. Private data still makes everything mixed with it count as private.
+2. `Receiver`: one hand-over function, and a capability's send and change rules behind `accepts`.
+3. `Invoker`: `Principal` gains `escalate`, and the conversation takes over from the agent as the one that holds labels.
+4. Triggers, the first new kind. If one needs a special case in the runtime, the shape is wrong.
+5. Declassifiers written by agents, then messages between agents.
+
+The prompts, the commands and the capability files stay as they are through step 3.
 
 ## Trying it on what comes next
 
-- **Camera**: a capability, to a run, to your screen. The agent's conversation isn't on the path, so it gets no picture.
-- **Triggers**: one that notifies you is a run moving to your screen. One that wakes an agent is a run moving to a conversation. Neither needs a new rule.
+| | Invoker | Receiver | New rule needed |
+|---|---|---|---|
+| Camera | you, or a view | your screen | none; the agent gets no picture |
+| A trigger that notifies | the trigger | your screen | attaching asks |
+| A trigger that wakes an agent | the trigger | a conversation | its read rule, and a budget of turns |
+| One agent asking another | a conversation | another conversation | the message counts as outside text |
+| Stored data | | a capability that also holds labels | not decided, see below |
 
-If a feature doesn't fit a row in "Destinations", stop and decide its rule first.
+If a feature doesn't fit, stop and decide its rule first.
 
 ## To decide
 
-1. **What should `/fresh` do to a view that is still open?** Decided 2026-12-15: it stays open and keeps its labels.
-2. **Should stored data be a destination with its own rule?** Suggested: not yet. Leave it to the capability's developer until there is a real one to design against, since asking every time would prompt a lot. If it is, the label belongs on the stored data, not on whatever reads it.
-3. **May a fresh conversation learn small facts about an older program?** Today it can learn that one exists, has type errors, and some of the capabilities it imports. Suggested: accept it, and say so here.
+1. **What may run with nobody there?** A trigger can't send private data or make a change after outside text, since both ask and nobody answers. A system that runs itself will need some of that. Suggested: a grant made ahead, with the shape of a declassification: one agent, one program version, one destination. Until then such a call is refused and you are notified.
+2. **May a trigger start work that starts more work?** Agents waking agents can loop. Suggested: a run keeps the chain of what started it, with one budget for the whole chain.
+3. **Should a declassification fix the input too?** Suggested: yes by default. It closes finding 3 for code you didn't write.
+4. **Should stored data keep its labels?** Suggested: not yet, until there is a real case to design against. If so, the label belongs on the stored data, not on whatever reads it.
+5. **May a fresh conversation learn small facts about an older program?** Today it can learn that one exists, has type errors, and some of the capabilities it imports. Suggested: accept it, and say so here.
 
-Suggested order: the two leaks first (done), then the larger change, then fold this page
-into the [README](README.md).
+Decided:
+
+- 2026-12-15: after `/fresh`, a view that is still open stays open and keeps its labels.
+- 2026-12-16: a program runs with its invoker's reach, not its author's. More than that takes a grant from you.
+- 2026-12-16: a grant covers one agent, not the program wherever it is used.
+
+When step 3 is done, fold this page into the [README](README.md).

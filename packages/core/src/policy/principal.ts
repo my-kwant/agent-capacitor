@@ -6,6 +6,8 @@ import { Taint } from './taint.ts';
 export interface Principal {
 	/** How it is named to the user. */
 	readonly name: string;
+	/** Who its notifications are from: the agent, for one of its views too. */
+	readonly sender: string;
 	reaches(cap: CatalogueEntry): boolean;
 	ruleFor(subjectName: string, action: Action): Rule;
 	/** What it holds now. A run it starts keeps this. */
@@ -17,6 +19,7 @@ export interface Principal {
 /** The user: reaches and reads everything, but still confirms a change, since a command can be mistyped. */
 export const USER: Principal = {
 	name: 'root',
+	sender: 'root',
 	reaches: () => true,
 	ruleFor: (_subjectName, action) => (action === 'read' ? 'allow' : 'ask'),
 	taint: Taint.none,

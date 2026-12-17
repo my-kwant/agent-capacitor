@@ -18,6 +18,7 @@ user, starts the run, and hands over the result.
 | `read.ts` | Whether an agent may read an output, asking if needed |
 | `instead.ts` | What an agent could read instead, when a run is withheld |
 | `deadline.ts` | A time limit that pauses while the user is asked |
+| `notifier.ts` | Passes notifications to the user, up to a limit |
 | `ui.ts` | `GateUi`: how all of this reaches the user |
 
 ## Words
@@ -57,8 +58,18 @@ A run waits `one` for its first value. A run that gives many is then sampled for
 `many` more. A stream reduced to one value (take 5, then average) gives it late, so
 it is waited for like any single value.
 
+## Notifications
+
+`caps/a-jit/notify` goes to the user, who may read anything, so it never asks. It adds
+nothing to the run, which has read nothing more.
+
+- **It names the agent.** A view's are from its agent, and a program's from the agent that wrote it, even when the user runs it.
+- **20 a minute for each agent.** The rest aren't shown, and the user is told once.
+- **The sender isn't told.** An agent's programs share its limit, so one could use it up to signal a secret to another.
+
 ## Known gaps
 
+- A notification over the limit is lost, even one that would have updated an older one.
 - Withheld runs can still differ in timing: how long one takes, and whether the user was asked.
 
 Open issues across the project are in [ARCHITECTURE.md](../../../../ARCHITECTURE.md#open-issues).

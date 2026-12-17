@@ -1,5 +1,5 @@
 import { converse, route, type Model } from '@ajit/agents';
-import type { Agents, Gate } from '@ajit/core';
+import { grantableGroups, type Agents, type Gate } from '@ajit/core';
 import type { Terminal } from './terminal.ts';
 
 // Who a message goes to, and in what order.
@@ -159,8 +159,7 @@ export class Conversations {
 			return this.say(`Routing failed: ${errorMessage(err)}. Address an agent with @<name>.`);
 		}
 		if ('none' in picked) {
-			const groups = [...new Set([...gate.caps.values()].map((cap) => cap.group))];
-			return this.say(`No agent fits this (${picked.reason}). Agents: ${agents.names().join(', ')}. Groups you could give one: ${groups.join(', ')}.`);
+			return this.say(`No agent fits this (${picked.reason}). Agents: ${agents.names().join(', ')}. Groups you could give one: ${grantableGroups(gate.caps).join(', ')}.`);
 		}
 		this.say(`→ ${picked.agent}`);
 		this.send(picked.agent, text);

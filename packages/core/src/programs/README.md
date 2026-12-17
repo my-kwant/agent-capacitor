@@ -9,7 +9,7 @@ the gate in [runs](../runs/README.md).
 | File | Job |
 |---|---|
 | `programs.ts` | `Programs`: one agent's programs. Saves them and records what each save found |
-| `workspace.ts` | The agent's home: its tsconfig, and stubs for the groups it was given |
+| `workspace.ts` | The agent's home: its tsconfig, and stubs for the groups it was given and the built-ins |
 | `imports.ts` | What a program or view may import |
 | `typecheck.ts` | Runs `tsc`, and keeps the errors the agent can act on |
 | `hints.ts` | Plain-words fixes for errors models often make |

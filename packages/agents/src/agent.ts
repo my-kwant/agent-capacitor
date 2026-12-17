@@ -261,6 +261,7 @@ function viewPrincipal(agent: Agent, title: string): Principal {
 	const shortTitle = title.replace(/\s+/g, ' ').trim().slice(0, 40);
 	return {
 		name: `${agent.name}'s view "${shortTitle}"`,
+		sender: agent.name,
 		reaches: (cap) => agent.reaches(cap),
 		ruleFor: (subjectName, action) => agent.ruleFor(subjectName, action),
 		taint: agent.taint,

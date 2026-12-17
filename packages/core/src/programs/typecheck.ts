@@ -3,9 +3,10 @@ import { realpath } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
+import { BUILT_IN_GROUP, BUILT_INS } from '../capability/built-ins.ts';
 import { withHints } from './hints.ts';
 import { outsideFiles, programsAmong } from './imports.ts';
-import { DEFINE, type Workspace } from './workspace.ts';
+import { BUILT_IN_FOLDER, DEFINE, type Workspace } from './workspace.ts';
 
 const require = createRequire(import.meta.url);
 export const TSC = join(dirname(require.resolve('typescript/package.json')), 'bin', 'tsc');
@@ -39,7 +40,7 @@ export async function typecheck({ home, caps, groups }: Workspace, name: string,
 	const listed = lines.filter((line) => line.startsWith('/'));
 	const programs = programsAmong(listed, home);
 	const capsFolder = await realpath(caps);
-	const readable = { home, groups, caps: capsFolder, files: [await realpath(DEFINE)] };
+	const readable = { home, groups: [...groups, BUILT_IN_GROUP], caps: capsFolder, files: [await realpath(DEFINE), ...(await builtInFiles())] };
 	if (outsideFiles(listed, readable).length > 0) {
 		const errors = 'It reaches a file outside your home and your capabilities, so it was not checked. Import only what your prompt lists.';
 		return { result: { ok: false, errors }, programs };
@@ -63,6 +64,11 @@ export async function typecheck({ home, caps, groups }: Workspace, name: string,
 		.join('\n')
 		.trim();
 	return { result: { ok: false, errors: withHints(errors) }, programs };
+}
+
+async function builtInFiles(): Promise<string[]> {
+	const folder = await realpath(BUILT_IN_FOLDER);
+	return Object.keys(BUILT_INS).map((name) => join(folder, `${name}.ts`));
 }
 
 /**

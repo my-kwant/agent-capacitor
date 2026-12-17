@@ -1,3 +1,5 @@
+import type { Notification } from '../capability/built-in/notify.ts';
+
 // How a run reaches the user. What it looks like is the app's business.
 
 export type Choice = { id: string; label: string };
@@ -21,6 +23,8 @@ export type GateUi = {
 	say(text: string): void;
 	/** A note beside `who`'s lines, never shown to the agent. `detail` unfolds under it. */
 	log(who: string, text: string, detail?: string): void;
+	/** A notification from the agent `sender`. One with the same `key` replaces its last. */
+	notify(sender: string, notification: Notification): void;
 };
 
 /** Nobody is there: sees nothing and refuses every request. For evals and tests. */
@@ -29,6 +33,7 @@ export const HEADLESS: GateUi = {
 	show: () => { },
 	say: () => { },
 	log: () => { },
+	notify: () => { },
 };
 
 /** Wraps a wait on the user, so a run's time limit stops counting meanwhile. */

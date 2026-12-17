@@ -125,6 +125,7 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 		show: (title, value, readBy) => void shown.push({ title, value, ...(readBy ? { readBy } : {}) }),
 		say: () => { },
 		log: () => { },
+		notify: () => { },
 	};
 	resetGarden();
 	const recorded = withRecording(evalCaps, calls);

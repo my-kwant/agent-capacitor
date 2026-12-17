@@ -1,4 +1,4 @@
-import { CAPS_PREFIX, NO_RECORD, PROGRAM_NAME, USER, collect, parseCapabilityRef, withoutCapsPrefix, type Action, type Agent, type Agents, type Rule, type Gate } from '@ajit/core';
+import { CAPS_PREFIX, NO_RECORD, PROGRAM_NAME, USER, collect, grantableGroups, parseCapabilityRef, withoutCapsPrefix, type Action, type Agent, type Agents, type Rule, type Gate } from '@ajit/core';
 import { KIND } from '@ajit/agents';
 import type { Conversations } from './conversations.ts';
 import { RESERVED_NAMES, type Terminal } from './terminal.ts';
@@ -64,6 +64,7 @@ export class Shell {
 		this.terminal.say('system', text);
 	}
 
+	/** Every group, with the one that comes with a-jit. */
 	private groups(): string[] {
 		const groupNames = [...this.gate.caps.values()].map((cap) => cap.group);
 		return [...new Set(groupNames)];
@@ -161,7 +162,7 @@ export class Shell {
 			return this.say(`"${name}" already exists.`);
 		}
 
-		const knownGroups = this.groups();
+		const knownGroups = grantableGroups(this.gate.caps);
 		const wantedGroups = groupList.split(',').filter(Boolean);
 		if (wantedGroups.length === 0) {
 			return this.say(`Give ${name} at least one group: /new @${name} <group,group>. Groups: ${knownGroups.join(', ')}`);

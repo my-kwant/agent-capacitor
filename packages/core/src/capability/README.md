@@ -12,6 +12,7 @@ This group depends on nothing else in `core`.
 | `invoke.ts` | Runs a capability, checking its input and every value |
 | `zod-source.ts` | Prints a zod schema as zod source |
 | `target.ts` | Reads and writes names |
+| `built-ins.ts` | Lists the capabilities that come with a-jit, one file each in `built-in/` |
 
 ## Kinds
 
@@ -22,6 +23,17 @@ This group depends on nothing else in `core`.
 | `action` | `none` | a promise of nothing | no |
 
 A stream that ends without a value still gives `many`.
+
+## Built in
+
+The group `a-jit` comes with every agent: it isn't given with `/new`, and a folder of
+that name in `caps/` isn't loaded. It has one capability so far.
+
+| | |
+|---|---|
+| `a-jit/notify` | Shows the user a notification. The same `key` updates one instead of adding another |
+
+The gate runs it, since only the gate knows who is calling ([runs](../runs/README.md#notifications)).
 
 ## Labels
 

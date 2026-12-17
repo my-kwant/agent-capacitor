@@ -1,4 +1,4 @@
-import { capabilityRefText, type Action, type Agent, type CatalogueEntry, type Rule } from '@ajit/core';
+import { capabilityRefText, isBuiltIn, type Action, type Agent, type CatalogueEntry, type Rule } from '@ajit/core';
 import { DEFAULT_VIEWS, viewModules, type ViewSetup } from './views.ts';
 
 // What an agent is told: how to answer, how to write programs and views, and
@@ -14,10 +14,10 @@ export async function systemPrompt(agent: Agent, listingStyle: Listing = 'full',
 	const caps = agent.capabilities();
 	const ruleOf: RuleOf = (subjectName, action) => agent.ruleFor(subjectName, action);
 	const entries = caps.map((cap) => describeCapability(cap, listingStyle, ruleOf));
-	let listing = entries.join('\n\n');
-	if (!listing) {
-		listing = '(none: ask root to add groups)';
+	if (caps.every(isBuiltIn)) {
+		entries.unshift('(no groups yet: ask root to add some)');
 	}
+	const listing = entries.join('\n\n');
 	return `${INSTRUCTIONS(agent.name, views)}
 
 ## Your capabilities
@@ -97,8 +97,11 @@ function describeProjections(cap: CatalogueEntry, listingStyle: Listing, ruleOf:
 	return `\nProjections, same input, imported by name (import { ${names} } from 'caps/${cap.name}'):\n${lines.join('\n')}`;
 }
 
-/** "nas/telemetry" → "nasTelemetry", so two groups' capabilities never share a name. */
+/** "nas/telemetry" → "nasTelemetry", so two groups' capabilities never share a name. A built-in goes by its own. */
 export function importName(cap: CatalogueEntry): string {
+	if (isBuiltIn(cap)) {
+		return cap.name.slice(cap.group.length + 1);
+	}
 	return cap.name.replace(/[/-](\w)/g, (_match, letter: string) => letter.toUpperCase());
 }
 

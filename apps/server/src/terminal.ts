@@ -1,5 +1,5 @@
 import type { Surface, ViewCall } from '@ajit/agents';
-import type { Choice, Observable, GateUi } from '@ajit/core';
+import type { Choice, Observable, GateUi, Notification } from '@ajit/core';
 import type { Option, PageEvent, ViewCallBody } from '@ajit/protocol';
 
 // What the page shows: the event log every page replays, open prompts, and
@@ -23,6 +23,8 @@ function mayAnswer(prompt: OpenPrompt, channel: AnswerChannel): boolean {
 	return true;
 }
 
+type NotificationEvent = Extract<PageEvent, { kind: 'notification' }>;
+
 type PromptSettings = {
 	/** What is being sent or changed, shown with the question. */
 	detail?: string;
@@ -34,6 +36,9 @@ type PromptSettings = {
 
 /** Events a reloaded page isn't sent again: a view's values and what its calls gave. */
 const NOT_REPLAYED = new Set<PageEvent['kind']>(['view-value', 'view-call-value', 'view-call-end', 'view-call-error']);
+
+/** How many notifications are kept. Past it, the oldest goes. */
+const MAX_NOTIFICATIONS = 100;
 
 /** How many calls one view may have open at once: a script in a view can open them in a loop. */
 const MAX_OPEN_CALLS = 16;
@@ -47,6 +52,8 @@ export class Terminal implements Surface {
 	private readonly calling = new Map<string, { call: ViewCall; open: Map<number, { unsubscribe(): void }> }>();
 	private readonly listeners = new Set<(event: PageEvent) => void>();
 	private readonly history: PageEvent[] = [];
+	/** The ones not dismissed, by id, oldest first. Kept out of `history`, where each repeat would stay. */
+	private readonly notifications = new Map<string, NotificationEvent>();
 	/** Prompts waiting for an answer. Answering or aborting one removes it: a prompt not here is closed. */
 	private readonly openPrompts = new Map<string, OpenPrompt>();
 	private lastId = 0;
@@ -66,6 +73,9 @@ export class Terminal implements Surface {
 				listener(event);
 			}
 		}
+		for (const notification of this.notifications.values()) {
+			listener(notification);
+		}
 		this.listeners.add(listener);
 		return () => this.listeners.delete(listener);
 	}
@@ -75,6 +85,10 @@ export class Terminal implements Surface {
 		if (!NOT_REPLAYED.has(event.kind)) {
 			this.history.push(event);
 		}
+		this.send(event);
+	}
+
+	private send(event: PageEvent) {
 		for (const listener of this.listeners) {
 			listener(event);
 		}
@@ -166,6 +180,34 @@ export class Terminal implements Surface {
 	/** An agent's own question. Agents can't be named "system", so it never looks like an approval. */
 	ask(who: string, question: string, choices: Choice[]): Promise<string> {
 		return this.prompt(who, question, choices);
+	}
+
+	// ─── Notifications ─────────────────────────────────────────────────────────
+
+	/** One with a key replaces the last its sender sent with it, as the newest. */
+	private notify(from: string, { title, body, key }: Notification) {
+		// As JSON, so one agent's key can't be made to match another's.
+		const id = key === undefined ? this.nextId('n') : JSON.stringify([from, key]);
+		const times = (this.notifications.get(id)?.times ?? 0) + 1;
+		const event: NotificationEvent = { kind: 'notification', id, from, title, at: Date.now(), times };
+		if (body !== undefined) {
+			event.body = body;
+		}
+		this.notifications.delete(id);
+		this.notifications.set(id, event);
+		this.send(event);
+		const tooMany = this.notifications.size - MAX_NOTIFICATIONS;
+		if (tooMany > 0) {
+			this.dismiss([...this.notifications.keys()].slice(0, tooMany));
+		}
+	}
+
+	/** Takes them off every page. One sent again later starts over. */
+	dismiss(ids: readonly string[]) {
+		const gone = ids.filter((id) => this.notifications.delete(id));
+		if (gone.length > 0) {
+			this.send({ kind: 'notifications-gone', ids: gone });
+		}
 	}
 
 	// ─── Views ─────────────────────────────────────────────────────────────────
@@ -265,5 +307,6 @@ export class Terminal implements Surface {
 		show: (title, value, readBy) => this.json(title, value, readBy),
 		say: (text) => this.say('system', text),
 		log: (who, text, detail) => this.note(who, text, detail),
+		notify: (sender, notification) => this.notify(sender, notification),
 	};
 }

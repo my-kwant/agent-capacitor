@@ -6,7 +6,7 @@ import { strictest, type Action, type Rule } from '../policy/rule.ts';
 import { NO_RECORD, type Taint } from '../policy/taint.ts';
 import { Programs } from '../programs/programs.ts';
 import type { Dirs } from '../programs/workspace.ts';
-import type { CatalogueEntry } from '../capability/catalogue.ts';
+import { isBuiltIn, type CatalogueEntry } from '../capability/catalogue.ts';
 import { memoryStore, type AgentRecord, type Store } from './store.ts';
 
 // Only `Agents` makes agents, so `Agent` is exported as a type alone.
@@ -41,6 +41,10 @@ class Agent implements Principal {
 		return this.record.name;
 	}
 
+	get sender(): string {
+		return this.record.name;
+	}
+
 	get groups(): readonly string[] {
 		return this.record.groups;
 	}
@@ -64,7 +68,7 @@ class Agent implements Principal {
 	}
 
 	reaches(cap: CatalogueEntry): boolean {
-		return this.record.groups.includes(cap.group);
+		return isBuiltIn(cap) || this.record.groups.includes(cap.group);
 	}
 
 	capabilities(): CatalogueEntry[] {

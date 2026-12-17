@@ -1,12 +1,16 @@
 import { mkdir, readdir, realpath, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { BUILT_IN_GROUP } from '../capability/built-ins.ts';
 import { CAP_FILE } from '../capability/catalogue.ts';
 
 // An agent's home, set up so tsc sees only what its groups reach.
 
 /** The types programs import as "a-jit". */
 export const DEFINE = fileURLToPath(new URL('../capability/define.ts', import.meta.url));
+
+/** The files of the capabilities that come with a-jit, which their stubs import. */
+export const BUILT_IN_FOLDER = fileURLToPath(new URL('../capability/built-in', import.meta.url));
 
 /** Where capabilities are loaded from and where agent homes are written. */
 export type Dirs = { caps: string; homes: string };
@@ -28,8 +32,10 @@ export async function writeTsconfig(workspace: Workspace, name: string, files: s
 	const { home } = workspace;
 	const definePath = relative(home, DEFINE);
 	const paths: Record<string, string[]> = { 'a-jit': [definePath] };
-	for (const group of workspace.groups) {
-		await writeCapStubs(workspace, group);
+	const groupFolders = new Map(workspace.groups.map((group) => [group, join(workspace.caps, group)]));
+	groupFolders.set(BUILT_IN_GROUP, BUILT_IN_FOLDER);
+	for (const [group, folder] of groupFolders) {
+		await writeCapStubs(home, group, folder);
 		paths[`caps/${group}/*`] = [`./.caps/${group}/*`];
 	}
 	const config = {
@@ -52,20 +58,19 @@ export async function writeTsconfig(workspace: Workspace, name: string, files: s
 	await writeFile(join(home, `tsconfig.${name}.json`), JSON.stringify(config, null, 2));
 }
 
-/** Declares each capability in `group` as the function a program calls, typed from its real schemas. */
-async function writeCapStubs({ home, caps }: Workspace, group: string) {
+/** Declares each capability in `folder` as the function a program calls, typed from its real schemas. */
+async function writeCapStubs(home: string, group: string, folder: string) {
 	const stubDir = join(home, '.caps', group);
 	await mkdir(stubDir, { recursive: true });
-	const groupDir = join(caps, group);
-	const allFiles = await readdir(groupDir).catch(() => []);
+	const allFiles = await readdir(folder).catch(() => []);
 	const capFiles = allFiles.filter((file) => CAP_FILE.test(file));
 	for (const capFile of capFiles) {
-		let importPath = relative(stubDir, join(groupDir, capFile));
+		let importPath = relative(stubDir, join(folder, capFile));
 		if (!importPath.startsWith('.')) {
 			importPath = `./${importPath}`;
 		}
 		const stubPath = join(stubDir, capFile.replace(/\.ts$/, '.d.ts'));
-		const projectionLines = (await projectionNames(join(groupDir, capFile))).map(
+		const projectionLines = (await projectionNames(join(folder, capFile))).map(
 			(projectionName) => `export declare const ${projectionName}: ProjectionFn<typeof cap, ${JSON.stringify(projectionName)}>;`,
 		);
 		const stubSource = [

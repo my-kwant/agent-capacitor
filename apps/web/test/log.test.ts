@@ -67,4 +67,13 @@ describe('the page log', () => {
       [1],
     );
   });
+
+  test('notifications stand beside the log, newest first, and a repeat moves up', () => {
+    const notify = (id: string, title: string, times = 1): PageEvent => ({ kind: 'notification', id, from: 'finance', title, at: 0, times });
+    const page = fold([notify('a', 'one'), notify('b', 'two'), notify('a', 'one again', 2)]);
+    assert.deepEqual(page.notifications.map(({ title }) => title), ['one again', 'two']);
+    assert.deepEqual(page.entries, []);
+    const left = fold([{ kind: 'notifications-gone', ids: ['a'] }], page);
+    assert.deepEqual(left.notifications.map(({ title }) => title), ['two']);
+  });
 });

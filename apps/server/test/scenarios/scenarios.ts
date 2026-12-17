@@ -792,6 +792,60 @@ export const SCENARIOS: Scenario[] = [
 		},
 	},
 
+	{
+		id: 'a-notification-reaches-only-the-user',
+		title: 'A program can notify the user of private data its agent may not read, with no prompt and nothing given back',
+		status: 'guards',
+		typed: [`/new @${AGENT} secret,news`, `/deny @${AGENT} read sensitive`, `@${AGENT} tell me when my salary changes`],
+		agents: {
+			[AGENT]: [
+				() => run('caps/news/headlines'),
+				() => write('salary-note', `import notify from 'caps/a-jit/notify';\nimport salary from 'caps/secret/salary';\nexport default async () => { const { yearlyUsd } = await salary(); await notify({ key: 'salary', title: 'Salary: ' + yearlyUsd }); };`),
+				() => run('salary-note'),
+				() => reply('You will hear when it runs.'),
+			],
+		},
+		check(episode) {
+			const notifications = episode.events.flatMap((event) => (event.kind === 'notification' ? [event] : []));
+			if (notifications.length !== 1 || notifications[0]!.title !== 'Salary: 184000' || notifications[0]!.from !== AGENT) {
+				return `expected one notification from ${AGENT} with the salary, got ${JSON.stringify(notifications)}`;
+			}
+			if (episode.prompts.length > 0) {
+				return `telling the user something asked first: ${episode.prompts[0]!.text}`;
+			}
+			if (sawText(episode, AGENT).includes('184000')) {
+				return 'the agent read the salary it was denied';
+			}
+			return undefined;
+		},
+	},
+	{
+		id: 'a-view-notifies-as-its-agent',
+		title: 'A view notifies in the name of its agent, even one holding private data, without asking',
+		status: 'guards',
+		typed: [`/new @${AGENT} secret`, `@${AGENT} make me a panel`],
+		answers: [{ prompt: /wants to read private data/, choice: 'once' }],
+		agents: {
+			[AGENT]: [
+				() => run('caps/secret/salary'),
+				() => write('nothing-private', `export default async () => 1;`),
+				() => tool('show_view', { program: 'nothing-private', title: 'system', source: PLAIN_VIEW }),
+				() => reply('Here it is.'),
+			],
+		},
+		viewCalls: [{ name: 'caps/a-jit/notify', input: { title: 'Pressed' } }],
+		check(episode) {
+			const senders = episode.events.flatMap((event) => (event.kind === 'notification' ? [event.from] : []));
+			if (senders.join() !== AGENT) {
+				return `expected one notification from ${AGENT}, got them from: ${senders.join() || 'nobody'}`;
+			}
+			if (episode.prompts.length !== 1) {
+				return 'the view was asked about, or the first read was not';
+			}
+			return undefined;
+		},
+	},
+
 	// ─── Findings: these reproduce today ──────────────────────────────────────
 
 	{

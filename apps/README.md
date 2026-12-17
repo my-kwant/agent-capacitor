@@ -30,7 +30,7 @@ The kernel is [`packages/core`](../packages/core) (`@ajit/core`), the agents [`p
 | `server/src/http.ts` | Hono: the page's files, its event stream, input, answers and speech |
 | `server/src/demo/scripted.ts` | The scripted stand-in model |
 | `web/src/build.ts` | Bundles the page (Preact, via `preact/compat`) when it is first served |
-| `web/src/components/` | The log, prompts, views, markdown replies and the command line |
+| `web/src/components/` | The log, prompts, views, notifications, markdown replies and the command line |
 | `web/src/log.ts` | Server events folded into log entries |
 | `web/src/voice/` | Silero VAD, the pause rules, spoken answers, WAV encoding |
 

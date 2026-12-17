@@ -1,13 +1,14 @@
 import { PageEvent } from '@ajit/protocol';
 import { type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { sendAnswer, sendInput } from '../api.ts';
+import { sendAnswer, sendDismiss, sendInput } from '../api.ts';
 import { applyEvent, emptyPage, type Entry, openPrompts, type Page, queuePlace } from '../log.ts';
 import { createViewFrames, isFrameEvent, type ViewFrames } from '../views.ts';
 import { Microphone } from '../voice/microphone.ts';
 import { spokenAnswer } from '../voice/rules.ts';
 import { JsonOutput, Line, Note, Prompt, View } from './Entries.tsx';
+import { Notifications } from './Notifications.tsx';
 
-// The page: the log, the status line and the command line. Events from the
+// The page: the log, the notifications beside it, the status line and the command line. Events from the
 // server fold into the log; what the user types or says goes back as input or
 // as an answer to the oldest open prompt.
 
@@ -45,6 +46,11 @@ export function App() {
 
 	function report(text: string) {
 		dispatch({ kind: 'line', who: 'system', text });
+	}
+
+	function dismiss(ids: string[]) {
+		void sendDismiss({ ids });
+		input.current?.focus();
 	}
 
 	useEffect(() => {
@@ -149,11 +155,14 @@ export function App() {
 	const status = [voiceNote, ...page.busy.map((who) => `${who} is working…`)].filter(Boolean).join('   ');
 	return (
 		<>
-			<Log onBackgroundClick={() => input.current?.focus()}>
-				{page.entries.map((entry) => (
-					<EntryView key={entry.key} entry={entry} page={page} frames={frames} />
-				))}
-			</Log>
+			<div id="columns">
+				<Log onBackgroundClick={() => input.current?.focus()}>
+					{page.entries.map((entry) => (
+						<EntryView key={entry.key} entry={entry} page={page} frames={frames} />
+					))}
+				</Log>
+				{page.notifications.length > 0 && <Notifications notifications={page.notifications} onDismiss={dismiss} />}
+			</div>
 			<div id="status">{status}</div>
 			<div id="bar">
 				<label htmlFor="input">root#</label>

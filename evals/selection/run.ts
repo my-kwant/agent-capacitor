@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import OpenAI from 'openai';
 import { systemPrompt, TOOLS, type Listing } from '@ajit/agents';
-import { loadCaps, type CatalogueEntry } from '@ajit/core';
+import { isBuiltIn, loadCaps, type CatalogueEntry } from '@ajit/core';
 import { Agents } from '@ajit/core';
 
 const CAPS_DIR = join(import.meta.dirname, '..', 'caps');
@@ -42,7 +42,8 @@ const listings = args.listing.split(',') as Listing[];
 const runs = Number(args.runs);
 const questions = args.only ? QUESTIONS.filter((q) => args.only!.split(',').includes(q.id)) : QUESTIONS;
 
-const real = [...(await loadCaps(CAPS_DIR)).values()];
+// Without the built-ins, which are the same for every agent: catalogues of one size stay comparable with earlier runs.
+const real = [...(await loadCaps(CAPS_DIR)).values()].filter((cap) => !isBuiltIn(cap));
 const pool = [...real, ...fakeCaps()];
 const byName = new Map(pool.map((c) => [c.name, c]));
 

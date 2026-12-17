@@ -10,7 +10,7 @@ import { JsonTree } from './JsonTree.tsx';
 const COLORS = ['#6cb6ff', '#c792ea', '#57ab5a', '#e0af68', '#f47067', '#39c5cf', '#dcbdfb'];
 
 /** Each agent keeps one colour, picked from its name. */
-const colorOf = (name: string) => COLORS[[...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % COLORS.length];
+export const colorOf = (name: string) => COLORS[[...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % COLORS.length];
 
 export function Line({ entry }: { entry: Extract<Entry, { kind: 'line' }> }) {
 	const speaker = entry.who === 'user' ? 'user' : entry.who === 'system' ? 'system' : 'agent';

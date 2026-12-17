@@ -1,5 +1,5 @@
 import type { Message, Model, ToolSpec } from './agent.ts';
-import type { Agent } from '@ajit/core';
+import { isBuiltIn, type Agent } from '@ajit/core';
 
 // Picks which agent a message without "@" goes to. The router sees only the
 // user's words and what each agent can do: never data, so it needs no policy.
@@ -16,7 +16,9 @@ export type Route = { agent: string } | { none: true; reason: string };
 /** The agents and what each can do. Changes only when an agent is created. */
 export function routerPrompt(agents: readonly Agent[]): string {
 	const agentLines = agents.map((agent) => {
-		const descriptions = agent.capabilities().map((cap) => cap.capability.description);
+		// What every agent has doesn't tell them apart.
+		const own = agent.capabilities().filter((cap) => !isBuiltIn(cap));
+		const descriptions = own.map((cap) => cap.capability.description);
 		return `- ${agent.name}: ${descriptions.join('; ')}`;
 	});
 	const listed = agentLines.join('\n');

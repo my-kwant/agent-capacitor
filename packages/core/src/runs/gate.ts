@@ -3,9 +3,14 @@ import type { Agent } from '../agents/agents.ts';
 import type { Principal } from '../policy/principal.ts';
 import { Taint } from '../policy/taint.ts';
 import { runInSandbox, type Shape } from '../programs/sandbox/quickjs.ts';
+import { NOTIFY } from '../capability/built-ins.ts';
+import { notifyWith } from '../capability/built-in/notify.ts';
 import { joinSchemas, type CatalogueEntry } from '../capability/catalogue.ts';
+import type { Capability } from '../capability/define.ts';
+import { invoke } from '../capability/invoke.ts';
 import { capabilityRefText, parseCapabilityRef, parseTarget } from '../capability/target.ts';
 import { askBeforeStarting } from './approve.ts';
+import { Notifier } from './notifier.ts';
 import type { Run } from './run.ts';
 import { SharedRuns } from './shared.ts';
 import { fromLater, fromRun, project, type ProjectionErrors } from './streams.ts';
@@ -43,17 +48,30 @@ export type Opened = {
 	started: Promise<Shape>;
 };
 
+/** One call to a capability. */
+type Call = {
+	who: Principal;
+	/** Who a notification is from. For a program it is the agent that wrote it, even when the user runs it. */
+	sender: string;
+	/** "<group>/<name>[#<projection>]" */
+	target: string;
+	input: unknown;
+};
+
 const withoutHolding: Hold = (waiting) => waiting;
 
 /** Every capability call goes through here, whether a sink made it or a program did. */
 export class Gate {
 	/** Runs that change nothing, shared by everyone reading the same input. */
 	readonly shared = new SharedRuns();
+	private readonly notifier: Notifier;
 
 	constructor(
 		readonly caps: ReadonlyMap<string, CatalogueEntry>,
 		readonly ui: GateUi,
-	) { }
+	) {
+		this.notifier = new Notifier(ui);
+	}
 
 	/** What a principal can reach. */
 	capsFor(who: Principal): CatalogueEntry[] {
@@ -84,7 +102,7 @@ export class Gate {
 	private capabilityInvokable(who: Principal, target: string): Invokable {
 		const { cap: capName, projection } = parseCapabilityRef(target);
 		const cap = this.find(who, capName);
-		const open = (input: unknown, options: OpenOptions) => this.openCapability(who, target, input, options);
+		const open = (input: unknown, options: OpenOptions) => this.openCapability({ who, sender: who.sender, target, input }, options);
 		if (!cap) {
 			return { open: (input, options) => ({ values: open(input, options), started: NEVER_STARTED }) };
 		}
@@ -136,16 +154,18 @@ export class Gate {
 		if (!bundle.ok) {
 			throw new Error(bundle.error);
 		}
-		const host = { open: (target: string, capInput: unknown) => this.openCapability(who, target, capInput, options), log, started };
+		const open = (target: string, capInput: unknown) => this.openCapability({ who, sender: owner.name, target, input: capInput }, options);
+		const host = { open, log, started };
 		yield* runInSandbox(bundle.script, input, host, signal);
 	}
 
-	private openCapability(who: Principal, target: string, capInput: unknown, options: OpenOptions): Observable<unknown> {
-		return fromLater((signal) => this.admit(who, target, capInput, options, signal));
+	private openCapability(call: Call, options: OpenOptions): Observable<unknown> {
+		return fromLater((signal) => this.admit(call, options, signal));
 	}
 
 	/** The checks, in order. Resolves with the values once the call may start; rejects to refuse it. */
-	private async admit(who: Principal, target: string, capInput: unknown, options: OpenOptions, signal: AbortSignal): Promise<Observable<unknown>> {
+	private async admit(call: Call, options: OpenOptions, signal: AbortSignal): Promise<Observable<unknown>> {
+		const { who, target, input } = call;
 		const { run, hold = withoutHolding } = options;
 		const ref = parseCapabilityRef(target);
 		const cap = this.find(who, ref.cap);
@@ -157,9 +177,13 @@ export class Gate {
 		if (ref.projection !== undefined && (!projection || !projectionInfo)) {
 			throw new Error(`"caps/${ref.cap}" has no projection "${ref.projection}".`);
 		}
-		await askBeforeStarting(this.ui, this.caps, { who, cap, input: capInput, taint: run.taint, signal, hold });
+		await askBeforeStarting(this.ui, this.caps, { who, cap, input, taint: run.taint, signal, hold });
 
-		const values = this.shared.open(cap, capInput);
+		if (cap.name === NOTIFY) {
+			// Nothing comes back, so the run has read nothing more.
+			return this.notify(call);
+		}
+		const values = this.shared.open(cap, input);
 		// A projection taints as itself, not as its capability.
 		run.add(Taint.ofRead(cap, ref));
 		if (!projection || !projectionInfo) {
@@ -167,6 +191,11 @@ export class Gate {
 		}
 		const declassifies = cap.capability.sensitive && !projectionInfo.sensitive;
 		return project(values, projection, declassifies ? this.hiddenErrors(who, target) : { kind: 'shown' });
+	}
+
+	private notify({ sender, input }: Call): Observable<unknown> {
+		const notify = notifyWith((notification) => this.notifier.send(sender, notification));
+		return fromRun((signal) => invoke(notify as unknown as Capability, input, signal));
 	}
 
 	/** A projection may be readable where its capability isn't, so only the user sees why it failed. */

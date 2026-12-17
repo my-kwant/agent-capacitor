@@ -69,8 +69,7 @@ the rule: `/deny @finance read caps/secret/salary`), `/reset`, `/ls`, `/cat`,
 `/run`, `/views`, `/stop`, `/clear`, `/help`. `ls` and `cat` stay because
 capabilities and programs are files in a tree; `ps`, `kill` and running "as
 root" went, because there are no processes or users here. (Decided
-2026-12-14. The trigger proposals below still say `ps` and `kill`: read
-`/views` and `/stop`, or their trigger equivalents.)
+2026-12-14.)
 
 ## Primitives
 
@@ -143,7 +142,8 @@ See "Programs are Observables" below.
 
 ### Invokable
 
-What a sink consumes. The gate resolves a name for a principal,
+What a [starter](packages/core/src/policy/MODEL.md#starters) opens: you, an agent
+or a view. The gate resolves a name for a principal,
 `gate.resolve(who, owner, name)`, and hands back a handle:
 
 ```ts
@@ -153,21 +153,22 @@ type Invokable = {
 };
 ```
 
-- A sink opens it without knowing whether it was given a capability or a
-  program. Three exist. `deliver(gate, agent, …)` is the agent sink: it decides what
-  an agent's conversation receives from a run (output, done, an error, or
-  one `withheld` result for every ending) and records what it now holds;
+- A starter opens it without knowing whether it was given a capability or a
+  program, and decides where the output goes. Three exist. `deliver(gate, agent, …)`
+  is the agent's: it decides what an agent's conversation receives from a run
+  (output, done, an error, or one `withheld` result for every ending) and
+  records what it now holds;
   `run_program` words its result, and a trigger's wake would call the same
   function. `collect(gate, …)` gathers values for the user's `/run`. A view is
   the third, in the surface.
 - `values` is an Observable, the host's one stream type. Subscribing starts
-  the run and unsubscribing ends it, so a sink needs no signal of its own.
+  the run and unsubscribing ends it, so a starter needs no signal of its own.
   Only a program in the sandbox pulls, through a queue bounded at 1024
   values: a stream that outruns its reader is stopped and the read fails.
 - Authority is fixed when it is resolved: every capability the run calls is
   checked against that principal, through one gate.
-- Labels are not on the handle. They reach the sink through the `taint` each
-  open fills in, so a sink decides what to do with output from what the run
+- Labels are not on the handle. They reach the starter through the `taint` each
+  open fills in, so it decides what to do with output from what the run
   actually touched.
 - `shape` is known before anything runs: a capability's own, or what a
   program's last save recorded. Saving reads what the program gives from
@@ -176,7 +177,7 @@ type Invokable = {
   none, and a run still says what it gave (`started`, and how it ended).
   A program whose types don't say (a return type of `any`) has no shape.
 - Resolving never throws. A name that is missing or not allowed fails when
-  opened, where the sink already handles a failed run.
+  opened, where the starter already handles a failed run.
 
 ### Agent
 
@@ -232,7 +233,7 @@ the agent, never allowed outright.
 
 `untrusted` marks a capability whose output is outside text; it defaults to
 `external`. `/fresh @<agent>` clears the conversation and its context. The model
-is a sink too: when it runs off the machine (`AJIT_MODEL_LOCATION`, external
+is a destination too: when it runs off the machine (`AJIT_MODEL_LOCATION`, external
 by default for a real model), the prompt to read private data says so. Stored
 state still launders labels: a value written to a local capability comes back
 clean. (Decided 2026-12-14.) A saved program doesn't: it keeps what its agent
@@ -421,9 +422,9 @@ check takes about 130 ms.
    `sleep` loops) and the runtime only stops it. Declaring sources, with hooks
    in the shape of `useQuery`, was considered on 2026-12-12 and not adopted:
    it would bring back a vocabulary of access patterns to maintain.
-   **proposed:** the program keeps its loop within a run; a subscription that
-   outlives its turn belongs to the runtime. See
-   [Triggers](#triggers-proposed-2026-12-12).
+   **decided 2026-12-16:** the program keeps its loop within a run; what
+   outlives its turn is an attachment, and belongs to the runtime. See
+   [Triggers](#triggers-agreed-2026-12-16-not-built).
 
 ## Decisions since
 
@@ -574,13 +575,9 @@ Discussed while the eval ran; none is built. Each names the decision it needs.
   **Superseded** for views by [Interactive views](#interactive-views-proposed-2026-12-13):
   a view calls capabilities as its agent instead; host-drawn forms stay an
   option for `ask`.
-- **Triggers and wakes.** A predicate is a program: a stream that yields only
-  when its condition holds, and each value wakes the agent with it as its
-  message. Needs a cooldown or rate limit (an agent's action can fire its own
-  trigger), a model-call budget per trigger, and a rule for withheld values
-  (the agent wakes knowing only that it fired). Out-of-band messages are
-  an in-app `notify` sink. Needs open question 6 settled first. Expanded in
-  [Triggers](#triggers-proposed-2026-12-12).
+- **Triggers and wakes.** Replaced by
+  [Triggers](#triggers-agreed-2026-12-16-not-built): an event stream with a
+  program attached. Waking the agent comes later.
 - **Programs as capabilities for other agents.** A saved program already is
   an Invokable, so a frontier agent can build typed APIs a cheaper one calls.
   It runs with the **caller's** grants, never the author's (that would be
@@ -622,177 +619,156 @@ Each can be measured with the authoring eval: a task that asks for the same
 view twice (the second should write nothing), memory tasks across episodes,
 a dry run whose recorded list is checked.
 
-## Triggers (proposed, 2026-12-12)
+## Triggers (agreed 2026-12-16, not built)
 
-Discussed on 2026-12-12; nothing here is built or confirmed. It expands the
-"Triggers and wakes" proposal above and depends on answering open question 6
-the way [Lifecycle](#lifecycle) does.
+Something happens, and a program runs. No model is involved, so it can stay on
+for as long as you like.
 
-The goal is assistance that is always on: something happens, and either a
-capability runs or an agent wakes to act on it. Three cases have to work:
+> A trigger is an event stream with a program attached. Agents attach and detach
+> programs, as long as the stream's output fits the program's input.
 
-1. A predicate over the world holds ("a person is on the front camera").
-2. A specific time arrives ("at 7:00").
-3. An interval passes ("every 15 minutes").
+This replaces the 2026-12-12 proposal, which paired a source with one of three
+things to do (`run`, `notify`, `wake`) and fixed approvals when scheduling. A program
+can already call capabilities, so "what to do" needs no vocabulary of its own.
 
-### One shape: a source and a sink
+A trigger works as a view does, with no screen: it is given a program, keeps what the
+agent held then, and starts runs later. See
+[Starters](packages/core/src/policy/MODEL.md#starters).
 
-A trigger is a **source** paired with a **sink**. The runtime subscribes to the
-source and hands each value it yields to the sink.
+```ts
+// ~/big-move.ts, attached to caps/market/ticker with { product: 'BTC-USD' }
+import notify from 'caps/a-jit/notify';
 
-A source is any invokable that gives many values. Nothing new is needed to write
-one, so the three cases are the same thing:
+export default async ({ product, price }: { product: string; price: number }) => {
+  if (price > 45_000) {
+    await notify({ key: product, title: `${product} passed 45,000` });
+  }
+};
+```
 
-| Case | Source |
+### Every source is a stream
+
+| What happens | Stream |
 |---|---|
-| Specific time | `caps/time/at`, a capability that yields once at the given time. |
-| Interval | `caps/time/every`, a capability that yields on each tick. |
-| Predicate | A program the agent writes: it reads a source and yields only when its condition holds. |
+| Something is pushed: a trade, an edit, a detection | a capability that gives many |
+| An interval passes | `time/every`, which gives a tick |
+| A time arrives | `time/at`, which gives one |
+| A condition over several values: "crosses", "three in a row" | a program that gives many |
 
-A predicate is code, not a model call per value. "Notify me if a person shows
-up on my camera" becomes a program over the detections stream that yields
-when `label === 'person'` and `confidence` passes a threshold. The model
-writes the predicate once; the runtime evaluates it on every value for
-nothing. An intent too fuzzy for code ("tell me if anything looks off") can
-still call a model inside the predicate, but that is a budgeted call like any
-other, not the default.
+- **Push and poll are the same thing here.** A `request` can only be polled, so its program is attached to `time/every` and calls it.
+- **The interval is outside the program, where you can see it.** It is also what keeps polling quiet: see [Labels](#labels).
+- **A program that takes no input fits any stream.**
+- **Memory lives in the stream.** An attached program starts fresh for each event. One that compares with the last value belongs in a stream program, with `distinctUntilChanged` or `scan`.
 
-The sink says what a fire does:
+### Labels
 
-```ts
-type Sink =
-  | { kind: 'run'; invokable: string; input: unknown }    // runs it; no model involved
-  | { kind: 'notify'; title: string }                     // shows you the value, in the app
-  | { kind: 'wake'; agent: string; instruction: string }; // the agent gets a turn
-```
+Each event is a run of its own. It starts with:
 
-- **`run`** runs a capability or program with the fired value available as
-  its input. No model is involved, so a `run` trigger costs nothing per fire.
-- **`notify`** shows the fired value in the app. No model is involved here either.
-- **`wake`** puts a message in the agent's queue: the standing `instruction`
-  it wrote when scheduling, plus the fired value. The agent then takes an
-  ordinary turn. It can run things, show a view, notify, or schedule more.
+1. what the agent held when it attached the program,
+2. what the program's author held when writing it, and
+3. what the stream holds.
 
-An agent schedules a trigger through a fifth tool, `schedule(source, sink,
-limits)`. The user can schedule one with a command. `ps` lists triggers
-alongside live views.
+Then it adds what it reads itself. Nothing the agent reads afterward counts, as
+with a view. The rules are the ones every run follows.
 
-### Notifications are a sink
+- **One run per event, not one long run.** Measured 2026-12-16 on a private, external mailbox polled four times: one looping program asked 3 times, since each poll after the first was made holding private data. Four separate runs asked 0 times.
+- **A change after outside text still asks.** `untrusted` defaults to `external`, so a stream from the network makes every change ask. One that gives only numbers should say `untrusted: false`.
 
-(Changed 2026-12-15: notifying was first a capability, `caps/notify/send`.)
+### Attaching asks, once
 
-**For a program, a sink ends at you; a capability ends anywhere else.** (A
-trigger can also `run` or `wake`.) A notification appears in the app, so `notify`
-is a sink and a-jit ships it. You may read anything, so
-it never asks. Sending one to a phone goes through someone else's servers, so
-that is an `external` capability, and private data asks first.
+- **It always asks**, since it goes on after the conversation has moved on. The prompt names the stream, its input, the program and the capabilities it can call.
+- **Saying yes allows the attachment and nothing else.** Calls inside it follow the agent's rules, which still apply if you change them later.
+- **It keeps the version you approved.** Saving the program again changes nothing until it is attached again, which asks again. What is kept is the built bundle and its labels, so the programs it imports are fixed too. The same goes for a stream that is a program.
+- **Detaching never asks.** An agent detaches its own, and you can detach any.
+- **A program that gives many can't be attached.** It might never end.
 
-"Notify me when someone is at the door" is a source and a `notify` sink. The
-agent writes it once and stays asleep.
+### When nobody is there
 
-A program could call it too, with its destination named in its imports. The
-name isn't settled:
+A call that has to ask is refused, and that run fails. You get a notification
+saying what it wanted to do. Nothing waits for an answer, and nothing is approved in
+advance. To let a change through unattended, allow it for that capability
+(`/allow @<agent> change caps/<group>/<name>`). That doesn't cover a change after
+outside text or a destructive one: those always ask, so they never run unattended.
 
-```ts
-import shares from 'caps/nas/shares';
-import notify from 'sinks/notify';
+### `notify` (built 2026-12-16)
 
-export default async () => notify('Your NAS shares', await shares());
-```
+A capability that comes with a-jit, `caps/a-jit/notify`, so it is called, typed and
+listed like any other. Every agent has it, whatever its groups.
 
-An agent steered by outside text could send many, or imitate a prompt. So each
-shows which agent sent it, they are rate limited, and none looks like an
-approval.
+**Its destination is you; a capability's is anywhere else.** A
+notification appears in the app, and you may read anything, so it never asks. Sending
+one to a phone goes through someone else's servers, so that is an `external`
+capability, and private data asks first.
 
-Where they appear isn't designed yet: probably a column beside the
-conversation, shared with pinned views.
+- **An agent, a program and a view can all call it.** A trigger shouldn't depend on a view, which stops when you close it.
+- **It gives nothing back**, not even whether it was shown. Otherwise a program could learn from it.
+- **`key` stops repeats.** A poll that finds the same thing every 15 minutes updates one notification instead of adding another.
+- **It can't pass for an approval.** Each one names the agent that sent it, is plain text, and sits in its own column.
+- **Each agent may show 20 a minute.** Past that you are told and the sender isn't: its programs share the limit, so one could use it up to signal a secret to another.
+- **You dismiss them**, one or all. The newest 100 are kept, until the server restarts.
 
-The difference between notifying and waking is taint:
+Measured 2026-12-16 on the local model (`qwen4-35b`), three trials a task. Listing it adds
+about 200 to 240 tokens to each model call.
 
-- **`notify`** goes to the user, who can read anything. A sensitive value
-  (a camera snapshot, a balance) can appear in a notification the agent never
-  reads, which is the same move as a view.
-- **`wake`** goes through `mayRead`. If policy withholds the fired value, the
-  agent wakes knowing only that the trigger fired and the value's schema. It
-  can still act on it without reading it: show it in a view, notify with it,
-  pass it to a program.
+| Authoring eval | Before | After |
+|---|---|---|
+| Ordinary tasks passed | 87/90 | 89/90 |
+| Interactive views passed | 17/18 | 18/18 |
+| Called `notify` without being asked to | | 0 of 108 |
 
-Notifications can also be sources. A control on a notification ("dismiss",
-"turn on the porch light") is drawn by the host, like a view's declared
-controls. Pressing it is an `event` that another trigger, or a waiting agent,
-can subscribe to. That closes the loop for "demand assist" without new
-machinery: the system notifies, the user answers, and the answer wakes
-whoever asked.
+Asked for a notification (a program, a repeat alert, a view's button), it got 9 of 9 right.
 
-### Authority is fixed when scheduling
+### Limits (proposed)
 
-Nobody is there to answer a prompt when a trigger fires at 3 a.m. So the
-approvals happen once, when the trigger is scheduled, and a fire can't widen
-them.
+- **One event at a time** for each attachment, in order. Waiting events are bounded; past that the oldest are dropped, and the list of triggers says how many.
+- **A program that keeps failing is paused**, and you are notified. So is one that runs too often, which also stops a program whose change sets off its own stream.
+- **A stream that fails is opened again**, waiting longer each time.
 
-- At `schedule`, the runtime collects every capability the source and sink can
-  reach. A program's imports list them, the same check as granting programs
-  to other agents. It asks the user once, naming the consequence: "finance
-  wants to check prices every 15 minutes and notify you when NVDA moves 5%."
-  That one approval covers the mutating calls and the sensitive-to-external
-  flows it lists, for this trigger only. It doesn't change the agent's policy.
-- At fire time, anything outside what was approved **fails closed**. The
-  trigger records the refusal and notifies the user, who can run it by hand.
-- Destructive calls can't be pre-approved, as they can't become policy. A fire
-  that reaches one doesn't run it. It notifies the user with a host-drawn
-  control to run it now, which is a real click by the user.
-- A `wake` turn runs under the agent's normal policy with `HEADLESS` prompts:
-  every prompt it would raise is a refusal, recorded and surfaced by
-  notification. The agent can still schedule; that goes through the same
-  approval, which waits for the user.
+### Measured, 2026-12-16
 
-### Limits
+| | Result |
+|---|---|
+| Checking the fit with the typecheck views use | accepted a program that takes part of the output, a zod `input` and no input; refused a wrong field by name |
+| One run, plain program | about 3 ms |
+| One run, program that imports zod | about 46 ms, 14 of it bundling, which a kept bundle avoids |
 
-Every trigger carries limits, with defaults, so a noisy source can't run away.
+Coinbase sent about 21 prices a second. A plain program keeps up with that; one with
+zod would take most of the server's time. Filter a busy stream in a stream program.
 
-- **Cooldown:** the least time between fires. A fire inside it is dropped and
-  counted.
-- **Model budget** (`wake` only): the most turns per hour and per day. Past
-  it, fires become notifications ("finance's camera trigger fired 40 times;
-  paused") and the trigger pauses until the user resumes it.
-- **Expiry:** once, until a time, or a number of fires. `at` is once by
-  default.
-- **No feedback loops:** a trigger whose own sink makes its source fire is
-  caught by the cooldown. A `wake` turn may schedule at most a few triggers,
-  and a trigger scheduled from a `wake` turn can't use `wake` without the user
-  approving it.
+### What it needs
 
-### Lifecycle
+- `time/every` and `time/at`, shipped with a-jit and reachable by every agent. `notify` is in a group for this, `a-jit`, so they may be `a-jit/every` and `a-jit/at`.
+- A table of attachments in the `Store`: stream, input, bundle, labels, agent. They then last as long as programs do. A missed `time/at` fires once, late, and says so; missed ticks are skipped.
+- A principal like `viewPrincipal`: the agent's reach and rules, with labels fixed when attached.
+- `attach` and `detach` for agents, and a command that lists triggers.
+- A late reader of a shared stream gets its latest value first (`runs/shared.ts`), so attaching to one already open would fire for something that has already happened.
 
-This answers open question 6 for long-lived work. A program still owns its
-own loop inside a run, with `values`, `call` and `sleep`, as today. But a
-subscription that outlives the turn that made it is owned by the
-**runtime**:
+### Build order
 
-- The runtime starts and stops the source, restarts it if it throws (with
-  backoff), and pauses it at its limits.
-- `ps` shows each trigger: source, sink, owner, fires, last fire, state. `kill`
-  ends one; the user can pause and resume.
-- Triggers are records (source, sink, limits, the approval), so they persist
-  as soon as programs do. On restart the runtime resubscribes. A missed `at`
-  fires once, late, and says it was late. Missed `every` ticks are skipped,
-  not replayed. Each source can say otherwise.
+1. `notify`, called by an agent, a program or a view. **Done.**
+2. `time/every`, and attaching and detaching, with the prompt.
+3. Streams to try it on. These answered without a key on 2026-12-16: Coinbase prices (push), USGS earthquakes (poll), Hacker News top stories (push, outside text).
+4. Limits, then keeping attachments across restarts.
 
-Persistence is still under [Later](#later). Until it lands, triggers last as
-long as the process, which is enough to build and measure them.
+The authoring eval can measure step 2: given an intent, does the agent pick the right
+stream, and write a program that fits and notifies exactly when it should?
 
-### What to build first
+### Open
 
-1. `caps/time/at`, `caps/time/every`, and the `notify` sink, in the page.
-2. The runtime's trigger table, `ps` and `kill`, and the `run` and `notify` sinks. That
-   alone covers "notify me when".
-3. Approval at schedule time.
-4. The `wake` sink, with `HEADLESS` prompts and the model budget.
-5. Notification controls as event sources.
+- Whether pinned views share the column with notifications.
+- What to call it in the app: a trigger, or an attachment.
 
-The authoring eval can measure step 2: given an intent, does the agent write
-a predicate that typechecks and fires on the fixture stream exactly when it
-should? Fixture streams are already paced in real time.
+### Waking the agent (wanted, later)
+
+An event could give an agent a turn. It is the one case where the agent reasons
+again, so it needs more than the rest:
+
+- What the agent holds at that moment counts, not what it held when attaching.
+- The event reaches it through its read rule. If that withholds it, the agent knows only that something fired, and the schema.
+- A budget of turns per hour and per day. Past it, events become notifications.
+- Nobody may be there, so calls that ask are refused, as above.
+
+A button on a notification could be a stream too: pressing it is an event.
 
 ## Interactive views (proposed, 2026-12-13)
 

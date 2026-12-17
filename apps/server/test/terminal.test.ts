@@ -124,4 +124,41 @@ describe('terminal', () => {
 		assert.equal(refused.length, 1);
 		assert.equal(refused[0]!.kind === 'view-call-error' && refused[0]!.call, 17);
 	});
+
+	const notifications = (seen: PageEvent[]) => seen.flatMap((e) => (e.kind === 'notification' ? [e] : []));
+
+	test('a notification with a key replaces the last one, and only for the agent that sent it', () => {
+		const terminal = new Terminal();
+		terminal.gateUi.notify('a', { title: 'first', key: 'k' });
+		terminal.gateUi.notify('b', { title: 'other', key: 'k' });
+		terminal.gateUi.notify('a', { title: 'second', key: 'k' });
+		terminal.gateUi.notify('a', { title: 'no key' });
+		terminal.gateUi.notify('a', { title: 'no key' });
+		// What a reloaded page gets: oldest first, each once.
+		const replayed = notifications(events(terminal)).map(({ from, title, times }) => [from, title, times]);
+		assert.deepEqual(replayed, [['b', 'other', 1], ['a', 'second', 2], ['a', 'no key', 1], ['a', 'no key', 1]]);
+	});
+
+	test('a dismissed notification is gone from every page, and starts over if sent again', () => {
+		const terminal = new Terminal();
+		const seen = events(terminal);
+		terminal.gateUi.notify('a', { title: 'one', key: 'k' });
+		const { id } = notifications(seen)[0]!;
+		terminal.dismiss([id, 'no-such-id']);
+		assert.deepEqual(seen.at(-1), { kind: 'notifications-gone', ids: [id] });
+		assert.deepEqual(events(terminal), []);
+		terminal.gateUi.notify('a', { title: 'two', key: 'k' });
+		assert.equal(notifications(seen).at(-1)!.times, 1);
+	});
+
+	test('only the newest hundred notifications are kept', () => {
+		const terminal = new Terminal();
+		const seen = events(terminal);
+		for (let i = 0; i < 101; i++) {
+			terminal.gateUi.notify('a', { title: `n${i}` });
+		}
+		assert.equal(seen.filter((e) => e.kind === 'notifications-gone').length, 1);
+		const kept = notifications(events(terminal));
+		assert.deepEqual([kept.length, kept[0]!.title], [100, 'n1']);
+	});
 });

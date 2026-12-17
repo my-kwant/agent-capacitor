@@ -7,6 +7,7 @@ import * as z from 'zod/mini';
 //   GET  /events      server-sent events, each one PageEvent as JSON
 //   POST /input       InputBody → 204
 //   POST /answer      AnswerBody → 204, or 409 if the prompt is gone or refuses a spoken answer
+//   POST /dismiss     DismissBody → 204
 //   POST /view-call   ViewCallBody → 204, or 404 if there is no such view
 //   POST /transcribe  WAV bytes → TranscribeReply
 
@@ -45,6 +46,20 @@ export const PageEvent = z.discriminatedUnion('kind', [
 		voice: z.boolean(),
 	}),
 	z.object({ kind: z.literal('prompt-done'), id: z.string(), answer: z.string() }),
+	/**
+	 * Shown beside the log. A repeat has the same id and replaces it. `from` is
+	 * the agent that sent it, `at` is in milliseconds, and `times` counts repeats.
+	 */
+	z.object({
+		kind: z.literal('notification'),
+		id: z.string(),
+		from: z.string(),
+		title: z.string(),
+		body: z.optional(z.string()),
+		at: z.number(),
+		times: z.number(),
+	}),
+	z.object({ kind: z.literal('notifications-gone'), ids: z.array(z.string()) }),
 ]);
 export type PageEvent = z.infer<typeof PageEvent>;
 
@@ -55,6 +70,10 @@ export type InputBody = z.infer<typeof InputBody>;
 /** `answer` is the id of one of the prompt's options. */
 export const AnswerBody = z.object({ id: z.string(), answer: z.string(), spoken: z.optional(z.boolean()) });
 export type AnswerBody = z.infer<typeof AnswerBody>;
+
+/** Notifications the user is done with. One that is already gone is ignored. */
+export const DismissBody = z.object({ ids: z.array(z.string()).check(z.maxLength(1_000)) });
+export type DismissBody = z.infer<typeof DismissBody>;
 
 /**
  * A view calls a capability, or closes a call it opened. `view` is the

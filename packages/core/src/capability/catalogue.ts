@@ -2,6 +2,7 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { z } from 'zod';
+import { BUILT_IN_GROUP, BUILT_INS } from './built-ins.ts';
 import type { Capability, Gives } from './define.ts';
 import { zodSource } from './zod-source.ts';
 
@@ -27,9 +28,24 @@ const PROJECTION_NAME = /^[A-Za-z_$][\w$]*$/;
 /** "_"-prefixed helpers and .mock.ts files don't match. */
 export const CAP_FILE = /^[a-z][\w-]*\.ts$/;
 
-/** Loads `<capsDir>/<group>/<name>.ts`. One that fails to load is reported and skipped. */
+/** Comes with a-jit, so every agent reaches it and no group gives it. */
+export function isBuiltIn(cap: CatalogueEntry): boolean {
+	return cap.group === BUILT_IN_GROUP;
+}
+
+/** The groups an agent can be given. */
+export function grantableGroups(caps: ReadonlyMap<string, CatalogueEntry>): string[] {
+	const developers = [...caps.values()].filter((cap) => !isBuiltIn(cap));
+	return [...new Set(developers.map((cap) => cap.group))];
+}
+
+/** The built-ins, and `<capsDir>/<group>/<name>.ts`. One that fails to load is reported and skipped. */
 export async function loadCaps(capsDir: string): Promise<Map<string, CatalogueEntry>> {
 	const caps = new Map<string, CatalogueEntry>();
+	for (const [shortName, capability] of Object.entries(BUILT_INS)) {
+		const name = `${BUILT_IN_GROUP}/${shortName}`;
+		caps.set(name, entryOf(capability, name, BUILT_IN_GROUP));
+	}
 
 	const entries = await readdir(capsDir, { withFileTypes: true });
 	const groups = entries
@@ -38,6 +54,10 @@ export async function loadCaps(capsDir: string): Promise<Map<string, CatalogueEn
 		.sort();
 
 	for (const group of groups) {
+		if (group === BUILT_IN_GROUP) {
+			console.error(`Skipped the group ${group}: that name is taken by what comes with a-jit.`);
+			continue;
+		}
 		const groupFiles = await readdir(join(capsDir, group));
 		const capFiles = groupFiles.filter((file) => CAP_FILE.test(file)).sort();
 
@@ -58,7 +78,11 @@ export async function loadCaps(capsDir: string): Promise<Map<string, CatalogueEn
 
 async function loadCap(path: string, name: string, group: string): Promise<CatalogueEntry> {
 	const module = (await import(pathToFileURL(path).href)) as { default: Capability };
-	const capability = module.default;
+	return entryOf(module.default, name, group);
+}
+
+/** Checks what a capability's file exported. Throws if it can't be used. */
+function entryOf(capability: Capability, name: string, group: string): CatalogueEntry {
 	if (!capability?.description) {
 		throw new Error('a capability needs a description');
 	}

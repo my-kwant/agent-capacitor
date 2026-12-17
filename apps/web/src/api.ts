@@ -1,4 +1,4 @@
-import type { AnswerBody, InputBody, TranscribeReply, ViewCallBody } from '@ajit/protocol';
+import type { AnswerBody, DismissBody, InputBody, TranscribeReply, ViewCallBody } from '@ajit/protocol';
 
 // What the page sends back. The server refuses a POST without its content
 // type: that, with the Origin check, is what keeps other pages out.
@@ -13,6 +13,10 @@ export async function sendInput(body: InputBody): Promise<void> {
 export async function sendAnswer(body: AnswerBody): Promise<boolean> {
 	const reply = await fetch('/answer', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(body) });
 	return reply.status !== 409;
+}
+
+export async function sendDismiss(body: DismissBody): Promise<void> {
+	await fetch('/dismiss', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(body) });
 }
 
 /** A view's call, or its closing of one, forwarded for its frame. */

@@ -3,7 +3,7 @@ import { mkdir, rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { openaiModel } from '@ajit/agents';
-import { loadCaps, memoryStore, sqliteStore, type Store } from '@ajit/core';
+import { grantableGroups, loadCaps, memoryStore, sqliteStore, type Store } from '@ajit/core';
 import { createApp } from './app.ts';
 import { startHttp } from './http.ts';
 import { scriptedModel } from './demo/scripted.ts';
@@ -46,7 +46,7 @@ const { terminal, shell, agents } = createApp(caps, model, dirs, store);
 // one counts as off the machine unless the user says it is local.
 agents.model = AJIT_MODEL && AJIT_MODEL_LOCATION !== 'local' ? 'external' : 'local';
 
-const groupCount = new Set([...caps.values()].map((cap) => cap.group)).size;
+const groupCount = grantableGroups(caps).length;
 terminal.say(
 	'system',
 	`a-jit · ${caps.size} capabilities in ${groupCount} groups · ${modelDescription} · ${storeDescription}

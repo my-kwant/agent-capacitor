@@ -1,7 +1,7 @@
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { serve } from '@hono/node-server';
-import { AnswerBody, InputBody, ViewCallBody, type TranscribeReply } from '@ajit/protocol';
+import { AnswerBody, DismissBody, InputBody, ViewCallBody, type TranscribeReply } from '@ajit/protocol';
 import { buildPage, type PageFile } from '@ajit/web/build';
 import { Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -125,6 +125,15 @@ export function createApp({ terminal, shell, boundPort }: { terminal: Terminal; 
 		const { id, answer, spoken } = parsed.data;
 		const settled = terminal.answer(id, answer, Boolean(spoken));
 		return c.body(null, settled ? 204 : 409);
+	});
+
+	app.post('/dismiss', bodyLimit({ maxSize: 1_000_000 }), async (c) => {
+		const parsed = DismissBody.safeParse(await c.req.json().catch(() => undefined));
+		if (!parsed.success) {
+			return c.body(null, 400);
+		}
+		terminal.dismiss(parsed.data.ids);
+		return c.body(null, 204);
 	});
 
 	// A view's frame can't reach the network; the page forwards what it posts.
