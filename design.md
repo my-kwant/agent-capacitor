@@ -624,70 +624,92 @@ a dry run whose recorded list is checked.
 Something happens, and a program runs. No model is involved, so it can stay on
 for as long as you like.
 
-> A trigger is an event stream with a program attached. Agents attach and detach
-> programs, as long as the stream's output fits the program's input.
+> A trigger is any program that gives many. Each value it gives starts a run of the
+> program attached to it.
 
-This replaces the 2026-12-12 proposal, which paired a source with one of three
-things to do (`run`, `notify`, `wake`) and fixed approvals when scheduling. A program
-can already call capabilities, so "what to do" needs no vocabulary of its own.
-
-A trigger works as a view does, with no screen: it is given a program, keeps what the
-agent held then, and starts runs later. See
-[Starters](packages/core/src/policy/MODEL.md#starters).
+An agent writes the trigger with RxJS, which it already knows: an interval, a match on a
+stream, or both. Giving a value means "run now".
 
 ```ts
-// ~/big-move.ts, attached to caps/market/ticker with { product: 'BTC-USD' }
+// ~/nas-got-hot.ts: gives a value each time the NAS goes over 40 °C
+import { distinctUntilChanged, filter, from, map } from 'rxjs';
+import nasTelemetry from 'caps/nas/telemetry';
+
+export default () => from(nasTelemetry()).pipe(
+  map(({ tempC }) => tempC > 40),
+  distinctUntilChanged(),
+  filter(Boolean),
+);
+```
+
+```ts
+// ~/warn-me.ts
 import notify from 'caps/a-jit/notify';
 
-export default async ({ product, price }: { product: string; price: number }) => {
-  if (price > 45_000) {
-    await notify({ key: product, title: `${product} passed 45,000` });
-  }
+export default async () => {
+  await notify({ key: 'nas-heat', title: 'The NAS is over 40 °C' });
 };
 ```
 
-### Every source is a stream
+```ts
+attach({ trigger: 'nas-got-hot', program: 'warn-me' })
+attach({ trigger: 'new-mail', program: 'sort-it', keep: 'all' })
+```
 
-| What happens | Stream |
+- **The program gets the value as its input, if it takes one.** The typecheck says whether they fit. One that takes no input fits any trigger.
+- **A capability that gives many can be the trigger itself**, when every value matters.
+- **A trigger that ends is done**, such as a `timer` that gives once. It is detached.
+- **A program that gives many can't be the one attached.** It might never end.
+
+A trigger works as a view does, with no screen: it keeps what the agent held when it was
+attached, and starts runs later. See
+[Starters](packages/core/src/policy/MODEL.md#starters).
+
+### When to run
+
+| You want | In the trigger |
 |---|---|
-| Something is pushed: a trade, an edit, a detection | a capability that gives many |
-| An interval passes | `time/every`, which gives a tick |
-| A time arrives | `time/at`, which gives one |
-| A condition over several values: "crosses", "three in a row" | a program that gives many |
+| Every 5 minutes | `interval(300_000)` |
+| At a time, once or then repeating | `timer(new Date(…))`, `timer(new Date(…), period)` |
+| When a stream gives something | `from(ticks()).pipe(filter(…))` |
+| When something becomes true | `map(…)`, `distinctUntilChanged()`, `filter(Boolean)` |
+| Every day at 8am | `daily('08:00')`, from `a-jit` |
 
-- **Push and poll are the same thing here.** A `request` can only be polled, so its program is attached to `time/every` and calls it.
-- **The interval is outside the program, where you can see it.** It is also what keeps polling quiet: see [Labels](#labels).
-- **A program that takes no input fits any stream.**
-- **Memory lives in the stream.** An attached program starts fresh for each event. One that compares with the last value belongs in a stream program, with `distinctUntilChanged` or `scan`.
+All but `daily` work in the sandbox today. It is the one helper to ship, for two reasons:
+
+- **A trigger starts over with the server.** `interval(24 hours)` would count from the start again, and never fire on a server restarted every day. `daily` works out the next time whenever it starts.
+- **The sandbox has no `Intl`**, so a program can't tell your time zone or its clock changes.
 
 ### Labels
 
-Each event is a run of its own. It starts with:
+Each run the trigger starts is a run of its own. It starts out holding what the trigger
+held when it gave the value, which is on the signal. That includes what the agent held
+when attaching. The gate adds what the attached program's author held when writing it, and
+the run adds what it reads. Nothing the agent reads afterward counts, as with a view. The
+rules are the ones every run follows.
 
-1. what the agent held when it attached the program,
-2. what the program's author held when writing it, and
-3. what the stream holds.
-
-Then it adds what it reads itself. Nothing the agent reads afterward counts, as
-with a view. The rules are the ones every run follows.
-
-- **One run per event, not one long run.** Measured 2026-12-16 on a private, external mailbox polled four times: one looping program asked 3 times, since each poll after the first was made holding private data. Four separate runs asked 0 times.
-- **A change after outside text still asks.** `untrusted` defaults to `external`, so a stream from the network makes every change ask. One that gives only numbers should say `untrusted: false`.
+- **A program that loops keeps everything it has read.** Measured 2026-12-16 on an outside service and a private one, polled in one loop: it asked on every pass after the first. Separate runs asked 0 times.
+- **So a check that is both private and outside your network belongs in the attached program**, with only the `interval` in the trigger. An operator that started a run from inside the loop wouldn't help: its result would bring its labels back.
+- **A change after outside text still asks.** `untrusted` defaults to `external`, so a trigger that reads the network makes every change ask. A capability that gives only numbers should say `untrusted: false`.
 
 ### Attaching asks, once
 
-- **It always asks**, since it goes on after the conversation has moved on. The prompt names the stream, its input, the program and the capabilities it can call.
+- **It always asks**, since it goes on after the conversation has moved on. The prompt names both programs and the capabilities each can call.
 - **Saying yes allows the attachment and nothing else.** Calls inside it follow the agent's rules, which still apply if you change them later.
-- **It keeps the version you approved.** Saving the program again changes nothing until it is attached again, which asks again. What is kept is the built bundle and its labels, so the programs it imports are fixed too. The same goes for a stream that is a program.
+- **It keeps the versions you approved**, of both programs. Saving either again changes nothing until it is attached again, which asks again. What is kept is the built bundles and their labels, so the programs they import are fixed too.
 - **Detaching never asks.** An agent detaches its own, and you can detach any.
-- **A program that gives many can't be attached.** It might never end.
 
 ### When nobody is there
 
 A call that has to ask is paused until you answer, and the question waits in the
-notifications column. You can also grant it ahead of time, when attaching. (Decided
-2026-12-16, replacing "refused, and you are notified".) The rules are in
+notifications column. You can also grant it ahead of time, when attaching. The rules are in
 [the model](packages/core/src/policy/MODEL.md#when-nobody-is-there).
+
+### What was considered and turned down
+
+- **A source paired with one of three things to do** (`run`, `notify`, `wake`), 2026-12-12. A program can already call capabilities, so "what to do" needs no words of its own.
+- **Clock capabilities**, `time/every` and `time/at`. RxJS has both.
+- **Settings on the trigger**, `check` and `when`, with a program that returns a boolean. RxJS says the same in words the agent knows, and can also tell "is true" from "became true".
 
 ### `notify` (built 2026-12-16)
 
@@ -719,9 +741,10 @@ Asked for a notification (a program, a repeat alert, a view's button), it got 9 
 
 ### Limits (proposed)
 
-- **One event at a time** for each attachment, in order. Waiting events are bounded; past that the oldest are dropped, and the list of triggers says how many.
-- **A program that keeps failing is paused**, and you are notified. So is one that runs too often, which also stops a program whose change sets off its own stream.
-- **A stream that fails is opened again**, waiting longer each time.
+- **One run at a time** for each attachment, so `interval(1)` can't pile up runs, and at most one call is ever paused.
+- **A value that arrives during a run is skipped**, which suits a trigger where only the latest state matters. With `keep: 'all'` it waits its turn instead, for a trigger where each value matters, such as one for each email. At most 20 wait; past that the newest is skipped. The agent chooses, the prompt shows it, and the list of triggers says how many were skipped.
+- **A program that keeps failing is paused**, and you are notified. So is one that runs too often, which also stops a program whose change sets off its own trigger.
+- **A trigger that fails is opened again**, waiting longer each time.
 
 ### Measured, 2026-12-16
 
@@ -732,25 +755,27 @@ Asked for a notification (a program, a repeat alert, a view's button), it got 9 
 | One run, program that imports zod | about 46 ms, 14 of it bundling, which a kept bundle avoids |
 
 Coinbase sent about 21 prices a second. A plain program keeps up with that; one with
-zod would take most of the server's time. Filter a busy stream in a stream program.
+zod would take most of the server's time. Filter a busy stream in the trigger.
 
 ### What it needs
 
-- `time/every` and `time/at`, shipped with a-jit and reachable by every agent. `notify` is in a group for this, `a-jit`, so they may be `a-jit/every` and `a-jit/at`.
-- A table of attachments in the `Store`: stream, input, bundle, labels, agent. They then last as long as programs do. A missed `time/at` fires once, late, and says so; missed ticks are skipped.
-- A principal like `viewPrincipal`: the agent's reach and rules, with labels fixed when attached.
 - `attach` and `detach` for agents, and a command that lists triggers.
+- `daily`, from `a-jit`.
+- A table of attachments in the `Store`: both bundles, their labels, what the agent held, and the agent. They then last as long as programs do. What would have fired while the server was off is skipped.
+- An invoker like `viewInvoker`: the agent's reach and rules, with labels fixed when attached.
 - A late reader of a shared stream gets its latest value first (`runs/shared.ts`), so attaching to one already open would fire for something that has already happened.
 
 ### Build order
 
 1. `notify`, called by an agent, a program or a view. **Done.**
-2. `time/every`, and attaching and detaching, with the prompt.
-3. Streams to try it on. These answered without a key on 2026-12-16: Coinbase prices (push), USGS earthquakes (poll), Hacker News top stories (push, outside text).
-4. Limits, then keeping attachments across restarts.
+2. Attaching and detaching, with the prompt, and one run at a time.
+3. Pausing a call, with its question in the notifications column.
+4. `daily`, and streams to try it on. These answered without a key on 2026-12-16: Coinbase prices (push), USGS earthquakes (poll), Hacker News top stories (push, outside text).
+5. The other limits, then keeping attachments across restarts.
+6. Grants made ahead.
 
-The authoring eval can measure step 2: given an intent, does the agent pick the right
-stream, and write a program that fits and notifies exactly when it should?
+The authoring eval can measure step 2: given an intent, does the agent write a
+trigger that gives a value exactly when it should, and a program that fits it?
 
 ### Open
 
@@ -921,7 +946,7 @@ Built as: the frame posts `call-open` and `call-close`; the page forwards
 them to `POST /view-call`; the terminal opens the call through the function
 `show_view` gave it, sends back `view-call-value`, `view-call-end` and
 `view-call-error` events, and holds at most 16 calls open per view. The
-principal is made in `agents/src/agent.ts` (`viewPrincipal`).
+principal is made in `agents/src/agent.ts` (`viewInvoker`).
 
 ### Open
 

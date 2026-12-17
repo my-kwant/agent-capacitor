@@ -362,9 +362,9 @@ Next, roughly in order (see [design.md](design.md)):
 
 1. **Persistence** of programs, agents and policy, and **reuse**: matching a
    new request to a program an agent already wrote.
-2. **Triggers**: an event stream (prices, a detection, a clock) with a program
-   attached. Agents attach and detach programs whose input fits the stream, and
-   attaching asks you once.
+2. **Triggers**: a program that gives many (an interval, a match on a stream), where
+   each value starts a run of the program attached to it. Agents write both and attach
+   and detach them, and attaching asks you once.
 3. **Approving many changes at once**: a dry run records a program's changes,
    and you approve the list.
 4. **Capabilities over MCP**, both ways.
