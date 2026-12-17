@@ -14,20 +14,36 @@ let agent: Agent;
 let triggers: Triggers;
 let asked: Approval[];
 let logged: string[];
+let notified: string[];
+/** Questions open beside the log right now. */
+let open: number;
 let answer: (question: Approval) => Promise<string>;
 
 beforeEach(() => {
 	asked = [];
 	logged = [];
+	notified = [];
+	open = 0;
 	notes.length = 0;
 	answer = async () => 'once';
 	agent = new Agents(caps, { caps: CAPS, homes: HOMES }).create('tester', ['act', 'secret', 'out', 'live']);
-	triggers = new Triggers(new Gate(caps, {
+	triggers = new Triggers(gate());
+});
+
+function gate(): Gate {
+	return new Gate(caps, {
 		...HEADLESS,
 		ask: (question) => (asked.push(question), answer(question)),
+		askLater: async (question, _until, signal) => {
+			asked.push(question);
+			open++;
+			const aborted = new Promise<string>((resolve) => signal?.addEventListener('abort', () => resolve('no')));
+			return Promise.race([answer(question), aborted]).finally(() => open--);
+		},
+		notify: (sender, { title, body }) => void notified.push(`${sender} | ${title} | ${body}`),
 		log: (_who, text, detail) => void logged.push(`${text}: ${detail}`),
-	}));
-});
+	});
+}
 afterEach(() => {
 	for (const { id } of triggers.list()) {
 		triggers.detach(id);
@@ -214,6 +230,77 @@ describe('what its runs are judged by', () => {
 		const [info] = triggers.list();
 		assert.deepEqual([info!.runs, info!.running, askedLater().length], [1, true, 1]);
 		assert.ok(!askedLater()[0]!.choices.some(({ id }) => id === 'always'));
+	});
+});
+
+describe('what attaching says will wait', () => {
+	const PINGS_SALARY = `import ping from 'caps/out/ping';\nimport salary from 'caps/secret/salary';\nexport default async () => { await salary(); await ping(); };`;
+	const RESTARTS = `import restart from 'caps/act/restart';\nexport default async () => { await restart(); };`;
+	const PINGS = `import ping from 'caps/out/ping';\nexport default async () => { await ping(); };`;
+
+	/** The attaching question's lines about approval. */
+	async function warning(program: string, source: string, trigger = 'beat'): Promise<string> {
+		answer = async () => 'no';
+		await save('beat', EVERY_20_MS);
+		await save(program, source);
+		const reason = await refusal({ trigger, program });
+		assert.match(reason, /declined/, reason);
+		return asked.at(-1)!.text.split('\n').slice(4).join('\n');
+	}
+
+	test('nothing, where nothing would', async () => {
+		assert.match(await warning('pings', PINGS), /none of its calls need your approval/);
+	});
+
+	test('a change that asks, every time, unless a rule allows it', async () => {
+		assert.match(await warning('restarts', RESTARTS), /^- caps\/act\/restart: every time$/m);
+		agent.setPolicy({ mutating: 'allow' });
+		assert.match(await warning('restarts', RESTARTS), /none of its calls/);
+	});
+
+	test('a call out, once private data is read, naming what it would have read', async () => {
+		assert.match(await warning('pings-salary', PINGS_SALARY), /^- caps\/out\/ping: once it has read caps\/secret\/salary$/m);
+	});
+
+	test('a change, once outside text is read, even by the trigger', async () => {
+		agent.setPolicy({ mutating: 'allow' });
+		await save('news', `import { interval, concatMap } from 'rxjs';\nimport headlines from 'caps/live/headlines';\nexport default () => interval(20).pipe(concatMap(() => headlines()));`);
+		assert.match(await warning('restarts', RESTARTS, 'news'), /^- caps\/act\/restart: once it has read caps\/live\/headlines$/m);
+	});
+
+	test('every time, when the agent held private data by then, though the programs were written before', async () => {
+		await warning('pings', PINGS);
+		agent.conversation.receive(Labels.of('secret/salary', { sensitive: true }));
+		await refusal({ trigger: 'beat', program: 'pings' });
+		assert.match(asked.at(-1)!.text, /^- caps\/out\/ping: every time$/m);
+	});
+});
+
+describe('a question with nobody there', () => {
+	const isAttaching = (question: Approval) => /wants to keep this going/.test(question.text);
+	const nobodyThere = async (question: Approval) => (isAttaching(question) ? 'once' : new Promise<string>(() => { }));
+
+	test('expires as a no, says so as the runtime, and the trigger goes on', async () => {
+		triggers = new Triggers(gate(), 60);
+		answer = nobodyThere;
+		await save('beat', EVERY_20_MS);
+		await save('restarts', `import restart from 'caps/act/restart';\nexport default async () => { await restart(); };`);
+		await attached({ trigger: 'beat', program: 'restarts' });
+		await until(() => askedLater().length >= 2);
+		assert.match(notified[0]!, /^system \| A question expired, so the answer was no \| tester's trigger "beat" wants to: restart/);
+	});
+
+	test('only one of an attachment waits at a time', async () => {
+		answer = nobodyThere;
+		await save('beat', EVERY_20_MS);
+		await save('restarts-often', `import restart from 'caps/act/restart';\nexport default async () => { await Promise.all([restart(), restart(), restart()]); };`);
+		const id = await attached({ trigger: 'beat', program: 'restarts-often' });
+		await until(() => open === 1);
+		await pause(60);
+		assert.deepEqual([open, askedLater().length], [1, 1]);
+		triggers.detach(id);
+		await pause(20);
+		assert.deepEqual([open, askedLater().length, notified], [0, 1, []], 'the others were never shown, and nothing expired');
 	});
 });
 

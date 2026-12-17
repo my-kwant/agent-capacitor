@@ -82,7 +82,7 @@ The server (`apps/server/src/`, `@ajit/server`):
 |---|---|
 | `main.ts` | Configures dirs, loads caps, picks the model, and puts HTTP in front of `createApp`. |
 | `app.ts` | `createApp(caps, model, dirs, store?)`: `Terminal`, `Agents`, `Gate`, `Conversations` and `Shell`, wired as the app and the scenarios both use them. |
-| `terminal.ts` | `Terminal`: the event log every page replays, prompts (spoken answers refused where a key is needed), live views, each a subscription to its values that stopping the view ends, the calls each view has open (`viewCall`), which stopping it closes, and the notifications not yet dismissed. Implements `Surface`, and `GateUi` as `terminal.gateUi`, whose prompts alone come from "system". Agent names that could pass for it are reserved. |
+| `terminal.ts` | `Terminal`: the event log every page replays, prompts (spoken answers refused where a key is needed), live views, each a subscription to its values that stopping the view ends, the calls each view has open (`viewCall`), which stopping it closes, the notifications not yet dismissed, and the questions that wait beside the log. Implements `Surface`, and `GateUi` as `terminal.gateUi`, whose prompts alone come from "system". Agent names that could pass for it are reserved. |
 | `conversations.ts` | Routing without `@`, follow-ups to the last agent, and one queue per agent. The messages are the agent's own (`agent.conversation`); only the queue is the server's. `idle()` waits for every agent, for scripts. |
 | `commands.ts` | `Shell`: a line starting with `/` is a command, one starting with `@<agent>` a message for that agent, and anything else a message to route; spoken lines are always messages. One name per thing: `@<agent>`, `@<agent>/<program>`, `caps/<group>/<name>`, `caps/<group>/<name>#<projection>`. `/allow`, `/ask` and `/deny` set an agent's rule (`@<agent> <read\|change\|send> [sensitive]`), clearing the overrides of that kind, or with a capability, a rule for that one; `/reset` removes those; `/agents` lists both. `/fresh` starts a conversation over. |
 | `test/scenarios/` | The app driven by script: `harness.ts` (scripted user and agents, the episode), `scenarios.ts` (guards, the review's findings, and accepted risks), `caps/` (a capability per finding), `report.ts` (`npm run scenarios`). |
@@ -96,7 +96,7 @@ bundles them when the server first serves the page; there is no build step.
 | File | Role |
 |---|---|
 | `build.ts` | Bundles the page, splitting the voice code into a chunk loaded only when the microphone is turned on, and lists every file the server may serve. Nothing else on disk is reachable. |
-| `log.ts` | A pure reducer from server events to log entries and notifications, and the queue of open prompts (digit keys answer the oldest; the rest are marked waiting). |
+| `log.ts` | A pure reducer from server events to log entries, notifications and waiting questions, and the queue of open prompts (digit keys answer the oldest; the rest are marked waiting). |
 | `components/` | The log, the JSON tree, prompts, views, the notifications column and the command line. |
 | `components/AgentText.tsx` | Agents' replies, through react-markdown with remark-gfm for tables. Raw HTML shows as text. Links show their address as text and are never clickable, so a reply can't carry data to another host on a click. |
 | `views.ts` | Holds a view's values until its sandboxed frame has loaded, then posts them in, with what the view's own calls gave. The `View` component forwards the frame's calls to `/view-call`. |

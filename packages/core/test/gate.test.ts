@@ -45,6 +45,7 @@ beforeEach(() => {
 			prompts.push(approval);
 			return new Promise((resolve) => setTimeout(() => resolve(reply.answer(approval)), reply.after));
 		},
+		askLater: async () => 'no',
 		show: () => { },
 		say: () => { },
 		log: () => { },

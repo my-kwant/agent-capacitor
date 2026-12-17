@@ -167,4 +167,30 @@ describe('terminal', () => {
 		const kept = notifications(events(terminal));
 		assert.deepEqual([kept.length, kept[0]!.title], [100, 'n1']);
 	});
+
+	const question = { text: 'restart the NAS?', choices: [{ id: 'once', label: 'yes' }, { id: 'no', label: 'no' }], detail: '{}', voice: false };
+
+	test('a question that can wait stands beside the log, and leaves a note there once answered', async () => {
+		const terminal = new Terminal();
+		const seen = events(terminal);
+		const answer = terminal.gateUi.askLater(question, 5);
+		const shown = seen[0]!;
+		assert.ok(shown.kind === 'question' && shown.until === 5);
+		assert.deepEqual(events(terminal), [shown], 'a reloaded page gets it too');
+		assert.equal(terminal.answer(shown.id, 'once', true), false, 'never by voice');
+		assert.equal(terminal.answer(shown.id, 'once'), true);
+		assert.equal(await answer, 'once');
+		assert.deepEqual(events(terminal), [{ kind: 'note', who: 'system', text: 'you answered "yes": restart the NAS?', detail: '{}' }]);
+	});
+
+	test('one whose asker gave up is gone from the page', async () => {
+		const terminal = new Terminal();
+		const seen = events(terminal);
+		const controller = new AbortController();
+		const answer = terminal.gateUi.askLater(question, 5, controller.signal);
+		controller.abort();
+		assert.equal(await answer, 'no');
+		assert.ok(seen.some((event) => event.kind === 'question-gone'));
+		assert.match(JSON.stringify(seen.at(-1)), /no longer asking/);
+	});
 });

@@ -161,7 +161,14 @@ export function App() {
 						<EntryView key={entry.key} entry={entry} page={page} frames={frames} />
 					))}
 				</Log>
-				{page.notifications.length > 0 && <Notifications notifications={page.notifications} onDismiss={dismiss} />}
+				{page.notifications.length + page.questions.length > 0 && (
+					<Notifications
+						notifications={page.notifications}
+						questions={page.questions}
+						onDismiss={dismiss}
+						onAnswer={(id, answer) => void sendAnswer({ id, answer })}
+					/>
+				)}
 			</div>
 			<div id="status">{status}</div>
 			<div id="bar">

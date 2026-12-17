@@ -122,6 +122,8 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 	// Changes are approved, so a task can check what was done; nothing here asks to read.
 	const ui: GateUi = {
 		ask: async (approval) => (approvals.push(approval.text), task.approve ?? 'once'),
+		// Only triggers ask later, and no task attaches one.
+		askLater: async () => 'no',
 		show: (title, value, readBy) => void shown.push({ title, value, ...(readBy ? { readBy } : {}) }),
 		say: () => { },
 		log: () => { },

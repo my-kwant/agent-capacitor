@@ -780,7 +780,7 @@ Attaching, tried with the local model, three times each:
 
 1. `notify`, called by an agent, a program or a view. **Done.**
 2. Attaching and detaching, with the prompt, and one run at a time. **Done**, see [triggers](packages/core/src/triggers/README.md).
-3. Pausing a call, with its question in the notifications column.
+3. Pausing a call, with its question in the notifications column. **Done**, for 24 hours or until the server restarts.
 4. `daily`, and streams to try it on. These answered without a key on 2026-12-16: Coinbase prices (push), USGS earthquakes (poll), Hacker News top stories (push, outside text).
 5. The other limits, then keeping attachments across restarts.
 6. Grants made ahead.

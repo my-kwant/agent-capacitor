@@ -1,11 +1,14 @@
 import type { PageEvent } from '@ajit/protocol';
 
 // What the page shows, as data: the server's events fold into a list of log
-// entries, the notifications beside it, and who is busy. No DOM here, so it is tested without a browser.
+// entries, the notifications and questions beside it, and who is busy. No DOM here, so it is tested without a browser.
 
 export type PromptEvent = Extract<PageEvent, { kind: 'prompt' }>;
 
 export type NotificationEvent = Extract<PageEvent, { kind: 'notification' }>;
+
+/** A question that waits beside the log. */
+export type QuestionEvent = Extract<PageEvent, { kind: 'question' }>;
 
 export type ViewState = { kind: 'open' } | { kind: 'done' } | { kind: 'error'; error: string | undefined };
 
@@ -21,6 +24,8 @@ export type Page = {
 	entries: readonly Entry[];
 	/** Newest first. */
 	notifications: readonly NotificationEvent[];
+	/** Oldest first. Not among the prompts, which keys and speech answer. */
+	questions: readonly QuestionEvent[];
 	busy: readonly string[];
 	nextKey: number;
 };
@@ -28,7 +33,7 @@ export type Page = {
 /** An event from the server, or `clear`, which empties the log on this page only. */
 export type PageAction = PageEvent | { kind: 'clear' };
 
-export const emptyPage: Page = { entries: [], notifications: [], busy: [], nextKey: 0 };
+export const emptyPage: Page = { entries: [], notifications: [], questions: [], busy: [], nextKey: 0 };
 
 export function applyEvent(page: Page, action: PageAction): Page {
 	switch (action.kind) {
@@ -74,6 +79,10 @@ export function applyEvent(page: Page, action: PageAction): Page {
 			return { ...page, notifications: [action, ...without(page.notifications, [action.id])] };
 		case 'notifications-gone':
 			return { ...page, notifications: without(page.notifications, action.ids) };
+		case 'question':
+			return { ...page, questions: [...withoutQuestion(page.questions, action.id), action] };
+		case 'question-gone':
+			return { ...page, questions: withoutQuestion(page.questions, action.id) };
 	}
 }
 
@@ -101,6 +110,10 @@ export function queuePlace(page: Page, promptId: string): QueuePlace {
 
 function without(notifications: readonly NotificationEvent[], ids: readonly string[]): NotificationEvent[] {
 	return notifications.filter((notification) => !ids.includes(notification.id));
+}
+
+function withoutQuestion(questions: readonly QuestionEvent[], id: string): QuestionEvent[] {
+	return questions.filter((question) => question.id !== id);
 }
 
 function append(page: Page, entry: Entry): Page {

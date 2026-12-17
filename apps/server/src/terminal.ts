@@ -1,5 +1,5 @@
 import type { Surface, ViewCall } from '@ajit/agents';
-import type { Choice, Observable, GateUi, Notification, Signal } from '@ajit/core';
+import { SYSTEM, type Approval, type Choice, type Observable, type GateUi, type Notification, type Signal } from '@ajit/core';
 import type { Option, PageEvent, ViewCallBody } from '@ajit/protocol';
 
 // What the page shows: the event log every page replays, open prompts, and
@@ -28,6 +28,7 @@ function errorText(error: unknown): string {
 }
 
 type NotificationEvent = Extract<PageEvent, { kind: 'notification' }>;
+type QuestionEvent = Extract<PageEvent, { kind: 'question' }>;
 
 type PromptSettings = {
 	/** What is being sent or changed, shown with the question. */
@@ -48,7 +49,7 @@ const MAX_NOTIFICATIONS = 100;
 const MAX_OPEN_CALLS = 16;
 
 /** Who may speak as what: the gate's prompts come from "system", and no agent may take these names. */
-export const RESERVED_NAMES = new Set(['system', 'user', 'root', 'router']);
+export const RESERVED_NAMES = new Set([SYSTEM, 'user', 'root', 'router']);
 
 export class Terminal implements Surface {
 	readonly live = new Map<string, Live>();
@@ -58,7 +59,9 @@ export class Terminal implements Surface {
 	private readonly history: PageEvent[] = [];
 	/** The ones not dismissed, by id, oldest first. Kept out of `history`, where each repeat would stay. */
 	private readonly notifications = new Map<string, NotificationEvent>();
-	/** Prompts waiting for an answer. Answering or aborting one removes it: a prompt not here is closed. */
+	/** Questions beside the log, oldest first. Out of `history` too: one that is settled leaves a note there. */
+	private readonly questions = new Map<string, QuestionEvent>();
+	/** Prompts and questions waiting for an answer. Answering or aborting one removes it: a prompt not here is closed. */
 	private readonly openPrompts = new Map<string, OpenPrompt>();
 	private lastId = 0;
 
@@ -79,6 +82,9 @@ export class Terminal implements Surface {
 		}
 		for (const notification of this.notifications.values()) {
 			listener(notification);
+		}
+		for (const question of this.questions.values()) {
+			listener(question);
 		}
 		this.listeners.add(listener);
 		return () => this.listeners.delete(listener);
@@ -146,6 +152,31 @@ export class Terminal implements Surface {
 			this.emit({ kind: 'prompt', id, from, text, options, voice });
 		}
 
+		return this.settled(id, accepts, signal, (answer) => this.emit({ kind: 'prompt-done', id, answer }));
+	}
+
+	/**
+	 * A question from the gate that can wait. It stands beside the log and isn't
+	 * in the queue that digits and speech answer, since it can come up at any moment.
+	 */
+	private async question({ text, choices, detail }: Approval, until: number, signal?: AbortSignal): Promise<string> {
+		const id = this.nextId('q');
+		const event: QuestionEvent = { kind: 'question', id, text, options: choices, at: Date.now(), until };
+		if (detail) {
+			event.detail = detail;
+		}
+		this.questions.set(id, event);
+		this.send(event);
+		return this.settled(id, 'typed-only', signal, (answer) => {
+			this.questions.delete(id);
+			this.send({ kind: 'question-gone', id });
+			const chosen = choices.find((choice) => choice.id === answer)?.label ?? answer;
+			this.note(SYSTEM, signal?.aborted ? `no longer asking: ${text}` : `you answered "${chosen}": ${text}`, detail);
+		});
+	}
+
+	/** Resolves with the answer once `answer` or `signal` closes it. `closed` tells the page, once. */
+	private settled(id: string, accepts: Accepts, signal: AbortSignal | undefined, closed: (answer: string) => void): Promise<string> {
 		return new Promise((resolve) => {
 			const onAbort = () => close('no');
 			const close = (answer: string) => {
@@ -154,7 +185,7 @@ export class Terminal implements Surface {
 					return;
 				}
 				signal?.removeEventListener('abort', onAbort);
-				this.emit({ kind: 'prompt-done', id, answer });
+				closed(answer);
 				resolve(answer);
 			};
 
@@ -316,8 +347,9 @@ export class Terminal implements Surface {
 			if (signal) {
 				settings.signal = signal;
 			}
-			return this.prompt('system', approval.text, approval.choices, settings);
+			return this.prompt(SYSTEM, approval.text, approval.choices, settings);
 		},
+		askLater: (approval, until, signal) => this.question(approval, until, signal),
 		show: (title, value, readBy) => this.json(title, value, readBy),
 		say: (text) => this.say('system', text),
 		log: (who, text, detail) => this.note(who, text, detail),

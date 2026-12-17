@@ -60,7 +60,7 @@ export class Run implements Invoker {
 		return this.starter.ruleFor(subjectName, action);
 	}
 
-	escalate(question: Approval, user: Pick<GateUi, 'ask'>, signal?: AbortSignal): Promise<string> {
+	escalate(question: Approval, user: Pick<GateUi, 'ask' | 'askLater'>, signal?: AbortSignal): Promise<string> {
 		return this.hold(this.starter.escalate(question, user, signal));
 	}
 

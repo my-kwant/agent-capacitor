@@ -112,7 +112,7 @@ while a view is open, and the view can read it and send it out without asking.
 
 ## The proposed shape
 
-Agreed in outline 2026-12-16. Built, except grants, messages between agents, and waiting questions in the notifications column. The aim is that a new kind of invoker or
+Agreed in outline 2026-12-16. Built, except grants and messages between agents. The aim is that a new kind of invoker or
 receiver is one new type, and can't be added without saying what it holds and what it accepts.
 
 ```ts
@@ -207,7 +207,7 @@ A trigger's call that needs to ask is paused, not refused. The question waits in
 notifications column.
 
 - **It pauses when** private data is about to leave, or a change follows outside text. Reading alone never pauses it.
-- **Attaching says so first**: "If this program reads private data and then tries to send something out, or reads outside text and then tries to change something, it will pause until you approve." Where its imports show that it will pause every time, the prompt says that, and offers the grant.
+- **Attaching says so first**, naming each call that will pause, and whether that is every time or once it has read something private or from outside. Offering the grant there comes with grants.
 - **A grant made ahead** lets such a call through. It covers one agent, one program version and one destination.
 - **What is approved is that one call**, with the input it had. At most one waits per trigger, since it has one run at a time. Its age is shown, and it expires.
 
@@ -218,7 +218,7 @@ Behaviour stays the same through step 3. The scenarios must pass unchanged after
 1. **Done 2026-12-16.** `Labels` per source, in `policy/labels.ts`. Private data still makes everything mixed with it count as private.
 2. **Done 2026-12-16.** `Signal` and `Receiver`, in [runs](../runs/README.md#handing-over). A receiver has a list of checks, not one `accepts`, since a call that both sends and changes asks two questions. A run stopped by a time limit sends no last signal, so its labels come from the run. Triggers are the first to act on a signal's own labels.
 3. **Done 2026-12-16.** `Invoker`, in `runs/invoker.ts`. An agent is a `Principal` and holds nothing; its conversation, its views and their runs are invokers. A directory is still `reaches`, by group: granting one capability at a time can come with grants.
-4. **Done 2026-12-16, without the column.** Triggers, the first new kind, in [triggers](../triggers/README.md). The runtime needed no special case: a trigger is one more `Invoker`, attaching is one more `Receiver`, and the labels on a signal start each run. A call that has to ask waits, but its question is an ordinary prompt.
+4. **Done 2026-12-16.** Triggers, the first new kind, in [triggers](../triggers/README.md). The runtime needed no special case: a trigger is one more `Invoker`, attaching is one more `Receiver`, and the labels on a signal start each run. A call that has to ask waits beside the log.
 5. Declassifiers written by agents, then messages between agents.
 
 The prompts, the commands and the capability files stay as they are through step 3.
@@ -249,7 +249,7 @@ Decided:
 - 2026-12-16: a program runs with its invoker's reach, not its author's. More than that takes a grant from you.
 - 2026-12-16: a grant covers one agent, not the program wherever it is used.
 - 2026-12-16: with nobody there, a call that asks is paused, and a grant can be made ahead.
-- 2026-12-16: a question nobody answers expires after 24 hours, with a notification saying so, and the trigger goes on with its next value. It should last through a restart, once attachments do. Neither is built: today it waits for as long as the process runs.
+- 2026-12-16: a question nobody answers expires after 24 hours, with a notification saying so, and the trigger goes on with its next value. It should last through a restart once attachments do, which isn't built.
 
 Pinned: a reviewer, a model with no context and no tools. It could explain a program when
 you are asked for a grant, or turn outside text into one of a few fixed answers. It

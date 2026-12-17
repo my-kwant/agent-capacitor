@@ -60,6 +60,21 @@ export const PageEvent = z.discriminatedUnion('kind', [
 		times: z.number(),
 	}),
 	z.object({ kind: z.literal('notifications-gone'), ids: z.array(z.string()) }),
+	/**
+	 * A question from the runtime that came up while nobody may be there. It is
+	 * shown beside the log and takes a click, never a key or speech. `at` and
+	 * `until` are in milliseconds: when it was asked, and when it counts as a no.
+	 */
+	z.object({
+		kind: z.literal('question'),
+		id: z.string(),
+		text: z.string(),
+		detail: z.optional(z.string()),
+		options: z.array(Option),
+		at: z.number(),
+		until: z.number(),
+	}),
+	z.object({ kind: z.literal('question-gone'), id: z.string() }),
 ]);
 export type PageEvent = z.infer<typeof PageEvent>;
 

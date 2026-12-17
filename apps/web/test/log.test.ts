@@ -76,4 +76,12 @@ describe('the page log', () => {
     const left = fold([{ kind: 'notifications-gone', ids: ['a'] }], page);
     assert.deepEqual(left.notifications.map(({ title }) => title), ['two']);
   });
+
+  test('a question that waits is never what a key or speech answers', () => {
+    const question = (id: string): PageEvent => ({ kind: 'question', id, text: `${id}?`, options: [{ id: 'once', label: 'yes' }], at: 0, until: 1 });
+    const page = fold([question('q1'), question('q2'), question('q1')]);
+    assert.deepEqual(openPrompts(page), []);
+    assert.deepEqual(page.questions.map(({ id }) => id), ['q2', 'q1'], 'sent again, it is still there once');
+    assert.deepEqual(fold([{ kind: 'question-gone', id: 'q2' }], page).questions.map(({ id }) => id), ['q1']);
+  });
 });

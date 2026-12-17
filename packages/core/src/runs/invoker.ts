@@ -17,7 +17,7 @@ export interface Invoker extends Principal {
 	 * choice. It decides who is asked and when, not what is asked. An aborted
 	 * `signal` means nobody needs the answer any more.
 	 */
-	escalate(question: Approval, user: Pick<GateUi, 'ask'>, signal?: AbortSignal): Promise<string>;
+	escalate(question: Approval, user: Pick<GateUi, 'ask' | 'askLater'>, signal?: AbortSignal): Promise<string>;
 }
 
 /** Answers for `invoker` when something is handed over. */

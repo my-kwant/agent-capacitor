@@ -7,6 +7,8 @@ capability, that gives many: each value starts a run of the program attached to 
 |---|---|
 | `triggers.ts` | `Triggers`: attaching, detaching, listing, and one attached pair listening |
 | `trigger-receiver.ts` | the question the user is asked, which every attachment goes through |
+| `foresee.ts` | which calls will need approval, told before anything runs |
+| `patience.ts` | a question waiting with nobody there: one at a time, for 24 hours |
 | `turns.ts` | one run at a time, as pure functions: what happens to a value that arrives during a run |
 
 ## Attaching
@@ -18,6 +20,18 @@ capability, that gives many: each value starts a run of the program attached to 
 
 What runs is the kept bundle, so saving either program again changes nothing. A program
 can only call the capabilities it imports, which are the ones the question names.
+
+The question also says which calls will pause for approval: every time, or only once
+something private or from outside has been read. It is worked out from what the programs
+import and your rules as they are then, so it can name a pause that never comes, and a
+rule you change later changes what asks.
+
+## When a call has to ask
+
+The question goes to `GateUi.askLater`, which the app shows beside the log. It takes a
+click, not a key or speech: it can come up while you are answering something else. An
+attachment has one waiting at a time, and its run waits with it. After 24 hours it counts
+as a no, the runtime notifies you, and the trigger goes on with its next value.
 
 ## What a run is judged by
 
@@ -31,4 +45,4 @@ One run at a time, then a 250 ms rest: starting a sandbox can block the server f
 30 ms. With `keep: 'all'`, 20 values wait at most, and past that the newest is skipped. A
 run has 60 s, not counting waits for the user. An agent can have 20 attached.
 
-They last as long as the process.
+They last as long as the process, and so do their questions.

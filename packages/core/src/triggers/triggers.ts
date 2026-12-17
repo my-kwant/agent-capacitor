@@ -2,14 +2,16 @@ import { setTimeout as pause } from 'node:timers/promises';
 import type { Subscription } from 'rxjs';
 import type { Agent } from '../agents/agents.ts';
 import { parseTarget, targetLabel } from '../capability/target.ts';
-import { Labels } from '../policy/labels.ts';
-import type { Kept } from '../programs/programs.ts';
+import type { Labels } from '../policy/labels.ts';
 import { gather } from '../runs/collect.ts';
 import type { Gate } from '../runs/gate.ts';
-import { askTheUser, askerFor, type Invoker } from '../runs/invoker.ts';
+import { askerFor, type Invoker } from '../runs/invoker.ts';
 import { handOver } from '../runs/receiver.ts';
 import { Run } from '../runs/run.ts';
 import type { Signal } from '../runs/signal.ts';
+import { SYSTEM, type Approval } from '../runs/ui.ts';
+import { labelsOf } from './foresee.ts';
+import { ANSWER_WITHIN_MS, patience, type Patience } from './patience.ts';
 import { triggerReceiver, type Attachment } from './trigger-receiver.ts';
 import { IDLE, arrived, finished, type Keep, type Turn, type Turns } from './turns.ts';
 
@@ -55,7 +57,10 @@ export class Triggers {
 	private readonly attached = new Map<string, Attached>();
 	private lastId = 0;
 
-	constructor(private readonly gate: Gate) { }
+	constructor(
+		private readonly gate: Gate,
+		private readonly answerWithinMs = ANSWER_WITHIN_MS,
+	) { }
 
 	list(): AttachedInfo[] {
 		return [...this.attached.values()].map((each) => each.info());
@@ -90,7 +95,11 @@ export class Triggers {
 		if (request.input !== undefined) {
 			attachment.input = request.input;
 		}
-		const receiver = triggerReceiver((approved, labels) => this.start(agent, approved, labels));
+		const receiver = triggerReceiver({
+			who: agent,
+			caps: gate.caps,
+			start: (approved, labels) => this.start(agent, approved, labels),
+		});
 		const handed = await handOver(attachment, holds, receiver, askerFor(agent.conversation, gate.ui));
 		return handed.kind === 'accepted' ? { ok: true, id: handed.result } : { ok: false, error: handed.reason };
 	}
@@ -136,7 +145,7 @@ export class Triggers {
 	private start(agent: Agent, attachment: Attachment, labels: Labels): string {
 		this.lastId += 1;
 		const id = `t${this.lastId}`;
-		const attached = new Attached(this.gate, agent, id, attachment, labels, () => this.attached.delete(id));
+		const attached = new Attached(this.gate, agent, id, attachment, labels, this.answerWithinMs, () => this.attached.delete(id));
 		// Listed first: one that ends at once takes itself off.
 		this.attached.set(id, attached);
 		attached.listen();
@@ -151,6 +160,8 @@ class Attached {
 	private listening: Subscription | undefined;
 	private triggerEnded = false;
 	private readonly stopped = new AbortController();
+	/** One for the trigger and all its runs, so only one question of theirs waits at a time. */
+	private readonly patience: Patience;
 
 	constructor(
 		private readonly gate: Gate,
@@ -158,8 +169,11 @@ class Attached {
 		readonly id: string,
 		private readonly attachment: Attachment,
 		private readonly holds: Labels,
+		answerWithinMs: number,
 		private readonly onEnd: () => void,
-	) { }
+	) {
+		this.patience = patience(answerWithinMs, (question) => this.tellExpired(question));
+	}
 
 	/** Everything it was made from. */
 	get labels(): Labels {
@@ -249,6 +263,11 @@ class Attached {
 		return `trigger ${this.id} (${targetLabel(this.attachment.trigger.name)})`;
 	}
 
+	/** From the runtime, so it can't be taken for the agent's words. */
+	private tellExpired(question: Approval) {
+		this.gate.ui.notify(SYSTEM, { title: 'A question expired, so the answer was no', body: question.text });
+	}
+
 	/** To the user only: the agent isn't told how its runs go. */
 	private tell(text: string, error?: unknown) {
 		const detail = error === undefined ? undefined : error instanceof Error ? error.message : String(error);
@@ -266,11 +285,7 @@ class Attached {
 			holds,
 			// No "always": the answer would cover every run from then on.
 			rules: undefined,
-			escalate: askTheUser,
+			escalate: this.patience.ask,
 		};
 	}
-}
-
-function labelsOf(kept: Kept): Labels {
-	return kept.kind === 'program' ? kept.bundle.labels : Labels.none;
 }

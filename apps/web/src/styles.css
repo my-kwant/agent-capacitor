@@ -353,7 +353,8 @@ iframe {
 	color: var(--dim);
 }
 
-#notifications button {
+#notifications .heading button,
+.notification button {
 	margin-left: auto;
 	padding: 0;
 	font: inherit;
@@ -363,7 +364,8 @@ iframe {
 	cursor: pointer;
 }
 
-#notifications button:hover {
+#notifications .heading button:hover,
+.notification button:hover {
 	color: var(--text);
 }
 
@@ -382,6 +384,60 @@ iframe {
 .notification .body {
 	color: #a9b4bc;
 	white-space: pre-wrap;
+}
+
+#notifications section {
+	margin-bottom: 14px;
+}
+
+.question {
+	margin-top: 8px;
+	padding: 6px 10px 8px;
+	border-left: 3px solid var(--warn);
+	background: #15130d;
+	overflow-wrap: anywhere;
+}
+
+.question .from {
+	display: flex;
+	gap: 8px;
+	color: var(--dim);
+}
+
+.question .text {
+	color: var(--warn);
+	white-space: pre-line;
+}
+
+.question pre {
+	margin: 6px 0;
+	max-height: 200px;
+	overflow-y: auto;
+	color: #a9b4bc;
+	white-space: pre-wrap;
+}
+
+.question .options {
+	display: flex;
+	gap: 10px;
+	margin: 6px 0;
+}
+
+.question button {
+	font: inherit;
+	color: var(--text);
+	background: transparent;
+	border: 1px solid var(--line);
+	padding: 1px 8px;
+	cursor: pointer;
+}
+
+.question button:hover {
+	border-color: var(--dim);
+}
+
+.question .until {
+	color: var(--dim);
 }
 
 /* Too narrow for two columns: above the log. */
