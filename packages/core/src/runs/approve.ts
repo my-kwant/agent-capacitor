@@ -1,6 +1,6 @@
 import { ruleToChange, ruleToSend, subjectOf } from '../policy/decide.ts';
 import type { Principal } from '../policy/principal.ts';
-import type { Taint } from '../policy/taint.ts';
+import type { Labels } from '../policy/labels.ts';
 import type { CatalogueEntry } from '../capability/catalogue.ts';
 import type { Approval, Choice, GateUi, Hold } from './ui.ts';
 
@@ -9,14 +9,14 @@ export type StartRequest = {
 	cap: CatalogueEntry;
 	input: unknown;
 	/** Everything the run holds, not what `who` holds now. */
-	taint: Taint;
+	holds: Labels;
 	signal: AbortSignal;
 	hold: Hold;
 };
 
 /** Follows the rules for starting a call (policy/README.md), asking the user where they say to. Throws if refused. */
 export async function askBeforeStarting(ui: GateUi, caps: ReadonlyMap<string, CatalogueEntry>, request: StartRequest) {
-	const { who, cap, input, taint, signal, hold } = request;
+	const { who, cap, input, holds, signal, hold } = request;
 	const detail = input === undefined || input === null ? undefined : JSON.stringify(input, null, 2);
 
 	// Not by voice: a misheard "yes" mustn't send or change anything.
@@ -28,7 +28,7 @@ export async function askBeforeStarting(ui: GateUi, caps: ReadonlyMap<string, Ca
 		return hold(ui.ask(approval, signal));
 	};
 
-	const toSend = ruleToSend(who, cap, taint);
+	const toSend = ruleToSend(who, cap, holds);
 	if (toSend === 'deny') {
 		throw new Error(`${who.name} may not send private data to ${cap.name}: the user's policy denies it.`);
 	}
@@ -41,7 +41,7 @@ export async function askBeforeStarting(ui: GateUi, caps: ReadonlyMap<string, Ca
 
 	// Decided after the wait above, so a rule set meanwhile counts.
 	const { description } = cap.capability;
-	const toChange = ruleToChange(who, subjectOf(caps, cap.name)!, taint);
+	const toChange = ruleToChange(who, subjectOf(caps, cap.name)!, holds);
 	if (toChange.rule === 'allow') {
 		return;
 	}

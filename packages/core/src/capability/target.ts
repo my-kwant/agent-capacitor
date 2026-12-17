@@ -12,7 +12,7 @@ export function parseCapabilityRef(text: string): CapabilityRef {
 	return projection === undefined ? { cap } : { cap, projection };
 }
 
-/** The text rules and taint are keyed by. */
+/** The text rules and labels are keyed by. */
 export function capabilityRefText({ cap, projection }: CapabilityRef): string {
 	return projection === undefined ? cap : `${cap}#${projection}`;
 }

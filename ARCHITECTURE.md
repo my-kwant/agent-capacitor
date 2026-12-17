@@ -41,10 +41,10 @@ page (apps/web) ──POST /input──▶ http.ts ──▶ commands.ts Shell
     │                                                 host: open · next · close · sleep · log
     │                                                     ▼
     │                            the gate asks who: reaches · ruleFor; asks the user (GateUi)
-    │                                    · taint · SharedRuns.open → an Observable over invoke(capability)
+    │                                    · labels · SharedRuns.open → an Observable over invoke(capability)
     │                            sinks subscribe: collect · a view · the Inbox a program pulls from
     │                                                     ▼
-    │                            agent.readRules(taint) decide; mayRead shows, asks, `receive`s
+    │                            agent.readRules(labels) decide; mayRead shows, asks, `receive`s
     └──────────── Terminal.emit(PageEvent) ◀── GateUi / Surface ◀─────┘
 ```
 

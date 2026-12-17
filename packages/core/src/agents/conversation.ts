@@ -1,7 +1,7 @@
-import { Taint } from '../policy/taint.ts';
+import { Labels } from '../policy/labels.ts';
 import type { Store } from './store.ts';
 
-/** One agent's messages with its model, and their taint. Neither means anything without the other, so both clear together. */
+/** One agent's messages with its model, and the labels of what is in them. Neither means anything without the other, so both clear together. */
 export class Conversation {
 	constructor(
 		private readonly store: Store,
@@ -14,17 +14,17 @@ export class Conversation {
 	}
 
 	/** What the agent has read in it. */
-	get taint(): Taint {
-		return this.store.contexts.get(this.agentName) ?? Taint.none;
+	get holds(): Labels {
+		return this.store.contexts.get(this.agentName) ?? Labels.none;
 	}
 
 	keep(messages: unknown[]) {
 		this.store.conversations.set(this.agentName, messages);
 	}
 
-	/** The agent was given something derived from `taint`. */
-	receive(taint: Taint) {
-		this.store.contexts.set(this.agentName, this.taint.plus(taint));
+	/** The agent was given something derived from what `labels` names. */
+	receive(labels: Labels) {
+		this.store.contexts.set(this.agentName, this.holds.plus(labels));
 	}
 
 	startFresh() {

@@ -283,8 +283,8 @@ export class Shell {
 
 	/** What an agent's conversation has already read, which a tighter rule doesn't take back. */
 	private heldText(agent: Agent): string {
-		const { sources: read } = agent.conversation.taint;
-		if (read.size === 0) {
+		const read = agent.conversation.holds.sources;
+		if (read.length === 0) {
 			return '';
 		}
 		const sources = [...read].sort().map((source) => (source === NO_RECORD ? source : `${CAPS_PREFIX}${source}`));

@@ -11,7 +11,7 @@ export { zodSource } from './capability/zod-source.ts';
 export * from './policy/decide.ts';
 export * from './policy/principal.ts';
 export * from './policy/rule.ts';
-export * from './policy/taint.ts';
+export * from './policy/labels.ts';
 
 export { PROGRAM_NAME, importRefusal, type ImportRule } from './programs/imports.ts';
 export type { ProgramRecord, Programs } from './programs/programs.ts';

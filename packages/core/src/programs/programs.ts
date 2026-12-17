@@ -2,7 +2,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Gives } from '../capability/define.ts';
 import type { CatalogueEntry } from '../capability/catalogue.ts';
-import { Taint } from '../policy/taint.ts';
+import { Labels } from '../policy/labels.ts';
 import { bundleProgram } from './bundle.ts';
 import { importsRefused } from './imports.ts';
 import { kindFromTypes } from './kind.ts';
@@ -18,21 +18,21 @@ export type ProgramRecord =
 
 type Kept<Value> = { get(key: string): Value | undefined; set(key: string, value: Value): void };
 
-/** Both keyed "<agent>/<name>". `authored`: each program's taint. */
-type ProgramTables = { readonly programs: Kept<ProgramRecord>; readonly authored: Kept<Taint> };
+/** Both keyed "<agent>/<name>". `authored`: what each program's agent held when it wrote it. */
+type ProgramTables = { readonly programs: Kept<ProgramRecord>; readonly authored: Kept<Labels> };
 
 /** Who writes the programs. */
 export type Author = ProgramsOwner & {
-	readonly taint: Taint;
-	/** Adds `taint` to its own, if it may read that without asking; says whether it did. */
-	takeIn(taint: Taint): boolean;
+	readonly holds: Labels;
+	/** Adds `labels` to what it holds, if it may read that without asking; says whether it did. */
+	takeIn(labels: Labels): boolean;
 };
 
 /**
- * A program ready to run, or why it doesn't build. `taint`: its own and that of the
+ * A program ready to run, or why it doesn't build. `labels`: its own and that of the
  * programs it imports. `error` can quote them, so it has the same.
  */
-export type Bundle = { taint: Taint } & ({ ok: true; script: string } | { ok: false; error: string });
+export type Bundle = { labels: Labels } & ({ ok: true; script: string } | { ok: false; error: string });
 
 /** Excludes the working files a check leaves in the home, such as x.kind.ts. */
 const PROGRAM_FILE = /^[a-z][a-z0-9-]*\.ts$/;
@@ -50,7 +50,7 @@ export class Programs {
 
 	/** Writes a program, typechecks it, and records what was found and what its author held. */
 	async save(name: string, source: string): Promise<CheckResult> {
-		const written = this.owner.taint;
+		const written = this.owner.holds;
 		const workspace = await openWorkspace(this.dirs, this.owner);
 		const refused = importsRefused(source, workspace.home, { kind: 'program', home: workspace.home });
 		if (refused.length > 0) {
@@ -59,13 +59,13 @@ export class Programs {
 		}
 
 		// Until the new source is in place and checked, it counts as both.
-		this.tables.authored.set(this.keyOf(name), this.taintOf(name).plus(written));
+		this.tables.authored.set(this.keyOf(name), this.labelsOf(name).plus(written));
 		await writeTsconfig(workspace, name, [`${name}.ts`]);
 		await writeFile(join(workspace.home, `${name}.ts`), source);
 		const { result, programs } = await typecheck(workspace, name);
 		const imported = programs.filter((program) => program !== name);
 		const buildable = this.buildOn(imported);
-		this.tables.authored.set(this.keyOf(name), written.plus(this.taintOfAll(imported)));
+		this.tables.authored.set(this.keyOf(name), written.plus(this.labelsOfAll(imported)));
 		return this.record(name, buildable.ok ? result : buildable, workspace);
 	}
 
@@ -76,21 +76,21 @@ export class Programs {
 	}
 
 	/** What the agent held when it wrote `name`. */
-	taintOf(name: string): Taint {
-		return this.tables.authored.get(this.keyOf(name)) ?? Taint.unknown;
+	labelsOf(name: string): Labels {
+		return this.tables.authored.get(this.keyOf(name)) ?? Labels.unknown;
 	}
 
-	private taintOfAll(names: readonly string[]): Taint {
-		return names.reduce((taint, name) => taint.plus(this.taintOf(name)), Taint.none);
+	private labelsOfAll(names: readonly string[]): Labels {
+		return names.reduce((labels, name) => labels.plus(this.labelsOf(name)), Labels.none);
 	}
 
 	/**
 	 * Whether the agent may build on `names`. A check's result can give away a
-	 * constant in what it read, so the agent takes in their taint, or gets
+	 * constant in what it read, so the agent takes in their labels, or gets
 	 * this refusal in place of the result.
 	 */
 	private buildOn(names: readonly string[]): CheckResult {
-		const refused = names.filter((name) => !this.owner.takeIn(this.taintOf(name)));
+		const refused = names.filter((name) => !this.owner.takeIn(this.labelsOf(name)));
 		if (refused.length === 0) {
 			return { ok: true };
 		}
@@ -147,7 +147,7 @@ export class Programs {
 	async bundle(name: string): Promise<Bundle> {
 		const { home } = await openWorkspace(this.dirs, this.owner);
 		const { programs, ...built } = await bundleProgram(home, name, this.caps);
-		return { ...built, taint: this.taintOfAll(programs) };
+		return { ...built, labels: this.labelsOfAll(programs) };
 	}
 
 	private keyOf(name: string): string {

@@ -684,11 +684,10 @@ with a view. The rules are the ones every run follows.
 
 ### When nobody is there
 
-A call that has to ask is refused, and that run fails. You get a notification
-saying what it wanted to do. Nothing waits for an answer, and nothing is approved in
-advance. To let a change through unattended, allow it for that capability
-(`/allow @<agent> change caps/<group>/<name>`). That doesn't cover a change after
-outside text or a destructive one: those always ask, so they never run unattended.
+A call that has to ask is paused until you answer, and the question waits in the
+notifications column. You can also grant it ahead of time, when attaching. (Decided
+2026-12-16, replacing "refused, and you are notified".) The rules are in
+[the model](packages/core/src/policy/MODEL.md#when-nobody-is-there).
 
 ### `notify` (built 2026-12-16)
 
@@ -766,7 +765,7 @@ again, so it needs more than the rest:
 - What the agent holds at that moment counts, not what it held when attaching.
 - The event reaches it through its read rule. If that withholds it, the agent knows only that something fired, and the schema.
 - A budget of turns per hour and per day. Past it, events become notifications.
-- Nobody may be there, so calls that ask are refused, as above.
+- Nobody may be there, so calls that ask are paused, as above.
 
 A button on a notification could be a stream too: pressing it is an event.
 

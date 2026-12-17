@@ -47,7 +47,7 @@ export async function bundleProgram(home: string, name: string, caps: ReadonlyMa
 				return undefined;
 			});
 
-			// Without this, a relative path could bundle any file on disk, with no policy check and no taint.
+			// Without this, a relative path could bundle any file on disk, with no policy check and no labels.
 			build.onResolve({ filter: /.*/ }, (args) => {
 				const importedByProgram = args.importer.startsWith(home + sep);
 				if (!importedByProgram) {

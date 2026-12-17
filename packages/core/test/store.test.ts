@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { mkdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
-import { Agents, DEFAULT_POLICY, HEADLESS, Gate, loadCaps, memoryStore, Taint, sqliteStore, type AgentRecord, type Store, type Table, collect } from '../src/index.ts';
+import { DatabaseSync } from 'node:sqlite';
+import { Agents, DEFAULT_POLICY, HEADLESS, Gate, loadCaps, memoryStore, Labels, NO_RECORD, sqliteStore, type AgentRecord, type Store, type Table, collect } from '../src/index.ts';
 
 // What is remembered about agents is in a store, which only the registry
 // (`Agents`) reads and writes: a second implementation can persist it, and two
@@ -82,12 +83,12 @@ describe(`the store, ${where}`, () => {
 		const store = newStore();
 		const agent = newAgent(registry('shared', store));
 		agent.rules.set('secret/shares', 'read', 'deny');
-		agent.conversation.receive(new Taint(['sensitive'], ['secret/salary']));
+		agent.conversation.receive(Labels.of('secret/salary', { sensitive: true }));
 
 		const restored = registry('shared', store).get(agent.name)!;
 		assert.deepEqual(restored.groups, agent.groups);
 		assert.equal(restored.ruleFor('secret/shares', 'read'), 'deny');
-		assert.deepEqual([...restored.conversation.taint.labels], ['sensitive']);
+		assert.deepEqual(restored.conversation.holds, Labels.of('secret/salary', { sensitive: true }));
 		// Holding private data, an outside call asks, and HEADLESS refuses.
 		const run = await collect(gate, { who: restored, owner: restored, name: 'caps/out/ping' });
 		assert.equal(run.ending.kind, 'failed');
@@ -96,13 +97,13 @@ describe(`the store, ${where}`, () => {
 	test('a second registry on the same store knows what each program was written from', async () => {
 		const store = newStore();
 		const agent = newAgent(registry('authored', store));
-		agent.conversation.receive(new Taint(['sensitive'], ['secret/salary']));
+		agent.conversation.receive(Labels.of('secret/salary', { sensitive: true }));
 		assert.ok((await agent.programs.save('kept', `export default async () => 184000;`)).ok);
 		agent.conversation.startFresh();
 
 		const restored = registry('authored', store).get(agent.name)!;
-		assert.equal(restored.conversation.taint.labels.size, 0);
-		assert.deepEqual(restored.programs.taintOf('kept'), new Taint(['sensitive'], ['secret/salary']));
+		assert.deepEqual(restored.conversation.holds.sources, []);
+		assert.deepEqual(restored.programs.labelsOf('kept'), Labels.of('secret/salary', { sensitive: true }));
 	});
 
 	test('every change reaches the store as a write', async () => {
@@ -110,7 +111,7 @@ describe(`the store, ${where}`, () => {
 		const agent = newAgent(registry('recorded', store));
 		agent.setPolicy({ read: 'ask' });
 		agent.rules.set('secret/shares', 'read', 'ask');
-		agent.conversation.receive(new Taint(['sensitive'], []));
+		agent.conversation.receive(Labels.of('secret/salary', { sensitive: true }));
 		agent.conversation.keep([{ role: 'user', content: 'hello' }]);
 		await agent.programs.save('bad', `export default async () => missing;`);
 		await agent.programs.save('bad', `export default async () => 1;`);
@@ -138,7 +139,7 @@ describe(`the store, ${where}`, () => {
 		const { store, writes } = recordingStore(newStore());
 		const agent = newAgent(registry('read-only', store));
 		writes.length = 0;
-		void agent.conversation.taint;
+		void agent.conversation.holds;
 		void agent.conversation.messages;
 		agent.capabilities();
 		agent.ruleFor('secret/shares', 'read');
@@ -147,22 +148,42 @@ describe(`the store, ${where}`, () => {
 
 	test('starting fresh clears the messages and what they held together', () => {
 		const agent = newAgent(registry('fresh', newStore()));
-		agent.conversation.receive(new Taint(['untrusted'], []));
+		agent.conversation.receive(Labels.of('mail/search', { untrusted: true }));
 		agent.conversation.keep([{ role: 'user', content: 'read this page' }]);
 		agent.conversation.startFresh();
 		assert.deepEqual(agent.conversation.messages, []);
-		assert.equal(agent.conversation.taint.labels.size, 0);
+		assert.deepEqual(agent.conversation.holds.sources, []);
 	});
 });
 }
 
 describe('the SQLite store', () => {
+	test('a row from before labels were kept by source gives each source all of them', () => {
+		const path = newFile();
+		sqliteStore(path).close();
+		const database = new DatabaseSync(path);
+		const put = (name: string, value: unknown) => database.prepare('INSERT INTO records VALUES (?, ?, ?)').run('contexts', name, JSON.stringify(value));
+		put('mixed', { labels: ['sensitive', 'untrusted'], sources: ['secret/salary', 'live/headlines'] });
+		put('plain', { labels: [], sources: ['live/ticks'] });
+		put('unnamed', { labels: ['sensitive'], sources: [] });
+		put('empty', { labels: [], sources: [] });
+		database.close();
+
+		const { contexts, close } = sqliteStore(path);
+		const both = { sensitive: true, untrusted: true };
+		assert.deepEqual(contexts.get('mixed'), Labels.of('secret/salary', both).plus(Labels.of('live/headlines', both)));
+		assert.deepEqual(contexts.get('plain'), Labels.of('live/ticks'));
+		assert.deepEqual(contexts.get('unnamed'), Labels.of(NO_RECORD, { sensitive: true }));
+		assert.deepEqual(contexts.get('empty'), Labels.none);
+		close();
+	});
+
 	test('what it was told is there when the file is opened again', async () => {
 		const path = newFile();
 		const store = sqliteStore(path);
 		const agent = newAgent(registry('reopened', store));
 		agent.rules.set('secret/shares', 'read', 'deny');
-		agent.conversation.receive(new Taint(['sensitive'], ['secret/salary']));
+		agent.conversation.receive(Labels.of('secret/salary', { sensitive: true }));
 		agent.conversation.keep([{ role: 'user', content: 'hello' }]);
 		await agent.programs.save('bad', `export default async () => missing;`);
 		store.close();
@@ -171,7 +192,7 @@ describe('the SQLite store', () => {
 		const restored = registry('reopened', reopened).get(agent.name)!;
 		assert.deepEqual(restored.policy, POLICY);
 		assert.equal(restored.ruleFor('secret/shares', 'read'), 'deny');
-		assert.deepEqual(restored.conversation.taint, new Taint(['sensitive'], ['secret/salary']));
+		assert.deepEqual(restored.conversation.holds, Labels.of('secret/salary', { sensitive: true }));
 		assert.deepEqual(restored.conversation.messages, [{ role: 'user', content: 'hello' }]);
 		assert.equal(restored.programs.isBroken('bad'), true);
 		assert.ok(restored.capabilities().length > 0);

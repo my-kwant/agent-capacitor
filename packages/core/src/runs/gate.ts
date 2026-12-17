@@ -1,7 +1,7 @@
 import type { Observable } from 'rxjs';
 import type { Agent } from '../agents/agents.ts';
 import type { Principal } from '../policy/principal.ts';
-import { Taint } from '../policy/taint.ts';
+import { Labels } from '../policy/labels.ts';
 import { runInSandbox, type Shape } from '../programs/sandbox/quickjs.ts';
 import { NOTIFY } from '../capability/built-ins.ts';
 import { notifyWith } from '../capability/built-in/notify.ts';
@@ -147,8 +147,8 @@ export class Gate {
 		const bundle = await owner.programs.bundle(name);
 		const { run } = options;
 		// What the run started with is judged anyway, and needs no second question to read.
-		if (!run.startedWith.covers(bundle.taint)) {
-			run.add(bundle.taint);
+		if (!run.startedWith.covers(bundle.labels)) {
+			run.add(bundle.labels);
 		}
 		// Only now: the error can quote the programs it was built from.
 		if (!bundle.ok) {
@@ -177,15 +177,15 @@ export class Gate {
 		if (ref.projection !== undefined && (!projection || !projectionInfo)) {
 			throw new Error(`"caps/${ref.cap}" has no projection "${ref.projection}".`);
 		}
-		await askBeforeStarting(this.ui, this.caps, { who, cap, input, taint: run.taint, signal, hold });
+		await askBeforeStarting(this.ui, this.caps, { who, cap, input, holds: run.holds, signal, hold });
 
 		if (cap.name === NOTIFY) {
 			// Nothing comes back, so the run has read nothing more.
 			return this.notify(call);
 		}
 		const values = this.shared.open(cap, input);
-		// A projection taints as itself, not as its capability.
-		run.add(Taint.ofRead(cap, ref));
+		// A projection is labelled as itself, not as its capability.
+		run.add(Labels.ofRead(cap, ref));
 		if (!projection || !projectionInfo) {
 			return values;
 		}

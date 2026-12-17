@@ -1,6 +1,6 @@
 import type { CatalogueEntry } from '../capability/catalogue.ts';
 import type { Action, Rule } from './rule.ts';
-import { Taint } from './taint.ts';
+import { Labels } from './labels.ts';
 
 /** Who a run is for. The gate asks these questions and nothing else. */
 export interface Principal {
@@ -11,7 +11,7 @@ export interface Principal {
 	reaches(cap: CatalogueEntry): boolean;
 	ruleFor(subjectName: string, action: Action): Rule;
 	/** What it holds now. A run it starts keeps this. */
-	readonly taint: Taint;
+	readonly holds: Labels;
 	/** Where an "always" is kept. Undefined: nowhere, so it is never offered. */
 	readonly rules: { set(subjectName: string, action: Action, rule: Rule): void } | undefined;
 }
@@ -22,6 +22,6 @@ export const USER: Principal = {
 	sender: 'root',
 	reaches: () => true,
 	ruleFor: (_subjectName, action) => (action === 'read' ? 'allow' : 'ask'),
-	taint: Taint.none,
+	holds: Labels.none,
 	rules: undefined,
 };

@@ -1,6 +1,6 @@
 import { chmodSync, closeSync, openSync } from 'node:fs';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
-import { Taint, type Label } from '../policy/taint.ts';
+import { Labels, NO_RECORD, type Source, type SourceLabels } from '../policy/labels.ts';
 import type { Store, Table } from './store.ts';
 
 // A Store in one SQLite file: one table of JSON values, read whole at open and
@@ -12,12 +12,24 @@ function asItIs<Value>(): Codec<Value> {
 	return { encode: (value) => value, decode: (json) => json as Value };
 }
 
-/** Labels and sources are Sets, which JSON has no form for. */
-const TAINT: Codec<Taint> = {
-	encode: (taint) => ({ labels: [...taint.labels], sources: [...taint.sources] }),
+type StoredLabels =
+	| { bySource: [Source, SourceLabels][] }
+	/** An older row, which doesn't say which source had which label. */
+	| { labels: string[]; sources: Source[] };
+
+/** Labels hold a Map, which JSON has no form for. */
+const LABELS: Codec<Labels> = {
+	encode: (labels): StoredLabels => ({ bySource: [...labels.bySource] }),
 	decode: (json) => {
-		const stored = json as { labels: Label[]; sources: string[] };
-		return new Taint(stored.labels, stored.sources);
+		const stored = json as StoredLabels;
+		if ('bySource' in stored) {
+			return new Labels(stored.bySource);
+		}
+		// Any source could have had each label, so all of them get it.
+		const each: SourceLabels = { sensitive: stored.labels.includes('sensitive'), untrusted: stored.labels.includes('untrusted') };
+		const unnamed = stored.sources.length === 0 && stored.labels.length > 0;
+		const sources = unnamed ? [NO_RECORD] : stored.sources;
+		return new Labels(sources.map((source) => [source, each]));
 	},
 };
 
@@ -74,10 +86,10 @@ export function sqliteStore(path: string): SqliteStore {
 	return {
 		agents: tableIn(statements, 'agents', asItIs()),
 		overrides: tableIn(statements, 'overrides', asItIs()),
-		contexts: tableIn(statements, 'contexts', TAINT),
+		contexts: tableIn(statements, 'contexts', LABELS),
 		conversations: tableIn(statements, 'conversations', asItIs()),
 		programs: tableIn(statements, 'programs', asItIs()),
-		authored: tableIn(statements, 'authored', TAINT),
+		authored: tableIn(statements, 'authored', LABELS),
 		close: () => database.close(),
 	};
 }

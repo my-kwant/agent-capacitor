@@ -1,6 +1,6 @@
 import type { Policy } from '../policy/decide.ts';
 import type { Action, Rule } from '../policy/rule.ts';
-import type { Taint } from '../policy/taint.ts';
+import type { Labels } from '../policy/labels.ts';
 import type { ProgramRecord } from '../programs/programs.ts';
 
 // What is remembered about agents. README.md says what a store may rely on.
@@ -27,14 +27,14 @@ export interface Store {
 	agents: Table<AgentRecord>;
 	/** Each agent's rules for single capabilities. */
 	overrides: Table<SubjectRules>;
-	/** The taint of each agent's conversation. */
-	contexts: Table<Taint>;
+	/** What each agent's conversation holds. */
+	contexts: Table<Labels>;
 	/** Each agent's messages with its model. */
 	conversations: Table<unknown[]>;
 	/** What each program's last save found. */
 	programs: Table<ProgramRecord>;
-	/** The taint of each program: what its agent held when it wrote it. */
-	authored: Table<Taint>;
+	/** What each program's agent held when it wrote it. */
+	authored: Table<Labels>;
 }
 
 /** A store that lasts as long as the process. */

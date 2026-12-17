@@ -1,10 +1,10 @@
 import type { Agent } from '../agents/agents.ts';
-import { NO_RECORD, type Taint } from '../policy/taint.ts';
+import { NO_RECORD, type Labels } from '../policy/labels.ts';
 import type { Approval, Choice, GateUi } from './ui.ts';
 
-/** Whether `agent` may read output derived from `taint` without the user being asked. A run that read nothing is readable. */
-export function readable(agent: Agent, taint: Taint): boolean {
-	return agent.readRule(taint) === 'allow';
+/** Whether `agent` may read output derived from what `labels` names without the user being asked. A run that read nothing is readable. */
+export function readable(agent: Agent, labels: Labels): boolean {
+	return agent.readRule(labels) === 'allow';
 }
 
 /**
@@ -12,14 +12,14 @@ export function readable(agent: Agent, taint: Taint): boolean {
  * the rule says to. What it may have is added to its conversation here, so no
  * sink can hand over output without recording it.
  */
-export async function mayRead(ui: GateUi, agent: Agent, value: unknown, taint: Taint, title: string): Promise<boolean> {
-	const rule = agent.readRule(taint);
+export async function mayRead(ui: GateUi, agent: Agent, value: unknown, labels: Labels, title: string): Promise<boolean> {
+	const rule = agent.readRule(labels);
 	if (rule === 'allow') {
 		ui.show(title, value, agent.name);
-		agent.conversation.receive(taint);
+		agent.conversation.receive(labels);
 		return true;
 	}
-	const rules = agent.readRules(taint);
+	const rules = agent.readRules(labels);
 	ui.show(title, value);
 	if (rule === 'deny') {
 		return false;
@@ -27,19 +27,19 @@ export async function mayRead(ui: GateUi, agent: Agent, value: unknown, taint: T
 
 	const asking = rules.filter((source) => source.rule === 'ask').map(({ source }) => source);
 	const allowed = rules.filter((source) => source.rule === 'allow').map(({ source }) => source);
-	const answer = await ui.ask(readQuestion(agent, taint, asking, allowed));
+	const answer = await ui.ask(readQuestion(agent, labels, asking, allowed));
 	if (answer === 'no') {
 		return false;
 	}
 	if (answer === 'always') {
 		allowAlways(ui, agent, asking);
 	}
-	agent.conversation.receive(taint);
+	agent.conversation.receive(labels);
 	return true;
 }
 
-function readQuestion(agent: Agent, taint: Taint, asking: string[], allowed: string[]): Approval {
-	const isPrivate = taint.labels.has('sensitive');
+function readQuestion(agent: Agent, labels: Labels, asking: string[], allowed: string[]): Approval {
+	const isPrivate = labels.sensitive;
 	const what = isPrivate ? 'private data' : 'this';
 	const sources = asking.join(', ');
 	// What is already allowed is named too: the question is about the output, which mixes them.

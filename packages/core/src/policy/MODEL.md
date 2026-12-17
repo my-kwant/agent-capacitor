@@ -1,7 +1,7 @@
 # The movement model
 
 Status, 2026-12-16: everything up to "Every movement today" says what the code does, with
-both leaks this page found now fixed. "The proposed shape" isn't built. Edit anything that
+both leaks this page found now fixed. "The proposed shape" is, apart from its first step, not built. Edit anything that
 doesn't match how you think about it.
 
 ## The idea
@@ -80,7 +80,7 @@ run, later, it keeps the labels it was given.
 
 | From | To | Labels carried by | Holds? |
 |---|---|---|---|
-| a capability | the run that called it | `Taint.ofRead`, `Run.add` | yes |
+| a capability | the run that called it | `Labels.ofRead`, `Run.add` | yes |
 | a run | a capability | checked in `Gate.admit` | yes, but see **stored data** |
 | a run | your screen | nothing to carry | yes |
 | a run | a notification | nothing to carry; the sender is told nothing, not even whether it was shown | yes |
@@ -112,7 +112,7 @@ while a view is open, and the view can read it and send it out without asking.
 
 ## The proposed shape
 
-Agreed in outline 2026-12-16. Not built. The aim is that a new kind of invoker or
+Agreed in outline 2026-12-16. Only `Labels` is built. The aim is that a new kind of invoker or
 receiver is one new type, and can't be added without saying what it holds and what it accepts.
 
 ```ts
@@ -156,7 +156,7 @@ since how a run ends can tell a secret.
 | A conversation | yes | yes | its agent's read rule | asks you, may offer "always" |
 | A program's run | yes | yes | anything, and keeps the labels | passes it to whoever started the run |
 | A view | yes | yes | anything, and keeps the labels | asks you, never "always" |
-| A trigger | yes | yes | attaching asks, then it keeps the labels | "no": nobody may be there |
+| A trigger | yes | yes | attaching asks, then it keeps the labels | waits for you, see [When nobody is there](#when-nobody-is-there) |
 | A capability's input | no | yes | its invoker's send and change rules, from `external` and `effect` | |
 
 An **agent** is the name, directory and rules that its conversations, views and triggers
@@ -190,12 +190,22 @@ type Declassification = {
 - The prompt shows the output's schema and a real result, and says the agent chooses the input (finding 3).
 - "Let this one value through" comes first; the standing grant second.
 
+### When nobody is there
+
+A trigger's call that needs to ask is paused, not refused. The question waits in the
+notifications column.
+
+- **It pauses when** private data is about to leave, or a change follows outside text. Reading alone never pauses it.
+- **Attaching says so first**: "If this program reads private data and then tries to send something out, or reads outside text and then tries to change something, it will pause until you approve." Where its imports show that it will pause every time, the prompt says that, and offers the grant.
+- **A grant made ahead** lets such a call through. It covers one agent, one program version and one destination.
+- **What is approved is that one call**, with the input it had. At most one waits per trigger, its age is shown, and it expires.
+
 ### Order of work
 
 Behaviour stays the same through step 3. The scenarios must pass unchanged after each.
 
-1. `Labels` per source, and `Signal`, in place of `Taint` and bare values. Private data still makes everything mixed with it count as private.
-2. `Receiver`: one hand-over function, and a capability's send and change rules behind `accepts`.
+1. **Done 2026-12-16.** `Labels` per source, in `policy/labels.ts`. Private data still makes everything mixed with it count as private.
+2. `Signal` and `Receiver`: one hand-over function, and a capability's send and change rules behind `accepts`. They come together, since until there is a receiver nothing reads the labels on a signal. A run stopped by a time limit sends no last signal, so its labels come from the run.
 3. `Invoker`: `Principal` gains `escalate`, and the conversation takes over from the agent as the one that holds labels.
 4. Triggers, the first new kind. If one needs a special case in the runtime, the shape is wrong.
 5. Declassifiers written by agents, then messages between agents.
@@ -216,7 +226,7 @@ If a feature doesn't fit, stop and decide its rule first.
 
 ## To decide
 
-1. **What may run with nobody there?** A trigger can't send private data or make a change after outside text, since both ask and nobody answers. A system that runs itself will need some of that. Suggested: a grant made ahead, with the shape of a declassification: one agent, one program version, one destination. Until then such a call is refused and you are notified.
+1. **How long does a paused call wait, does it survive a restart, and may a grant cover a destructive change?** Open until triggers are built. Suggested for the last: no, those ask every time.
 2. **May a trigger start work that starts more work?** Agents waking agents can loop. Suggested: a run keeps the chain of what started it, with one budget for the whole chain.
 3. **Should a declassification fix the input too?** Suggested: yes by default. It closes finding 3 for code you didn't write.
 4. **Should stored data keep its labels?** Suggested: not yet, until there is a real case to design against. If so, the label belongs on the stored data, not on whatever reads it.
@@ -227,5 +237,10 @@ Decided:
 - 2026-12-15: after `/fresh`, a view that is still open stays open and keeps its labels.
 - 2026-12-16: a program runs with its invoker's reach, not its author's. More than that takes a grant from you.
 - 2026-12-16: a grant covers one agent, not the program wherever it is used.
+- 2026-12-16: with nobody there, a call that asks is paused, and a grant can be made ahead.
+
+Pinned: a reviewer, a model with no context and no tools. It could explain a program when
+you are asked for a grant, or turn outside text into one of a few fixed answers. It
+wouldn't clear labels on its own judgement, since the text it reads can mislead it.
 
 When step 3 is done, fold this page into the [README](README.md).

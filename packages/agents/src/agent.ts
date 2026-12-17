@@ -241,10 +241,10 @@ async function showView(gate: Gate, surface: Surface, agent: Agent, args: Record
 		return compiled;
 	}
 
-	// One run for the view: its program and its own calls add to the same taint, and nothing it shows comes back here.
+	// One run for the view: its program and its own calls add to the same labels, and nothing it shows comes back here.
 	const input = args.input;
 	const title = String(args.title ?? program);
-	// Made after the check, which adds the taint of the view's program to the agent's.
+	// Made after the check, which adds the labels of the view's program to the agent's.
 	const view = viewPrincipal(agent, title);
 	const run = Run.startedBy(view);
 	const { values } = source.open(input, { run });
@@ -264,7 +264,7 @@ function viewPrincipal(agent: Agent, title: string): Principal {
 		sender: agent.name,
 		reaches: (cap) => agent.reaches(cap),
 		ruleFor: (subjectName, action) => agent.ruleFor(subjectName, action),
-		taint: agent.taint,
+		holds: agent.holds,
 		// No "always": a script in the view could press the button from then on.
 		rules: undefined,
 	};

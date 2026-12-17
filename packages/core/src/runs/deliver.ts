@@ -79,7 +79,7 @@ export async function deliver(gate: Gate, agent: Agent, request: DeliverRequest)
 /** A schema can hold a constant its author had read, so it is shown only where that is already held. */
 function mayKnowSource(agent: Agent, name: string): boolean {
 	const target = parseTarget(name);
-	return target.kind === 'capability' || agent.taint.covers(agent.programs.taintOf(target.name));
+	return target.kind === 'capability' || agent.holds.covers(agent.programs.labelsOf(target.name));
 }
 
 function errorText(error: unknown): string {

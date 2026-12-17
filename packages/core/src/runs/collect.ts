@@ -1,6 +1,6 @@
 import { take, type Subscription } from 'rxjs';
 import type { Gives } from '../capability/define.ts';
-import type { Taint } from '../policy/taint.ts';
+import type { Labels } from '../policy/labels.ts';
 import type { Shape } from '../programs/sandbox/quickjs.ts';
 import { Deadline } from './deadline.ts';
 import type { Gate, RunTarget } from './gate.ts';
@@ -28,7 +28,7 @@ export type CollectResult = {
 	/** A stream that ended empty is still "many"; "none" has no values by design. */
 	gives: Gives;
 	/** What it read. What it started with, whoever started it holds already. */
-	read: Taint;
+	read: Labels;
 	ending: Ending;
 	/** The schemas the run declares, as zod source, once it has started. */
 	schema: string | undefined;

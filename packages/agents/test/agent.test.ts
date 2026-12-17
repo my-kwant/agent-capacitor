@@ -3,7 +3,7 @@ import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { firstValueFrom } from 'rxjs';
-import { Agents, HEADLESS, Gate, Taint, loadCaps, type Agent, type Approval, type CatalogueEntry } from '@ajit/core';
+import { Agents, HEADLESS, Gate, Labels, loadCaps, type Agent, type Approval, type CatalogueEntry } from '@ajit/core';
 import { converse, route, type Model, type Reply, type Surface, type ViewCall } from '../src/index.ts';
 
 const CAPS = join(import.meta.dirname, 'fixtures', 'caps');
@@ -75,7 +75,7 @@ describe("a view's calls", () => {
 	const VIEW = `export default function V(_: ViewProps) { return <div />; }`;
 
 	/** Shows a view over `feed` and returns the function its calls go through, with every approval the gate raised. */
-	async function shownView(feed: string, groups: string[], alreadyRead?: Taint) {
+	async function shownView(feed: string, groups: string[], alreadyRead?: Labels) {
 		const approvals: Approval[] = [];
 		const gate = new Gate(caps, { ...HEADLESS, ask: async (approval) => (approvals.push(approval), 'once') });
 		const agent = new Agents(caps, { caps: CAPS, homes: HOMES }).create('viewer', groups);
@@ -125,8 +125,8 @@ describe("a view's calls", () => {
 		assert.match(approvals[0]!.text, /leaves your network, after reading private data/);
 	});
 
-	const PRIVATE = new Taint(['sensitive'], ['secret/shares']);
-	const OUTSIDE = new Taint(['untrusted'], ['out/ping']);
+	const PRIVATE = Labels.of('secret/shares', { sensitive: true });
+	const OUTSIDE = Labels.of('out/ping', { untrusted: true });
 
 	test('a view holds the private data its agent had read when it wrote the view', async () => {
 		const { call, approvals } = await shownView('caps/act/restart', ['act', 'out'], PRIVATE);

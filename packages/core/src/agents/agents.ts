@@ -3,7 +3,7 @@ import { Conversation } from './conversation.ts';
 import { DEFAULT_POLICY, decide, judgedWithin, subjectOf, type Policy } from '../policy/decide.ts';
 import type { Principal } from '../policy/principal.ts';
 import { strictest, type Action, type Rule } from '../policy/rule.ts';
-import { NO_RECORD, type Taint } from '../policy/taint.ts';
+import { NO_RECORD, type Labels } from '../policy/labels.ts';
 import { Programs } from '../programs/programs.ts';
 import type { Dirs } from '../programs/workspace.ts';
 import { isBuiltIn, type CatalogueEntry } from '../capability/catalogue.ts';
@@ -58,8 +58,8 @@ class Agent implements Principal {
 	}
 
 	/** Its reasoning can depend on anything in its conversation. */
-	get taint(): Taint {
-		return this.conversation.taint;
+	get holds(): Labels {
+		return this.conversation.holds;
 	}
 
 	setPolicy(change: Partial<Policy>) {
@@ -75,25 +75,25 @@ class Agent implements Principal {
 		return [...this.shared.caps.values()].filter((cap) => this.reaches(cap));
 	}
 
-	takeIn(taint: Taint): boolean {
-		if (this.taint.covers(taint)) {
+	takeIn(labels: Labels): boolean {
+		if (this.holds.covers(labels)) {
 			return true;
 		}
-		if (this.readRule(taint) !== 'allow') {
+		if (this.readRule(labels) !== 'allow') {
 			return false;
 		}
-		this.conversation.receive(taint);
+		this.conversation.receive(labels);
 		return true;
 	}
 
-	/** Whether it may read something derived from `taint`: the strictest rule across its sources. */
-	readRule(taint: Taint): Rule {
-		return strictest(this.readRules(taint).map(({ rule }) => rule));
+	/** Whether it may read something derived from what `labels` names: the strictest rule across its sources. */
+	readRule(labels: Labels): Rule {
+		return strictest(this.readRules(labels).map(({ rule }) => rule));
 	}
 
-	/** Each source in `taint`, with its rule for reading it there. One the catalogue doesn't have is denied. */
-	readRules(taint: Taint): { source: string; rule: Rule }[] {
-		return [...taint.sources].map((source) => {
+	/** Each source in `labels`, with its rule for reading it there. One the catalogue doesn't have is denied. */
+	readRules(labels: Labels): { source: string; rule: Rule }[] {
+		return labels.sources.map((source) => {
 			if (source === NO_RECORD) {
 				return { source, rule: this.record.policy.readSensitive };
 			}
@@ -101,7 +101,7 @@ class Agent implements Principal {
 			if (!subject) {
 				return { source, rule: 'deny' as const };
 			}
-			return { source, rule: decide(this.record.policy, judgedWithin(taint, subject), 'read', this.rules.get(source, 'read')) };
+			return { source, rule: decide(this.record.policy, judgedWithin(labels, subject), 'read', this.rules.get(source, 'read')) };
 		});
 	}
 
