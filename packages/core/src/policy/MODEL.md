@@ -216,7 +216,7 @@ notifications column.
 Behaviour stays the same through step 3. The scenarios must pass unchanged after each.
 
 1. **Done 2026-12-16.** `Labels` per source, in `policy/labels.ts`. Private data still makes everything mixed with it count as private.
-2. **Done 2026-12-16.** `Signal` and `Receiver`, in [runs](../runs/README.md#handing-over). A receiver has a list of checks, not one `accepts`, since a call that both sends and changes asks two questions. A run stopped by a time limit sends no last signal, so its labels come from the run. Nothing acts on a signal's own labels until triggers: today's sinks either accept anything or judge a run whole.
+2. **Done 2026-12-16.** `Signal` and `Receiver`, in [runs](../runs/README.md#handing-over). A receiver has a list of checks, not one `accepts`, since a call that both sends and changes asks two questions. A run stopped by a time limit sends no last signal, so its labels come from the run. Triggers are the first to act on a signal's own labels.
 3. **Done 2026-12-16.** `Invoker`, in `runs/invoker.ts`. An agent is a `Principal` and holds nothing; its conversation, its views and their runs are invokers. A directory is still `reaches`, by group: granting one capability at a time can come with grants.
 4. **Done 2026-12-16, without the column.** Triggers, the first new kind, in [triggers](../triggers/README.md). The runtime needed no special case: a trigger is one more `Invoker`, attaching is one more `Receiver`, and the labels on a signal start each run. A call that has to ask waits, but its question is an ordinary prompt.
 5. Declassifiers written by agents, then messages between agents.
@@ -237,7 +237,7 @@ If a feature doesn't fit, stop and decide its rule first.
 
 ## To decide
 
-1. **How long does a paused call wait, does it survive a restart, and may a grant cover a destructive change?** Open until triggers are built. Suggested for the last: no, those ask every time.
+1. **May a grant cover a destructive change?** Suggested: no, those ask every time.
 2. **May a trigger start work that starts more work?** Agents waking agents can loop. Suggested: a run keeps the chain of what started it, with one budget for the whole chain.
 3. **Should a declassification fix the input too?** Suggested: yes by default. It closes finding 3 for code you didn't write.
 4. **Should stored data keep its labels?** Suggested: not yet, until there is a real case to design against. If so, the label belongs on the stored data, not on whatever reads it.
@@ -249,6 +249,7 @@ Decided:
 - 2026-12-16: a program runs with its invoker's reach, not its author's. More than that takes a grant from you.
 - 2026-12-16: a grant covers one agent, not the program wherever it is used.
 - 2026-12-16: with nobody there, a call that asks is paused, and a grant can be made ahead.
+- 2026-12-16: a question nobody answers expires after 24 hours, with a notification saying so, and the trigger goes on with its next value. It should last through a restart, once attachments do. Neither is built: today it waits for as long as the process runs.
 
 Pinned: a reviewer, a model with no context and no tools. It could explain a program when
 you are asked for a grant, or turn outside text into one of a few fixed answers. It

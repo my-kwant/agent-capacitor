@@ -1176,6 +1176,11 @@ Not done: running a projection directly with `run_program`.
 
 ## Later
 
+- **Running on a machine that is always on** (wanted, 2026-12-16). One long-lived Node runtime, with the page as one of its clients. In this order:
+  1. Remember attachments, due times, notifications and waiting questions. A run that a restart interrupts is reported, not replayed. Clock helpers (`after`, `every`, `daily`) whose due time the runtime keeps: `timer(new Date(Date.now() + 20 * 60_000))` starts its 20 minutes again when it is reopened.
+  2. Stay up: a service or a container, a clean shutdown, a limit on the page's event history, and sandboxes in workers.
+  3. Reach it from other devices: a login, HTTPS and a private network. Today it listens on 127.0.0.1 with no login, and whoever reaches the page is root.
+  4. Reach you: notifications to a phone, as an `external` capability.
 - Persistence.
 - Agents sharing data. Until then only the user's own words pass between them.
 - `@` autocomplete of agent names; splitting a question across agents.
