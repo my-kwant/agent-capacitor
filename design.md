@@ -768,6 +768,16 @@ Attaching, tried with the local model, three times each:
 | NAS over 40 °C, a quote every 10 minutes, every AAPL trade, a reminder in 20 minutes | 12 of 12 attached. The trades all used `keep: 'all'`, and the quote was always read in the program, not in the interval |
 | A question, a live view, one notification | 0 of 9 attached anything |
 
+What offering triggers does to tasks that don't need one, 2026-12-17, the same code both ways, three trials each:
+
+| | Absent | Offered |
+|---|---|---|
+| Ordinary tasks passed | 86/90 | 88/90 |
+| Interactive views passed | 17/18 | 17/18 |
+| First program or view accepted | 67/76 | 71/78 |
+| Prompt tokens for each model call, ordinary tasks | 3,131 | 3,604 |
+| Attached anything | | 0 of 108 |
+
 ### What it needs
 
 - `attach` and `detach` for agents, and a command that lists triggers.

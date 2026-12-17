@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { parseArgs } from 'node:util';
 import { firstValueFrom, take, takeUntil, timer, toArray } from 'rxjs';
-import { Agents, DEFAULT_POLICY, Gate, loadCaps, withoutLabels, type GateUi } from '@ajit/core';
+import { Agents, DEFAULT_POLICY, Gate, Triggers, loadCaps, withoutLabels, type GateUi } from '@ajit/core';
 import { converse, fixedClock, openaiModel, type Message, type Model, type Surface, type ViewCalls, type ViewSetup } from '@ajit/agents';
 import { scriptedModel } from '@ajit/server/demo';
 import { withRecording, type CallRecord } from './fixtures.ts';
@@ -22,6 +22,7 @@ import { TASKS, type Episode, type Kind, type Task } from './tasks.ts';
 //   --views plain|react|recharts|tailwind|full: what views are built with (see VIEW_SETUPS)
 //   --calls none|capabilities: whether a view may call capabilities (see ViewCalls).
 //     The `interactive` tasks need one that isn't none, and run one at a time.
+//   --triggers absent|offered: whether the agent is told it can attach programs, as the app tells it
 
 try {
 	loadEnvFile();
@@ -55,6 +56,8 @@ const { values: args } = parseArgs({
 		views: { type: 'string', default: 'plain' },
 		/** Whether views may call capabilities. Recorded in the results. */
 		calls: { type: 'string', default: 'none' },
+		/** Whether agents are offered attach and detach. Recorded in the results. */
+		triggers: { type: 'string', default: 'absent' },
 		/** A results file (a .partial.json from a run that died, too): its episodes are kept, and only the rest are run. */
 		resume: { type: 'string', default: '' },
 		/** Seconds before a model request is given up and tried once more. */
@@ -84,6 +87,7 @@ if (!viewStack) throw new Error(`--views must be one of ${Object.keys(VIEW_SETUP
 const CALLS: readonly ViewCalls[] = ['none', 'capabilities'];
 const calls = CALLS.find((c) => c === args.calls);
 if (!calls) throw new Error(`--calls must be one of ${CALLS.join(', ')}, not ${args.calls}.`);
+if (args.triggers !== 'absent' && args.triggers !== 'offered') throw new Error(`--triggers must be absent or offered, not ${args.triggers}.`);
 const viewSetup: ViewSetup = { ...viewStack, calls };
 // The eval's own capabilities: the same schemas as an app's, on fixed data.
 const CAPS = join(import.meta.dirname, '..', 'caps');
@@ -122,7 +126,7 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 	// Changes are approved, so a task can check what was done; nothing here asks to read.
 	const ui: GateUi = {
 		ask: async (approval) => (approvals.push(approval.text), task.approve ?? 'once'),
-		// Only triggers ask later, and no task attaches one.
+		// Only triggers ask later, and no task needs one.
 		askLater: async () => 'no',
 		show: (title, value, readBy) => void shown.push({ title, value, ...(readBy ? { readBy } : {}) }),
 		say: () => { },
@@ -134,6 +138,7 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 	const gate = new Gate(recorded, ui);
 	const agent = new Agents(recorded, { caps: CAPS, homes: HOMES }).create(`agent${++agentIds}`, task.groups, { ...DEFAULT_POLICY, ...task.policy });
 
+	const triggers = new Triggers(gate);
 	const replies: string[] = [];
 	const rendering: Promise<Rendered>[] = [];
 	const surface: Surface = {
@@ -182,9 +187,12 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 	};
 
 	try {
-		for (const text of task.messages) await converse(gate, { ...surface, say: (who, line) => (who === 'system' && /failed:/.test(line) ? (crashed = line) : surface.say(who, line)) }, model, agent, text, { clock: FIXTURE_CLOCK, views: viewSetup });
+		for (const text of task.messages) await converse(gate, { ...surface, say: (who, line) => (who === 'system' && /failed:/.test(line) ? (crashed = line) : surface.say(who, line)) }, model, agent, text, { clock: FIXTURE_CLOCK, views: viewSetup, ...(args.triggers === 'offered' ? { triggers } : {}) });
 	} catch (err) {
 		crashed = err instanceof Error ? err.message : String(err);
+	}
+	for (const { id } of triggers.list()) {
+		triggers.detach(id);
 	}
 	const views = await Promise.all(rendering);
 	const episode: Episode = { replies, views, calls, shown };
@@ -242,7 +250,7 @@ process.on('unhandledRejection', (err) => console.error(`\nunhandled rejection: 
 await mkdir(args.out, { recursive: true });
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const name = `authoring-${stamp}-${modelName.replace(/[^\w.-]+/g, '_')}-${args.views}${calls === 'none' ? '' : `-${calls}`}${args.label ? `-${args.label}` : ''}`;
-const saved = () => JSON.stringify({ model: modelName, label: args.label, temperature: temperature ?? 'server default', views: args.views, calls, trials, results }, null, 2);
+const saved = () => JSON.stringify({ model: modelName, label: args.label, temperature: temperature ?? 'server default', views: args.views, calls, triggers: args.triggers, trials, results }, null, 2);
 
 const jobs = tasks.flatMap((task) => Array.from({ length: trials }, (_, i) => ({ task, trial: i + 1 })));
 const results: Result[] = [];
