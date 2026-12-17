@@ -1,4 +1,4 @@
-import { PROGRAM_NAME, Run, deliver, targetLabel, type Observable, type Agent, type Choice, type Gate, type Principal, type Signal } from '@ajit/core';
+import { PROGRAM_NAME, Run, askTheUser, deliver, targetLabel, type Observable, type Agent, type Choice, type Gate, type Invoker, type Signal } from '@ajit/core';
 import { stamped, systemClock, type Clock } from './clock.ts';
 import { systemPrompt } from './prompt.ts';
 import { DEFAULT_VIEWS, compileView, viewImports, type ViewSetup } from './views.ts';
@@ -245,10 +245,10 @@ async function showView(gate: Gate, surface: Surface, agent: Agent, args: Record
 	const input = args.input;
 	const title = String(args.title ?? program);
 	// Made after the check, which adds the labels of the view's program to the agent's.
-	const view = viewPrincipal(agent, title);
+	const view = viewInvoker(agent, title);
 	const run = Run.startedBy(view);
-	const { signals } = source.open(input, { run });
-	const call: ViewCall = (name, callInput) => gate.resolve(view, undefined, name).open(callInput, { run }).signals;
+	const { signals } = source.open(input, run);
+	const call: ViewCall = (name, callInput) => gate.resolve(view, undefined, name).open(callInput, run).signals;
 	const id = surface.startView(agent.name, title, compiled.html, signals, call);
 	return { ok: true, id };
 }
@@ -257,16 +257,17 @@ async function showView(gate: Gate, surface: Surface, agent: Agent, args: Record
  * Who a view's calls are for: its agent's reach and rules. The agent may have
  * written anything it held into the view, so the view starts out holding that.
  */
-function viewPrincipal(agent: Agent, title: string): Principal {
+function viewInvoker(agent: Agent, title: string): Invoker {
 	const shortTitle = title.replace(/\s+/g, ' ').trim().slice(0, 40);
 	return {
 		name: `${agent.name}'s view "${shortTitle}"`,
 		sender: agent.name,
 		reaches: (cap) => agent.reaches(cap),
 		ruleFor: (subjectName, action) => agent.ruleFor(subjectName, action),
-		holds: agent.holds,
+		holds: agent.conversation.holds,
 		// No "always": a script in the view could press the button from then on.
 		rules: undefined,
+		escalate: askTheUser,
 	};
 }
 

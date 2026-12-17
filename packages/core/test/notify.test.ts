@@ -44,7 +44,7 @@ describe('notify', () => {
 		const delivery = await deliver(gate, agent, { name: `caps/${NOTIFY}`, input: { title: 'Done' } });
 		assert.deepEqual(delivery, { kind: 'done' });
 		assert.deepEqual(shown, [{ sender: 'tester', title: 'Done' }]);
-		assert.equal(agent.holds.sources.length, 0, 'it read nothing');
+		assert.equal(agent.conversation.holds.sources.length, 0, 'it read nothing');
 	});
 
 	test('a program sends private data to the user without asking, and its agent learns nothing', async () => {

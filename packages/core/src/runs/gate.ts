@@ -10,18 +10,19 @@ import type { Capability } from '../capability/define.ts';
 import { invoke } from '../capability/invoke.ts';
 import { capabilityRefText, parseCapabilityRef, parseTarget } from '../capability/target.ts';
 import { capabilityReceiver } from './capability-receiver.ts';
+import { askerFor, type Invoker } from './invoker.ts';
 import { Notifier } from './notifier.ts';
-import { handOver, type Asker } from './receiver.ts';
+import { handOver } from './receiver.ts';
 import type { Run } from './run.ts';
 import { SharedRuns } from './shared.ts';
 import { signalsOf, type Signal } from './signal.ts';
 import { fromLater, fromRun, project, type ProjectionErrors } from './streams.ts';
-import type { GateUi, Hold } from './ui.ts';
+import type { GateUi } from './ui.ts';
 
 /** Which program or capability to run, and for whom. */
 export type RunTarget = {
-	/** Who the run is checked against: an agent, or the user. */
-	who: Principal;
+	/** What starts it, and is judged for it. */
+	who: Invoker;
 	/** Whose home a program is in. A capability needs none. */
 	owner?: Agent | undefined;
 	/** A program name, or "caps/<group>/<name>". */
@@ -33,14 +34,8 @@ export type RunTarget = {
 export type Invokable = {
 	/** Known before it opens. Absent for a program whose types don't say what it gives. */
 	shape?: Shape;
-	open(input: unknown, run: OpenOptions): Opened;
-};
-
-export type OpenOptions = {
-	/** What its calls are judged by, and what its reads are added to. */
-	run: Run;
-	/** Wraps every wait on the user. */
-	hold?: Hold;
+	/** `run`: whose reach and rules apply, what its calls are judged by, and what its reads are added to. */
+	open(input: unknown, run: Run): Opened;
 };
 
 export type Opened = {
@@ -53,20 +48,18 @@ export type Opened = {
 /** As the gate works with it, before it says what its values are labelled. */
 type Resolved = {
 	shape?: Shape;
-	open(input: unknown, run: OpenOptions): { values: Observable<unknown>; started: Promise<Shape> };
+	open(input: unknown, run: Run): { values: Observable<unknown>; started: Promise<Shape> };
 };
 
 /** One call to a capability. */
 type Call = {
-	who: Principal;
+	run: Run;
 	/** Who a notification is from. For a program it is the agent that wrote it, even when the user runs it. */
 	sender: string;
 	/** "<group>/<name>[#<projection>]" */
 	target: string;
 	input: unknown;
 };
-
-const withoutHolding: Hold = (waiting) => waiting;
 
 /** Every capability call goes through here, whether a sink made it or a program did. */
 export class Gate {
@@ -92,16 +85,17 @@ export class Gate {
 
 	/**
 	 * "caps/<group>/<name>[#<projection>]" is a capability; anything else is one
-	 * of `owner`'s programs. Never throws: what is missing or refused fails when
+	 * of `owner`'s programs. `who` is only whose reach says what is known before
+	 * it opens: what opens it is judged as the run it is given. Never throws: what is missing or refused fails when
 	 * opened, where sinks already handle a failed run.
 	 */
 	resolve(who: Principal, owner: Agent | undefined, name: string): Invokable {
 		const source = this.sourceOf(who, owner, name);
 		return {
 			...(source.shape ? { shape: source.shape } : {}),
-			open: (input, options) => {
-				const { values, started } = source.open(input, options);
-				return { signals: signalsOf(values, options.run), started };
+			open: (input, run) => {
+				const { values, started } = source.open(input, run);
+				return { signals: signalsOf(values, run), started };
 			},
 		};
 	}
@@ -115,28 +109,28 @@ export class Gate {
 			const refused = () => failing(`"${name}" is a program, and no agent's home was given to find it in.`);
 			return { open: () => ({ values: fromRun(refused), started: NEVER_STARTED }) };
 		}
-		return this.programSource(who, owner, target.name);
+		return this.programSource(owner, target.name);
 	}
 
 	private capabilitySource(who: Principal, target: string): Resolved {
 		const { cap: capName, projection } = parseCapabilityRef(target);
 		const cap = this.find(who, capName);
-		const open = (input: unknown, options: OpenOptions) => this.openCapability({ who, sender: who.sender, target, input }, options);
+		const open = (input: unknown, run: Run) => this.openCapability({ run, sender: run.sender, target, input });
 		if (!cap) {
-			return { open: (input, options) => ({ values: open(input, options), started: NEVER_STARTED }) };
+			return { open: (input, run) => ({ values: open(input, run), started: NEVER_STARTED }) };
 		}
 		const shape: Shape = { gives: cap.gives, schema: schemaOf(cap, projection) };
-		return { shape, open: (input, options) => ({ values: open(input, options), started: Promise.resolve(shape) }) };
+		return { shape, open: (input, run) => ({ values: open(input, run), started: Promise.resolve(shape) }) };
 	}
 
-	private programSource(who: Principal, owner: Agent, name: string): Resolved {
+	private programSource(owner: Agent, name: string): Resolved {
 		const recorded = owner.programs.shapeOf(name);
 		return {
 			...(recorded ? { shape: recorded } : {}),
-			open: (input, options) => {
+			open: (input, run) => {
 				let started!: (shape: Shape) => void;
 				const shape = new Promise<Shape>((resolve) => (started = resolve));
-				const values = fromRun((signal) => this.runProgram(who, owner, name, input, options, signal, started));
+				const values = fromRun((signal) => this.runProgram(run, owner, name, input, signal, started));
 				return { values, started: shape };
 			},
 		};
@@ -144,11 +138,10 @@ export class Gate {
 
 	/** Runs a program in the sandbox. The capabilities it calls come back through `openCapability`. */
 	private async *runProgram(
-		who: Principal,
+		run: Run,
 		owner: Agent,
 		name: string,
 		input: unknown,
-		options: OpenOptions,
 		signal: AbortSignal,
 		started: (shape: Shape) => void,
 	): AsyncGenerator<unknown> {
@@ -161,10 +154,9 @@ export class Gate {
 		}
 
 		const log = (text: string) => {
-			this.ui.log(who.name, `~/${name}.ts: ${text.slice(0, 500)}`);
+			this.ui.log(run.name, `~/${name}.ts: ${text.slice(0, 500)}`);
 		};
 		const bundle = await owner.programs.bundle(name);
-		const { run } = options;
 		// What the run started with is judged anyway, and needs no second question to read.
 		if (!run.startedWith.covers(bundle.labels)) {
 			run.add(bundle.labels);
@@ -173,23 +165,22 @@ export class Gate {
 		if (!bundle.ok) {
 			throw new Error(bundle.error);
 		}
-		const open = (target: string, capInput: unknown) => this.openCapability({ who, sender: owner.name, target, input: capInput }, options);
+		const open = (target: string, capInput: unknown) => this.openCapability({ run, sender: owner.name, target, input: capInput });
 		const host = { open, log, started };
 		yield* runInSandbox(bundle.script, input, host, signal);
 	}
 
-	private openCapability(call: Call, options: OpenOptions): Observable<unknown> {
-		return fromLater((signal) => this.admit(call, options, signal));
+	private openCapability(call: Call): Observable<unknown> {
+		return fromLater((signal) => this.admit(call, signal));
 	}
 
 	/** The checks, in order. Resolves with the values once the call may start; rejects to refuse it. */
-	private async admit(call: Call, options: OpenOptions, signal: AbortSignal): Promise<Observable<unknown>> {
-		const { who, target, input } = call;
-		const { run, hold = withoutHolding } = options;
+	private async admit(call: Call, signal: AbortSignal): Promise<Observable<unknown>> {
+		const { run, target, input } = call;
 		const ref = parseCapabilityRef(target);
-		const cap = this.find(who, ref.cap);
+		const cap = this.find(run, ref.cap);
 		if (!cap) {
-			throw new Error(`"caps/${ref.cap}" isn't available to ${who.name}.`);
+			throw new Error(`"caps/${ref.cap}" isn't available to ${run.name}.`);
 		}
 		const projection = ref.projection === undefined ? undefined : cap.capability.projections[ref.projection];
 		const projectionInfo = ref.projection === undefined ? undefined : cap.projections[ref.projection];
@@ -209,14 +200,10 @@ export class Gate {
 				return values;
 			}
 			const declassifies = cap.capability.sensitive && !projectionInfo.sensitive;
-			return project(values, projection, declassifies ? this.hiddenErrors(who, target) : { kind: 'shown' });
-		};
-		const asker: Asker = {
-			ask: (question) => hold(this.ui.ask(question, signal)),
-			say: (text) => this.ui.say(text),
+			return project(values, projection, declassifies ? this.hiddenErrors(run, target) : { kind: 'shown' });
 		};
 		// The input can depend on anything the run holds.
-		const handed = await handOver(input, run.holds, capabilityReceiver(this.caps, { who, cap, start }), asker);
+		const handed = await handOver(input, run.holds, capabilityReceiver(this.caps, { who: run, cap, start }), askerFor(run, this.ui, signal));
 		if (handed.kind === 'refused') {
 			throw new Error(handed.reason);
 		}

@@ -1,7 +1,7 @@
 # The movement model
 
 Status, 2026-12-16: everything up to "Every movement today" says what the code does, with
-both leaks this page found now fixed. "The proposed shape" is half built: see its order of work. Edit anything that
+both leaks this page found now fixed. "The proposed shape" is built up to triggers: see its order of work. Edit anything that
 doesn't match how you think about it.
 
 ## The idea
@@ -66,11 +66,11 @@ A starter begins a run, and the run starts out holding what its starter holds.
 | You | you use `/run` | nothing |
 | An agent | it decides to | what its conversation holds now |
 | A view | it opens, or something in it calls, such as a button | what its agent held when writing it, plus what it has been shown |
-| A trigger (not built yet) | an event arrives | what its agent held when attaching the program, plus what the stream holds |
+| A trigger (not built yet) | its program gives a value | what its agent held when attaching, plus what the trigger had read by then |
 
 An agent, a view and a trigger are destinations too: they are given something, and start
 runs later. A view and a trigger do it without the agent deciding again, so what they hold
-is fixed when they are made. A trigger is a view with no screen, and the event is the click.
+is fixed when they are made. A trigger is a view with no screen, and each value it gives is a click.
 Both still act as their agent, under its rules as they are now.
 
 **The test for anything new:** if it can be given something now and start a run, or be
@@ -87,7 +87,7 @@ run, later, it keeps the labels it was given.
 | a run | the conversation | `conversationReceiver`, through `handOver` | yes |
 | the conversation | a run it starts | `Run.startedWith` | yes, since leak 1 was fixed |
 | the conversation | a program it writes | `Programs.save` | yes |
-| the conversation | a view it writes | `viewPrincipal` | yes |
+| the conversation | a view it writes | `viewInvoker` | yes |
 | a program | its run, or its build error | `Programs.bundle` | yes, since leak 2 was fixed |
 | a program | the conversation, through type errors | `Programs.buildOn` | yes |
 | you | the conversation | no labels, by design | yes |
@@ -112,7 +112,7 @@ while a view is open, and the view can read it and send it out without asking.
 
 ## The proposed shape
 
-Agreed in outline 2026-12-16. `Labels`, `Signal` and `Receiver` are built; `Invoker` isn't. The aim is that a new kind of invoker or
+Agreed in outline 2026-12-16. Built, except triggers, grants and messages between agents. The aim is that a new kind of invoker or
 receiver is one new type, and can't be added without saying what it holds and what it accepts.
 
 ```ts
@@ -127,17 +127,27 @@ type Signal<O> =
 interface Invokable<I, O> {
 	/** Unknown until it starts, for a program whose types don't say. */
 	gives: 'none' | 'one' | 'many' | undefined;
-	open(input: I, by: Invoker): Observable<Signal<O>>;
+	/** A run is an invoker too, for what its program calls. */
+	open(input: I, run: Invoker): Observable<Signal<O>>;
 }
 
-interface Invoker {
-	/** The agent it acts as, or the user. */
-	agent: string;
-	directory: ReadonlyMap<string, Invokable<any, unknown>>;
+/** Whose reach and rules apply: an agent, or the user. It holds nothing. */
+interface Principal {
+	name: string;
+	reaches(cap: Capability): boolean;
+	ruleFor(source: Source, action: 'read' | 'send' | 'change'): 'allow' | 'ask' | 'deny';
+	/** Where an "always" is kept, if anywhere. */
+	rules: Rules | undefined;
+}
+
+/** What acts for one. */
+interface Invoker extends Principal {
+	/** The agent its notifications are from, or the user. */
+	sender: string;
 	/** Copied into a run when it starts. */
 	holds: Labels;
-	rules: Rules;
-	escalate(question: Question): Promise<'once' | 'always' | 'no'>;
+	/** Settles a question a rule raised: who is asked and when, never what. */
+	escalate(question: Question, user: User, signal?: AbortSignal): Promise<string>;
 }
 
 /** Built for one invoker, so its checks know whose rules apply. */
@@ -199,7 +209,7 @@ notifications column.
 - **It pauses when** private data is about to leave, or a change follows outside text. Reading alone never pauses it.
 - **Attaching says so first**: "If this program reads private data and then tries to send something out, or reads outside text and then tries to change something, it will pause until you approve." Where its imports show that it will pause every time, the prompt says that, and offers the grant.
 - **A grant made ahead** lets such a call through. It covers one agent, one program version and one destination.
-- **What is approved is that one call**, with the input it had. At most one waits per trigger, its age is shown, and it expires.
+- **What is approved is that one call**, with the input it had. At most one waits per trigger, since it has one run at a time. Its age is shown, and it expires.
 
 ### Order of work
 
@@ -207,7 +217,7 @@ Behaviour stays the same through step 3. The scenarios must pass unchanged after
 
 1. **Done 2026-12-16.** `Labels` per source, in `policy/labels.ts`. Private data still makes everything mixed with it count as private.
 2. **Done 2026-12-16.** `Signal` and `Receiver`, in [runs](../runs/README.md#handing-over). A receiver has a list of checks, not one `accepts`, since a call that both sends and changes asks two questions. A run stopped by a time limit sends no last signal, so its labels come from the run. Nothing acts on a signal's own labels until triggers: today's sinks either accept anything or judge a run whole.
-3. `Invoker`: `Principal` gains `escalate`, and the conversation takes over from the agent as the one that holds labels.
+3. **Done 2026-12-16.** `Invoker`, in `runs/invoker.ts`. An agent is a `Principal` and holds nothing; its conversation, its views and their runs are invokers. A directory is still `reaches`, by group: granting one capability at a time can come with grants.
 4. Triggers, the first new kind. If one needs a special case in the runtime, the shape is wrong.
 5. Declassifiers written by agents, then messages between agents.
 
@@ -244,4 +254,4 @@ Pinned: a reviewer, a model with no context and no tools. It could explain a pro
 you are asked for a grant, or turn outside text into one of a few fixed answers. It
 wouldn't clear labels on its own judgement, since the text it reads can mislead it.
 
-When step 3 is done, fold this page into the [README](README.md).
+When triggers are built, fold this page into the [README](README.md).

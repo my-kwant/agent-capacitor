@@ -79,7 +79,7 @@ describe('signals', async () => {
 	const caps = await loadCaps(CAPS);
 	const gate = new Gate(caps, HEADLESS);
 	const agent = new Agents(caps, { caps: CAPS, homes }).create('signals', ['secret', 'act', 'live']);
-	const signalsFrom = (name: string, run: Run) => firstValueFrom(gate.resolve(USER, agent, name).open(undefined, { run }).signals.pipe(toArray()));
+	const signalsFrom = (name: string, run: Run) => firstValueFrom(gate.resolve(USER, agent, name).open(undefined, run).signals.pipe(toArray()));
 	const save = async (name: string, source: string) => assert.ok((await agent.programs.save(name, source)).ok);
 
 	test('each has what the run held by then, and so does the ending', async () => {

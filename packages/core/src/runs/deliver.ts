@@ -4,6 +4,7 @@ import { collect, type CollectResult, type Limit } from './collect.ts';
 import { conversationReceiver, readable } from './conversation-receiver.ts';
 import type { Gate } from './gate.ts';
 import { readableInstead } from './instead.ts';
+import { askerFor } from './invoker.ts';
 import { NOBODY, handOver } from './receiver.ts';
 
 export type DeliverRequest = {
@@ -32,7 +33,7 @@ export async function deliver(gate: Gate, agent: Agent, request: DeliverRequest)
 	const { name } = request;
 	const title = targetLabel(name);
 	const invokable = gate.resolve(agent, agent, name);
-	const run = await collect(gate, { who: agent, owner: agent, ...request });
+	const run = await collect(gate, { who: agent.conversation, owner: agent, ...request });
 	const delivery = deliveryOf(run);
 	const hasOutput = delivery.kind === 'output';
 	if (hasOutput) {
@@ -40,7 +41,8 @@ export async function deliver(gate: Gate, agent: Agent, request: DeliverRequest)
 	}
 
 	// With no output to ask about, asking would tell the agent how the run ended.
-	const handed = await handOver(delivery, run.read, conversationReceiver<Delivery>(agent), hasOutput ? ui : NOBODY);
+	const asker = hasOutput ? askerFor(agent.conversation, ui) : NOBODY;
+	const handed = await handOver(delivery, run.read, conversationReceiver<Delivery>(agent), asker);
 	if (handed.kind === 'accepted') {
 		return handed.result;
 	}
@@ -78,7 +80,7 @@ function deliveryOf({ ending, values, gives, limit }: CollectResult): Delivery {
 /** A schema can hold a constant its author had read, so it is shown only where that is already held. */
 function mayKnowSource(agent: Agent, name: string): boolean {
 	const target = parseTarget(name);
-	return target.kind === 'capability' || agent.holds.covers(agent.programs.labelsOf(target.name));
+	return target.kind === 'capability' || agent.conversation.holds.covers(agent.programs.labelsOf(target.name));
 }
 
 function errorText(error: unknown): string {

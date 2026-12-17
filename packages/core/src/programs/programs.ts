@@ -21,8 +21,8 @@ type Kept<Value> = { get(key: string): Value | undefined; set(key: string, value
 /** Both keyed "<agent>/<name>". `authored`: what each program's agent held when it wrote it. */
 type ProgramTables = { readonly programs: Kept<ProgramRecord>; readonly authored: Kept<Labels> };
 
-/** Who writes the programs. */
-export type Author = ProgramsOwner & {
+/** What writes the programs: the owner's conversation. */
+export type Author = {
 	readonly holds: Labels;
 	/** Adds `labels` to what it holds, if it may read that without asking; says whether it did. */
 	takeIn(labels: Labels): Promise<boolean>;
@@ -45,12 +45,13 @@ export class Programs {
 		private readonly dirs: Dirs,
 		private readonly tables: ProgramTables,
 		private readonly caps: ReadonlyMap<string, CatalogueEntry>,
-		private readonly owner: Author,
+		private readonly owner: ProgramsOwner,
+		private readonly author: Author,
 	) { }
 
 	/** Writes a program, typechecks it, and records what was found and what its author held. */
 	async save(name: string, source: string): Promise<CheckResult> {
-		const written = this.owner.holds;
+		const written = this.author.holds;
 		const workspace = await openWorkspace(this.dirs, this.owner);
 		const refused = importsRefused(source, workspace.home, { kind: 'program', home: workspace.home });
 		if (refused.length > 0) {
@@ -92,7 +93,7 @@ export class Programs {
 	private async buildOn(names: readonly string[]): Promise<CheckResult> {
 		const refused: string[] = [];
 		for (const name of names) {
-			if (!(await this.owner.takeIn(this.labelsOf(name)))) {
+			if (!(await this.author.takeIn(this.labelsOf(name)))) {
 				refused.push(name);
 			}
 		}

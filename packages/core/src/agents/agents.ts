@@ -5,8 +5,6 @@ import type { Principal } from '../policy/principal.ts';
 import { strictest, type Action, type Rule } from '../policy/rule.ts';
 import { NO_RECORD, type Labels } from '../policy/labels.ts';
 import { Programs } from '../programs/programs.ts';
-import { conversationReceiver } from '../runs/conversation-receiver.ts';
-import { NOBODY, handOver } from '../runs/receiver.ts';
 import type { Dirs } from '../programs/workspace.ts';
 import { isBuiltIn, type CatalogueEntry } from '../capability/catalogue.ts';
 import { memoryStore, type AgentRecord, type Store } from './store.ts';
@@ -24,6 +22,7 @@ type Shared = {
 	model: ModelLocation;
 };
 
+/** An agent's name, reach and rules. What it holds is its conversation's. */
 class Agent implements Principal {
 	readonly conversation: Conversation;
 	/** For single capabilities. They come before its policy. */
@@ -34,16 +33,12 @@ class Agent implements Principal {
 		private record: AgentRecord,
 		private readonly shared: Shared,
 	) {
-		this.conversation = new Conversation(shared.store, record.name);
+		this.conversation = new Conversation(shared.store, this);
 		this.rules = new CapabilityRules(shared.store.overrides, record.name);
-		this.programs = new Programs(shared.dirs, shared.store, shared.caps, this);
+		this.programs = new Programs(shared.dirs, shared.store, shared.caps, this, this.conversation);
 	}
 
 	get name(): string {
-		return this.record.name;
-	}
-
-	get sender(): string {
 		return this.record.name;
 	}
 
@@ -59,11 +54,6 @@ class Agent implements Principal {
 		return this.shared.model;
 	}
 
-	/** Its reasoning can depend on anything in its conversation. */
-	get holds(): Labels {
-		return this.conversation.holds;
-	}
-
 	setPolicy(change: Partial<Policy>) {
 		this.record = { ...this.record, policy: { ...this.record.policy, ...change } };
 		this.shared.store.agents.set(this.record.name, this.record);
@@ -75,14 +65,6 @@ class Agent implements Principal {
 
 	capabilities(): CatalogueEntry[] {
 		return [...this.shared.caps.values()].filter((cap) => this.reaches(cap));
-	}
-
-	async takeIn(labels: Labels): Promise<boolean> {
-		if (this.holds.covers(labels)) {
-			return true;
-		}
-		const handed = await handOver(undefined, labels, conversationReceiver(this), NOBODY);
-		return handed.kind === 'accepted';
 	}
 
 	/** Whether it may read something derived from what `labels` names: the strictest rule across its sources. */

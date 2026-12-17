@@ -10,7 +10,7 @@ these functions, then acts on the answer.
 | `decide.ts` | Every decision, as pure functions |
 | `rule.ts` | The words: a rule, an action, and the strictest of several rules |
 | `labels.ts` | `Labels`: the sources something is derived from, what each is labelled, and how two combine |
-| `principal.ts` | Who is asking: the user, an agent, or a view |
+| `principal.ts` | `Principal`: whose reach and rules apply, an agent's or the user's |
 
 ## The three rules
 
@@ -39,7 +39,7 @@ has a rule of its own, `read`.
 | a capability | the run that called it | `Labels.ofRead`, `Run.add` |
 | a run | the conversation that received its result | `Conversation.receive` |
 | a conversation | the runs it starts, which keep the labels if it starts over | `Run.startedWith` |
-| a conversation | a view the agent writes | `viewPrincipal`, in `@ajit/agents` |
+| a conversation | a view the agent writes | `viewInvoker`, in `@ajit/agents` |
 | a conversation | a program the agent writes | `Programs.save` |
 | a program | its runs, programs that import it, and its build errors | `Programs.bundle` |
 
@@ -105,8 +105,8 @@ For one capability and one action, `decide` looks in this order:
 
 ## Order of a call
 
-1. The gate checks that the principal reaches the capability.
-2. `ruleToSend`, then `ruleToChange`, each judged on what the run started with and what it has read. What its principal reads later doesn't count.
+1. The gate checks that the run reaches the capability, which is what its principal reaches.
+2. `ruleToSend`, then `ruleToChange`, each judged on what the run started with and what it has read. What its agent reads later doesn't count.
 3. What it read is added to what the run holds.
 4. When the run ends, `deliver` applies the read rule. Output the agent receives is added to its conversation; a withheld run adds nothing.
 

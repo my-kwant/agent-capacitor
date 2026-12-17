@@ -40,7 +40,6 @@ export type CollectResult = {
 export function collect(gate: Gate, request: CollectRequest): Promise<CollectResult> {
 	const { maxValues = 10, limit = 4000 } = request;
 	const limits = typeof limit === 'number' ? { one: limit, many: limit } : limit;
-	const run = Run.startedBy(request.who);
 	const values: unknown[] = [];
 	let shape: Shape | undefined;
 
@@ -57,11 +56,9 @@ export function collect(gate: Gate, request: CollectRequest): Promise<CollectRes
 			resolve({ values, gives: givesOf(shape, values, ending), read: run.read, ending, schema: shape?.schema, limit: deadline.limitMs });
 		};
 		const deadline = new Deadline(limits.one, () => end({ kind: 'timed-out' }));
+		const run = Run.startedBy(request.who, (waiting) => deadline.pauseWhile(waiting));
 
-		const opened = gate.resolve(request.who, request.owner, request.name).open(request.input, {
-			run,
-			hold: (waiting) => deadline.pauseWhile(waiting),
-		});
+		const opened = gate.resolve(request.who, request.owner, request.name).open(request.input, run);
 		void opened.started.then((startedShape) => {
 			shape = startedShape;
 		});

@@ -2,8 +2,9 @@
 
 What an agent is, and what is remembered about it.
 
-An agent answers for itself what it reaches, what it may do and what it has read.
-The gate in [runs](../runs/README.md) asks it, and keeps no table of agents.
+An agent answers for itself what it reaches and what it may do. Its conversation holds
+what it has read, and is what starts its runs. The gate in [runs](../runs/README.md) asks
+them, and keeps no table of agents.
 
 | File | Job |
 |---|---|
@@ -23,7 +24,7 @@ The gate in [runs](../runs/README.md) asks it, and keeps no table of agents.
 | `conversation` | its messages, and the labels they hold | `keep`, `receive`, `startFresh` |
 | `programs` | the programs in its home | [programs](../programs/README.md) |
 
-An agent holds what its conversation holds, and each run it starts takes a copy, so what
+An agent holds nothing itself. Each run its conversation starts takes a copy of what that holds, so what
 it read earlier still counts. Only `startFresh` clears that, along with the messages. Programs
 keep what the agent held when it wrote them.
 

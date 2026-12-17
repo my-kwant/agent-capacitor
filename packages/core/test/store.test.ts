@@ -90,7 +90,7 @@ describe(`the store, ${where}`, () => {
 		assert.equal(restored.ruleFor('secret/shares', 'read'), 'deny');
 		assert.deepEqual(restored.conversation.holds, Labels.of('secret/salary', { sensitive: true }));
 		// Holding private data, an outside call asks, and HEADLESS refuses.
-		const run = await collect(gate, { who: restored, owner: restored, name: 'caps/out/ping' });
+		const run = await collect(gate, { who: restored.conversation, owner: restored, name: 'caps/out/ping' });
 		assert.equal(run.ending.kind, 'failed');
 	});
 
