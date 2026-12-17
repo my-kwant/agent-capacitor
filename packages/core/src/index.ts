@@ -9,6 +9,7 @@ export { invoke } from './capability/invoke.ts';
 export { zodSource } from './capability/zod-source.ts';
 
 export * from './policy/decide.ts';
+export * from './policy/grants.ts';
 export * from './policy/principal.ts';
 export * from './policy/rule.ts';
 export * from './policy/labels.ts';

@@ -1,12 +1,14 @@
 import { ruleToChange, ruleToSend, subjectOf, type Subject } from '../policy/decide.ts';
+import { isGranted } from '../policy/grants.ts';
 import type { Principal } from '../policy/principal.ts';
 import type { Labels } from '../policy/labels.ts';
 import type { CatalogueEntry } from '../capability/catalogue.ts';
+import type { Invoker } from './invoker.ts';
 import type { Receiver, Verdict } from './receiver.ts';
 import type { Approval, Choice } from './ui.ts';
 
 export type CallRequest<Started> = {
-	who: Principal;
+	who: Invoker;
 	cap: CatalogueEntry;
 	/** Starts the call. Runs only once every check has passed. */
 	start: () => Started;
@@ -15,16 +17,17 @@ export type CallRequest<Started> = {
 /** A capability's input. Its checks are the rules for starting a call (policy/README.md): first sending, then changing. */
 export function capabilityReceiver<Started>(caps: ReadonlyMap<string, CatalogueEntry>, request: CallRequest<Started>): Receiver<unknown, Started> {
 	const { who, cap, start } = request;
+	const subject = subjectOf(caps, cap.name)!;
 	return {
 		checks: [
-			(input, labels) => maySend(who, cap, input, labels),
-			(input, labels) => mayChange(who, cap, subjectOf(caps, cap.name)!, input, labels),
+			(input, labels) => maySend(who, cap, subject, input, labels),
+			(input, labels) => mayChange(who, cap, subject, input, labels),
 		],
 		receive: start,
 	};
 }
 
-function maySend(who: Principal, cap: CatalogueEntry, input: unknown, labels: Labels): Verdict {
+function maySend(who: Invoker, cap: CatalogueEntry, subject: Subject, input: unknown, labels: Labels): Verdict {
 	const rule = ruleToSend(who, cap, labels);
 	if (rule === 'allow') {
 		return { rule };
@@ -32,11 +35,14 @@ function maySend(who: Principal, cap: CatalogueEntry, input: unknown, labels: La
 	if (rule === 'deny') {
 		return { rule, refusal: `${who.name} may not send private data to ${cap.name}: the user's policy denies it.` };
 	}
+	if (isGranted(who.grants, subject, 'send', labels)) {
+		return { rule: 'allow' };
+	}
 	const question = questionAbout(input, sendQuestion(who, cap), [ALLOW_ONCE, NO]);
 	return { rule, question, refusal: `The user declined sending private data to ${cap.name}.` };
 }
 
-function mayChange(who: Principal, cap: CatalogueEntry, subject: Subject, input: unknown, labels: Labels): Verdict {
+function mayChange(who: Invoker, cap: CatalogueEntry, subject: Subject, input: unknown, labels: Labels): Verdict {
 	const { description } = cap.capability;
 	const { rule, afterOutsideText, offerAlways } = ruleToChange(who, subject, labels);
 	if (rule === 'allow') {
@@ -44,6 +50,9 @@ function mayChange(who: Principal, cap: CatalogueEntry, subject: Subject, input:
 	}
 	if (rule === 'deny') {
 		return { rule, refusal: `${who.name} may not ${description.toLowerCase()} (${cap.name}): the user's policy denies it.` };
+	}
+	if (isGranted(who.grants, subject, 'change', labels)) {
+		return { rule: 'allow' };
 	}
 	const refusal = `The user declined: ${description}.`;
 	const text = changeQuestion(who, cap, afterOutsideText);

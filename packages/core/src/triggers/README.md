@@ -26,6 +26,18 @@ something private or from outside has been read. It is worked out from what the 
 import and your rules as they are then, so it can name a pause that never comes, and a
 rule you change later changes what asks.
 
+## Allowing calls ahead
+
+Where some of those calls could be allowed ahead, the question offers a third answer:
+attach it, and don't ask about them. It lists each grant in full (`policy/grants.ts`): the
+capability, whether it may send or change, and the sources its private data or outside
+text may come from.
+
+- **It covers this attachment only**: one agent, and the two programs as they were built. Detaching ends it, and attaching again asks again. `/triggers` shows it; the agent isn't told.
+- **Holding anything else asks as before**, if it is private and the call sends, or is outside text and the call changes something.
+- **A destructive change is never offered**, nor a capability marked `approval: "always"`, nor anything made from a program with no record. The gate refuses to follow a grant for the first two, even if one were made.
+- **A `/deny` set later still holds.** An `/ask` doesn't take a grant back: detach it.
+
 ## When a call has to ask
 
 The question goes to `GateUi.askLater`, which the app shows beside the log. It takes a

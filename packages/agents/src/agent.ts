@@ -303,6 +303,7 @@ function viewInvoker(agent: Agent, title: string): Invoker {
 		reaches: (cap) => agent.reaches(cap),
 		ruleFor: (subjectName, action) => agent.ruleFor(subjectName, action),
 		holds: agent.conversation.holds,
+		grants: [],
 		// No "always": a script in the view could press the button from then on.
 		rules: undefined,
 		escalate: askTheUser,

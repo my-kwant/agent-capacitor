@@ -14,6 +14,7 @@ import type { Store } from './store.ts';
  */
 export class Conversation implements Invoker {
 	readonly escalate = askTheUser;
+	readonly grants = [];
 
 	constructor(
 		private readonly store: Store,

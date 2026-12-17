@@ -10,6 +10,7 @@ these functions, then acts on the answer.
 | `decide.ts` | Every decision, as pure functions |
 | `rule.ts` | The words: a rule, an action, and the strictest of several rules |
 | `labels.ts` | `Labels`: the sources something is derived from, what each is labelled, and how two combine |
+| `grants.ts` | `Grant`: what the user allowed ahead, and which calls it covers |
 | `principal.ts` | `Principal`: whose reach and rules apply, an agent's or the user's |
 
 ## The three rules
@@ -30,6 +31,7 @@ has a rule of its own, `read`.
 - **Labels** (in code, `Labels`): every source something is derived from, with the labels of each. They never change. A conversation, a run and a saved program each hold their own, and a move passes a copy. Elsewhere this is called taint.
 - **Subject**: a capability, or one projection of it, as far as policy cares.
 - **Rule**: `allow`, `ask` or `deny`. Where several apply, the strictest wins.
+- **Grant**: an answer given ahead, for calls made with nobody there. It names one capability, one action and the sources it covers.
 - **Action**: `read` a run's output, start a `change`, or `send` (call outside while holding private data).
 
 ## Where labels travel
@@ -59,15 +61,19 @@ flowchart TD
     sends -- no --> changes{"Does it change something,<br/>or always need approval?"}
     sends -- yes --> sendRule{Rule for send}
     sendRule -- deny --> refuse
-    sendRule -- ask --> askSend[/Ask the user/]
+    sendRule -- ask --> sendGrant{Granted ahead?}
+    sendGrant -- yes --> changes
+    sendGrant -- no --> askSend[/Ask the user/]
     askSend -- no --> refuse
     askSend -- once --> changes
     changes -- no --> run([It runs, and the run holds its labels])
     changes -- yes --> changeRule{Rule for change}
     changeRule -- deny --> refuse
-    changeRule -- ask --> askChange[/Ask the user/]
+    changeRule -- ask --> changeGrant{"Granted ahead, and not<br/>destructive or always approved?"}
+    changeGrant -- yes --> run
+    changeGrant -- no --> askChange[/Ask the user/]
     changeRule -- allow --> floor{"Is it destructive, always approved,<br/>or after outside text?"}
-    floor -- yes --> askChange
+    floor -- yes --> changeGrant
     floor -- no --> run
     askChange -- no --> refuse
     askChange -- yes --> run
@@ -102,6 +108,10 @@ For one capability and one action, `decide` looks in this order:
 3. Either way, a destructive change or one marked `approval: "always"` asks at least.
 
 "Always" is offered only where it can be kept and would be followed.
+
+Where the rule comes out as `ask`, `isGranted` says whether the user answered ahead. Only an
+attached program has grants, see [triggers](../triggers/README.md#allowing-calls-ahead). A
+grant never changes a rule, so it can't turn a `deny` into anything else.
 
 ## Order of a call
 

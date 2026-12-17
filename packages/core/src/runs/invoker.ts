@@ -1,3 +1,4 @@
+import type { Grant } from '../policy/grants.ts';
 import type { Principal } from '../policy/principal.ts';
 import { Labels } from '../policy/labels.ts';
 import type { Asker } from './receiver.ts';
@@ -12,6 +13,8 @@ export interface Invoker extends Principal {
 	readonly sender: string;
 	/** What it holds now. A run it starts keeps this. */
 	readonly holds: Labels;
+	/** What the user allowed it ahead. None for one whose user is there to ask. */
+	readonly grants: readonly Grant[];
 	/**
 	 * Settles a question a rule raised about one of its calls, with the id of a
 	 * choice. It decides who is asked and when, not what is asked. An aborted
@@ -38,6 +41,7 @@ export const USER: Invoker = {
 	reaches: () => true,
 	ruleFor: (_subjectName, action) => (action === 'read' ? 'allow' : 'ask'),
 	holds: Labels.none,
+	grants: [],
 	rules: undefined,
 	escalate: askTheUser,
 };

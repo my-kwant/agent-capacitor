@@ -112,7 +112,7 @@ while a view is open, and the view can read it and send it out without asking.
 
 ## The proposed shape
 
-Agreed in outline 2026-12-16. Built, except grants and messages between agents. The aim is that a new kind of invoker or
+Agreed in outline 2026-12-16. Built, except declassifiers written by agents and messages between agents. The aim is that a new kind of invoker or
 receiver is one new type, and can't be added without saying what it holds and what it accepts.
 
 ```ts
@@ -146,6 +146,8 @@ interface Invoker extends Principal {
 	sender: string;
 	/** Copied into a run when it starts. */
 	holds: Labels;
+	/** What the user allowed it ahead. Empty where the user is there to ask. */
+	grants: readonly Grant[];
 	/** Settles a question a rule raised: who is asked and when, never what. */
 	escalate(question: Question, user: User, signal?: AbortSignal): Promise<string>;
 }
@@ -207,8 +209,8 @@ A trigger's call that needs to ask is paused, not refused. The question waits in
 notifications column.
 
 - **It pauses when** private data is about to leave, or a change follows outside text. Reading alone never pauses it.
-- **Attaching says so first**, naming each call that will pause, and whether that is every time or once it has read something private or from outside. Offering the grant there comes with grants.
-- **A grant made ahead** lets such a call through. It covers one agent, one program version and one destination.
+- **Attaching says so first**, naming each call that will pause, and whether that is every time or once it has read something private or from outside. It offers the grant there too.
+- **A grant made ahead** lets such a call through. It covers one attachment, so one agent and one version of each program, and names one destination and its sources. Anything else held makes it ask. It never covers a destructive change.
 - **What is approved is that one call**, with the input it had. At most one waits per trigger, since it has one run at a time. Its age is shown, and it expires.
 
 ### Order of work
@@ -217,9 +219,10 @@ Behaviour stays the same through step 3. The scenarios must pass unchanged after
 
 1. **Done 2026-12-16.** `Labels` per source, in `policy/labels.ts`. Private data still makes everything mixed with it count as private.
 2. **Done 2026-12-16.** `Signal` and `Receiver`, in [runs](../runs/README.md#handing-over). A receiver has a list of checks, not one `accepts`, since a call that both sends and changes asks two questions. A run stopped by a time limit sends no last signal, so its labels come from the run. Triggers are the first to act on a signal's own labels.
-3. **Done 2026-12-16.** `Invoker`, in `runs/invoker.ts`. An agent is a `Principal` and holds nothing; its conversation, its views and their runs are invokers. A directory is still `reaches`, by group: granting one capability at a time can come with grants.
+3. **Done 2026-12-16.** `Invoker`, in `runs/invoker.ts`. An agent is a `Principal` and holds nothing; its conversation, its views and their runs are invokers. A directory is still `reaches`, by group: granting one capability at a time can come later.
 4. **Done 2026-12-16.** Triggers, the first new kind, in [triggers](../triggers/README.md). The runtime needed no special case: a trigger is one more `Invoker`, attaching is one more `Receiver`, and the labels on a signal start each run. A call that has to ask waits beside the log.
-5. Declassifiers written by agents, then messages between agents.
+5. **Done 2026-12-17.** Grants made ahead, in `grants.ts`, offered when attaching.
+6. Declassifiers written by agents, then messages between agents.
 
 The prompts, the commands and the capability files stay as they are through step 3.
 
@@ -237,11 +240,10 @@ If a feature doesn't fit, stop and decide its rule first.
 
 ## To decide
 
-1. **May a grant cover a destructive change?** Suggested: no, those ask every time.
-2. **May a trigger start work that starts more work?** Agents waking agents can loop. Suggested: a run keeps the chain of what started it, with one budget for the whole chain.
-3. **Should a declassification fix the input too?** Suggested: yes by default. It closes finding 3 for code you didn't write.
-4. **Should stored data keep its labels?** Suggested: not yet, until there is a real case to design against. If so, the label belongs on the stored data, not on whatever reads it.
-5. **May a fresh conversation learn small facts about an older program?** Today it can learn that one exists, has type errors, and some of the capabilities it imports. Suggested: accept it, and say so here.
+1. **May a trigger start work that starts more work?** Agents waking agents can loop. Suggested: a run keeps the chain of what started it, with one budget for the whole chain.
+2. **Should a declassification fix the input too?** Suggested: yes by default. It closes finding 3 for code you didn't write.
+3. **Should stored data keep its labels?** Suggested: not yet, until there is a real case to design against. If so, the label belongs on the stored data, not on whatever reads it.
+4. **May a fresh conversation learn small facts about an older program?** Today it can learn that one exists, has type errors, and some of the capabilities it imports. Suggested: accept it, and say so here.
 
 Decided:
 
@@ -250,6 +252,7 @@ Decided:
 - 2026-12-16: a grant covers one agent, not the program wherever it is used.
 - 2026-12-16: with nobody there, a call that asks is paused, and a grant can be made ahead.
 - 2026-12-16: a question nobody answers expires after 24 hours, with a notification saying so, and the trigger goes on with its next value. It should last through a restart once attachments do, which isn't built.
+- 2026-12-17: a grant never covers a destructive change. Those ask every time.
 
 Pinned: a reviewer, a model with no context and no tools. It could explain a program when
 you are asked for a grant, or turn outside text into one of a few fixed answers. It

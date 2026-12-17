@@ -42,6 +42,10 @@ export class Run implements Invoker {
 		return this.starter.rules;
 	}
 
+	get grants(): Invoker['grants'] {
+		return this.starter.grants;
+	}
+
 	/** What it has read since it started. */
 	get read(): Labels {
 		return this.added;

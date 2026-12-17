@@ -396,7 +396,8 @@ export class Shell {
 			if (each.skipped > 0) {
 				counts.push(`${each.skipped} skipped`);
 			}
-			return `${each.id.padEnd(5)} ${each.agent.padEnd(12)} ${targetLabel(each.trigger)} → ${targetLabel(each.program)}  (${counts.join(', ')})`;
+			const row = `${each.id.padEnd(5)} ${each.agent.padEnd(12)} ${targetLabel(each.trigger)} → ${targetLabel(each.program)}  (${counts.join(', ')})`;
+			return [row, ...each.allowed.map((allowed) => `      may, without asking: ${allowed}`)].join('\n');
 		});
 		return this.say(rows.join('\n') || 'Nothing is attached.');
 	}

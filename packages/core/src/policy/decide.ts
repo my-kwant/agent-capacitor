@@ -35,7 +35,7 @@ function isGated(subject: Subject): boolean {
 }
 
 /** Whether it asks before every run, whatever the rules say. */
-function hasFloor(subject: Subject): boolean {
+export function hasFloor(subject: Subject): boolean {
 	return subject.effect === 'destructive' || subject.approval === 'always';
 }
 

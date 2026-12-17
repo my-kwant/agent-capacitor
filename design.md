@@ -793,7 +793,7 @@ What offering triggers does to tasks that don't need one, 2026-12-17, the same c
 3. Pausing a call, with its question in the notifications column. **Done**, for 24 hours or until the server restarts.
 4. `daily`, and streams to try it on. These answered without a key on 2026-12-16: Coinbase prices (push), USGS earthquakes (poll), Hacker News top stories (push, outside text).
 5. The other limits, then keeping attachments across restarts.
-6. Grants made ahead.
+6. Grants made ahead. **Done**, see [triggers](packages/core/src/triggers/README.md#allowing-calls-ahead).
 
 The authoring eval can measure step 2: given an intent, does the agent write a
 trigger that gives a value exactly when it should, and a program that fits it?
