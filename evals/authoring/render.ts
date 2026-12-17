@@ -51,7 +51,7 @@ export type Snapshot = {
  */
 export type Step = { wait: number } | { click: string } | { slide: number } | { snapshot: string };
 
-/** Opens what a view calls, as the agents package's ViewCall does. */
+/** Opens what a view calls: the agents package's ViewCall, without the labels. */
 type Call = (name: string, input: unknown) => Observable<unknown>;
 
 /**

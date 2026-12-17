@@ -25,7 +25,7 @@ type ProgramTables = { readonly programs: Kept<ProgramRecord>; readonly authored
 export type Author = ProgramsOwner & {
 	readonly holds: Labels;
 	/** Adds `labels` to what it holds, if it may read that without asking; says whether it did. */
-	takeIn(labels: Labels): boolean;
+	takeIn(labels: Labels): Promise<boolean>;
 };
 
 /**
@@ -64,7 +64,7 @@ export class Programs {
 		await writeFile(join(workspace.home, `${name}.ts`), source);
 		const { result, programs } = await typecheck(workspace, name);
 		const imported = programs.filter((program) => program !== name);
-		const buildable = this.buildOn(imported);
+		const buildable = await this.buildOn(imported);
 		this.tables.authored.set(this.keyOf(name), written.plus(this.labelsOfAll(imported)));
 		return this.record(name, buildable.ok ? result : buildable, workspace);
 	}
@@ -89,8 +89,13 @@ export class Programs {
 	 * constant in what it read, so the agent takes in their labels, or gets
 	 * this refusal in place of the result.
 	 */
-	private buildOn(names: readonly string[]): CheckResult {
-		const refused = names.filter((name) => !this.owner.takeIn(this.labelsOf(name)));
+	private async buildOn(names: readonly string[]): Promise<CheckResult> {
+		const refused: string[] = [];
+		for (const name of names) {
+			if (!(await this.owner.takeIn(this.labelsOf(name)))) {
+				refused.push(name);
+			}
+		}
 		if (refused.length === 0) {
 			return { ok: true };
 		}
@@ -140,7 +145,7 @@ export class Programs {
 
 	async checkView(target: string, source: string, imports: ViewImports = REACT_ONLY): Promise<CheckResult> {
 		const { result, programs } = await checkView(await openWorkspace(this.dirs, this.owner), target, source, imports);
-		const buildable = this.buildOn(programs);
+		const buildable = await this.buildOn(programs);
 		return buildable.ok ? result : buildable;
 	}
 

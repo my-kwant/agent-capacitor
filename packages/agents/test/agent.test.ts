@@ -3,7 +3,7 @@ import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { firstValueFrom } from 'rxjs';
-import { Agents, HEADLESS, Gate, Labels, loadCaps, type Agent, type Approval, type CatalogueEntry } from '@ajit/core';
+import { Agents, HEADLESS, Gate, Labels, loadCaps, withoutLabels, type Agent, type Approval, type CatalogueEntry } from '@ajit/core';
 import { converse, route, type Model, type Reply, type Surface, type ViewCall } from '../src/index.ts';
 
 const CAPS = join(import.meta.dirname, 'fixtures', 'caps');
@@ -41,6 +41,9 @@ async function toolResult(gate: Gate, surface: Surface, agent: Agent, name: stri
 	await converse(gate, surface, model, agent, 'go');
 	return result;
 }
+
+/** The first value a view's call gives. Rejects if it failed. */
+const firstOf = (signals: ReturnType<ViewCall>) => firstValueFrom(withoutLabels(signals));
 
 describe('agent', () => {
 	test('an error built from data the agent may not read reaches only the user', async () => {
@@ -86,7 +89,7 @@ describe("a view's calls", () => {
 		const surface: Surface = {
 			...recording().surface,
 			// The surface subscribes, as the page does: the view reads its feed.
-			startView: (_who, _title, _html, values, viewCall) => (values.subscribe({ error: () => { } }), (call = viewCall), 'v1'),
+			startView: (_who, _title, _html, values, viewCall) => (values.subscribe(), (call = viewCall), 'v1'),
 		};
 		const result = await toolResult(gate, surface, agent, 'show_view', { program: feed, title: 'Panel', source: VIEW });
 		assert.equal(result.ok, true, JSON.stringify(result));
@@ -96,7 +99,7 @@ describe("a view's calls", () => {
 	test('a change asks in the name of the view, and offers no "always"', async () => {
 		const { call, approvals } = await shownView('caps/act/restart', ['act']);
 		approvals.length = 0;
-		assert.deepEqual(await firstValueFrom(call('caps/act/restart', undefined)), { restarted: true });
+		assert.deepEqual(await firstOf(call('caps/act/restart', undefined)), { restarted: true });
 		assert.equal(approvals.length, 1);
 		assert.match(approvals[0]!.text, /viewer's view "Panel" wants to: restart the box/);
 		assert.deepEqual(approvals[0]!.choices.map((choice) => choice.id), ['once', 'no']);
@@ -106,13 +109,13 @@ describe("a view's calls", () => {
 		const { call, approvals, agent } = await shownView('caps/act/restart', ['act']);
 		agent.rules.set('act/restart', 'change', 'allow');
 		approvals.length = 0;
-		await firstValueFrom(call('caps/act/restart', undefined));
+		await firstOf(call('caps/act/restart', undefined));
 		assert.equal(approvals.length, 0);
 	});
 
 	test('a view reaches only what its agent reaches', async () => {
 		const { call } = await shownView('caps/secret/shares', ['secret']);
-		await assert.rejects(firstValueFrom(call('caps/act/restart', undefined)));
+		await assert.rejects(firstOf(call('caps/act/restart', undefined)));
 	});
 
 	test('after showing private data, a call that leaves the network asks', async () => {
@@ -120,7 +123,7 @@ describe("a view's calls", () => {
 		// The feed has been read by now: the view holds private data.
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		approvals.length = 0;
-		await firstValueFrom(call('caps/out/ping', undefined));
+		await firstOf(call('caps/out/ping', undefined));
 		assert.equal(approvals.length, 1);
 		assert.match(approvals[0]!.text, /leaves your network, after reading private data/);
 	});
@@ -131,7 +134,7 @@ describe("a view's calls", () => {
 	test('a view holds the private data its agent had read when it wrote the view', async () => {
 		const { call, approvals } = await shownView('caps/act/restart', ['act', 'out'], PRIVATE);
 		approvals.length = 0;
-		await firstValueFrom(call('caps/out/ping', undefined));
+		await firstOf(call('caps/out/ping', undefined));
 		assert.equal(approvals.length, 1);
 		assert.match(approvals[0]!.text, /view "Panel" wants to call out\/ping, which leaves your network, after reading private data/);
 	});
@@ -140,7 +143,7 @@ describe("a view's calls", () => {
 		const { call, approvals, agent } = await shownView('caps/act/restart', ['act'], OUTSIDE);
 		agent.setPolicy({ mutating: 'allow' });
 		approvals.length = 0;
-		await firstValueFrom(call('caps/act/restart', undefined));
+		await firstOf(call('caps/act/restart', undefined));
 		assert.equal(approvals.length, 1);
 		assert.match(approvals[0]!.text, /after reading outside text/);
 	});
@@ -149,7 +152,7 @@ describe("a view's calls", () => {
 		const { call, approvals, agent } = await shownView('caps/out/ping', ['out']);
 		agent.conversation.receive(PRIVATE);
 		approvals.length = 0;
-		await firstValueFrom(call('caps/out/ping', undefined));
+		await firstOf(call('caps/out/ping', undefined));
 		assert.equal(approvals.length, 0);
 	});
 
@@ -157,14 +160,14 @@ describe("a view's calls", () => {
 		const { call, approvals, agent } = await shownView('caps/act/restart', ['act', 'out'], PRIVATE);
 		agent.conversation.startFresh();
 		approvals.length = 0;
-		await firstValueFrom(call('caps/out/ping', undefined));
+		await firstOf(call('caps/out/ping', undefined));
 		assert.equal(approvals.length, 1);
 	});
 
 	test('a view that has shown nothing private calls out without asking', async () => {
 		const { call, approvals } = await shownView('caps/out/ping', ['out']);
 		approvals.length = 0;
-		await firstValueFrom(call('caps/out/ping', undefined));
+		await firstOf(call('caps/out/ping', undefined));
 		assert.equal(approvals.length, 0);
 	});
 });

@@ -1,9 +1,10 @@
 import type { Agent } from '../agents/agents.ts';
 import { parseTarget, targetLabel } from '../capability/target.ts';
-import { collect, type Limit } from './collect.ts';
+import { collect, type CollectResult, type Limit } from './collect.ts';
+import { conversationReceiver, readable } from './conversation-receiver.ts';
 import type { Gate } from './gate.ts';
 import { readableInstead } from './instead.ts';
-import { mayRead, readable } from './read.ts';
+import { NOBODY, handOver } from './receiver.ts';
 
 export type DeliverRequest = {
 	/** A program in the agent's own home, or "caps/<group>/<name>". */
@@ -32,46 +33,44 @@ export async function deliver(gate: Gate, agent: Agent, request: DeliverRequest)
 	const title = targetLabel(name);
 	const invokable = gate.resolve(agent, agent, name);
 	const run = await collect(gate, { who: agent, owner: agent, ...request });
-	const { ending } = run;
-	const mayReadIt = readable(agent, run.read);
-	// Built from what was known before it ran, so how the run ended can't signal a secret.
-	const withheld = async (): Promise<Delivery> => {
-		const declared = invokable.shape ? invokable.shape.schema : run.schema;
-		const schema = mayKnowSource(agent, name) ? declared : undefined;
-		return { kind: 'withheld', schema, instead: await readableInstead(agent, name) };
-	};
+	const delivery = deliveryOf(run);
+	const hasOutput = delivery.kind === 'output';
+	if (hasOutput) {
+		ui.show(title, delivery.output, readable(agent, run.read) ? agent.name : undefined);
+	}
 
+	// With no output to ask about, asking would tell the agent how the run ended.
+	const handed = await handOver(delivery, run.read, conversationReceiver<Delivery>(agent), hasOutput ? ui : NOBODY);
+	if (handed.kind === 'accepted') {
+		return handed.result;
+	}
+	if (delivery.kind === 'failed') {
+		ui.log(agent.name, `${title} failed`, errorText(delivery.error));
+	}
+	if (delivery.kind === 'nothing-arrived') {
+		ui.log(agent.name, `${title} gave nothing within ${delivery.afterMs / 1000} s`);
+	}
+	// Built from what was known before it ran, so how the run ended can't signal a secret.
+	const declared = invokable.shape ? invokable.shape.schema : run.schema;
+	const schema = mayKnowSource(agent, name) ? declared : undefined;
+	return { kind: 'withheld', schema, instead: await readableInstead(agent, name) };
+}
+
+/** What a run has for the agent, before any rule. */
+function deliveryOf({ ending, values, gives, limit }: CollectResult): Delivery {
 	if (ending.kind === 'failed') {
-		if (mayReadIt) {
-			agent.conversation.receive(run.read);
-			return { kind: 'failed', error: ending.error };
-		}
-		ui.log(agent.name, `${title} failed`, errorText(ending.error));
-		return withheld();
+		return { kind: 'failed', error: ending.error };
 	}
-	if (ending.kind === 'timed-out' && run.values.length === 0) {
-		if (mayReadIt) {
-			agent.conversation.receive(run.read);
-			return { kind: 'nothing-arrived', afterMs: run.limit };
-		}
-		ui.log(agent.name, `${title} gave nothing within ${run.limit / 1000} s`);
-		return withheld();
+	if (ending.kind === 'timed-out' && values.length === 0) {
+		return { kind: 'nothing-arrived', afterMs: limit };
 	}
-	if (run.gives === 'none') {
+	if (gives === 'none') {
 		// Nothing to read, but that it finished is derived from whatever it read on the way.
-		if (!mayReadIt) {
-			return withheld();
-		}
-		agent.conversation.receive(run.read);
 		return { kind: 'done' };
 	}
-
-	const output = run.values.length === 1 ? run.values[0] : run.values;
-	if (!(await mayRead(ui, agent, output, run.read, title))) {
-		return withheld();
-	}
+	const output = values.length === 1 ? values[0] : values;
 	if (ending.kind === 'timed-out') {
-		return { kind: 'output', output, cutShortAfterMs: run.limit };
+		return { kind: 'output', output, cutShortAfterMs: limit };
 	}
 	return { kind: 'output', output };
 }

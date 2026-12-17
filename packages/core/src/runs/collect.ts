@@ -1,4 +1,4 @@
-import { take, type Subscription } from 'rxjs';
+import type { Subscription } from 'rxjs';
 import type { Gives } from '../capability/define.ts';
 import type { Labels } from '../policy/labels.ts';
 import type { Shape } from '../programs/sandbox/quickjs.ts';
@@ -67,15 +67,27 @@ export function collect(gate: Gate, request: CollectRequest): Promise<CollectRes
 		});
 
 		deadline.start();
-		reading = opened.values.pipe(take(maxValues)).subscribe({
-			next: (value) => {
-				values.push(value);
-				if (values.length === 1 && shape?.gives === 'many') {
-					deadline.leave(limits.many);
-				}
-			},
-			error: (error: unknown) => end({ kind: 'failed', error }),
-			complete: () => end({ kind: 'complete' }),
+		const take = (value: unknown) => {
+			values.push(value);
+			if (values.length >= maxValues) {
+				return end({ kind: 'complete' });
+			}
+			if (values.length === 1 && shape?.gives === 'many') {
+				deadline.leave(limits.many);
+			}
+		};
+		reading = opened.signals.subscribe((signal) => {
+			if (ended) {
+				return;
+			}
+			switch (signal.kind) {
+				case 'value':
+					return take(signal.value);
+				case 'failed':
+					return end({ kind: 'failed', error: signal.error });
+				case 'done':
+					return end({ kind: 'complete' });
+			}
 		});
 		// It may have ended while subscribing, before there was anything to unsubscribe.
 		if (ended) {

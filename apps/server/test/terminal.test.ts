@@ -1,8 +1,14 @@
-import { EMPTY, Observable, concat, from, of } from 'rxjs';
+import { EMPTY, Observable, concat, from, ignoreElements, of } from 'rxjs';
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type { PageEvent } from '@ajit/protocol';
+import { Labels, type Signal } from '@ajit/core';
 import { Terminal } from '../src/terminal.ts';
+
+const given = (value: unknown): Signal => ({ kind: 'value', value, labels: Labels.none });
+const DONE: Signal = { kind: 'done', labels: Labels.none };
+const ENDED = of(DONE);
+const NEVER_ENDS = new Observable<Signal>(() => { });
 
 /** A view that calls nothing. */
 const NO_CALLS = () => EMPTY;
@@ -37,8 +43,8 @@ describe('terminal', () => {
 		const terminal = new Terminal();
 		let release!: () => void;
 		const held = new Promise<void>((resolve) => (release = resolve));
-		terminal.startView('a', 'ended', '<p>', EMPTY, NO_CALLS);
-		terminal.startView('a', 'live', '<p>', concat(of(1), from(held)), NO_CALLS);
+		terminal.startView('a', 'ended', '<p>', ENDED, NO_CALLS);
+		terminal.startView('a', 'live', '<p>', concat(of(given(1)), from(held).pipe(ignoreElements())), NO_CALLS);
 		await new Promise((resolve) => setTimeout(resolve, 10));
 		const titles = events(terminal).flatMap((e) => (e.kind === 'view' ? [e.title] : []));
 		assert.deepEqual(titles, ['live']);
@@ -49,9 +55,9 @@ describe('terminal', () => {
 		const terminal = new Terminal();
 		const seen = events(terminal);
 		let running = false;
-		const values = new Observable<unknown>((subscriber) => {
+		const values = new Observable<Signal>((subscriber) => {
 			running = true;
-			subscriber.next(1);
+			subscriber.next(given(1));
 			return () => {
 				running = false;
 			};
@@ -75,7 +81,7 @@ describe('terminal', () => {
 		const terminal = new Terminal();
 		const seen = events(terminal);
 		const asked: unknown[] = [];
-		const id = terminal.startView('a', 'list', '<p>', EMPTY, (name, input) => (asked.push([name, input]), of({ price: 3 })));
+		const id = terminal.startView('a', 'list', '<p>', ENDED, (name, input) => (asked.push([name, input]), of(given({ price: 3 }), DONE)));
 		assert.equal(terminal.live.has(id), false, 'its values have ended');
 		assert.equal(terminal.viewCall({ action: 'open', view: id, call: 7, name: 'caps/x/quote', input: { symbol: 'A' } }), true);
 		assert.deepEqual(asked, [['caps/x/quote', { symbol: 'A' }]]);
@@ -91,7 +97,7 @@ describe('terminal', () => {
 	test('a call to a view that does not exist, or was stopped, is refused', () => {
 		const terminal = new Terminal();
 		assert.equal(terminal.viewCall({ action: 'open', view: 'v99', call: 1, name: 'caps/x/y' }), false);
-		const id = terminal.startView('a', 'live', '<p>', new Observable<unknown>(() => { }), NO_CALLS);
+		const id = terminal.startView('a', 'live', '<p>', NEVER_ENDS, NO_CALLS);
 		terminal.live.get(id)!.stop();
 		assert.equal(terminal.viewCall({ action: 'open', view: id, call: 1, name: 'caps/x/y' }), false);
 	});
@@ -99,11 +105,11 @@ describe('terminal', () => {
 	test('closing a call, or stopping its view, ends what it opened', () => {
 		const terminal = new Terminal();
 		let open = 0;
-		const stream = new Observable<unknown>(() => {
+		const stream = new Observable<Signal>(() => {
 			open++;
 			return () => void open--;
 		});
-		const id = terminal.startView('a', 'live', '<p>', new Observable<unknown>(() => { }), () => stream);
+		const id = terminal.startView('a', 'live', '<p>', NEVER_ENDS, () => stream);
 		terminal.viewCall({ action: 'open', view: id, call: 1, name: 'caps/x/y' });
 		terminal.viewCall({ action: 'open', view: id, call: 2, name: 'caps/x/y' });
 		assert.equal(open, 2);
@@ -116,7 +122,7 @@ describe('terminal', () => {
 	test('a view can hold only so many calls open at once', () => {
 		const terminal = new Terminal();
 		const seen = events(terminal);
-		const id = terminal.startView('a', 'live', '<p>', EMPTY, () => new Observable<unknown>(() => { }));
+		const id = terminal.startView('a', 'live', '<p>', ENDED, () => NEVER_ENDS);
 		for (let call = 1; call <= 17; call++) {
 			terminal.viewCall({ action: 'open', view: id, call, name: 'caps/x/y' });
 		}

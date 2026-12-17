@@ -5,6 +5,8 @@ import type { Principal } from '../policy/principal.ts';
 import { strictest, type Action, type Rule } from '../policy/rule.ts';
 import { NO_RECORD, type Labels } from '../policy/labels.ts';
 import { Programs } from '../programs/programs.ts';
+import { conversationReceiver } from '../runs/conversation-receiver.ts';
+import { NOBODY, handOver } from '../runs/receiver.ts';
 import type { Dirs } from '../programs/workspace.ts';
 import { isBuiltIn, type CatalogueEntry } from '../capability/catalogue.ts';
 import { memoryStore, type AgentRecord, type Store } from './store.ts';
@@ -75,15 +77,12 @@ class Agent implements Principal {
 		return [...this.shared.caps.values()].filter((cap) => this.reaches(cap));
 	}
 
-	takeIn(labels: Labels): boolean {
+	async takeIn(labels: Labels): Promise<boolean> {
 		if (this.holds.covers(labels)) {
 			return true;
 		}
-		if (this.readRule(labels) !== 'allow') {
-			return false;
-		}
-		this.conversation.receive(labels);
-		return true;
+		const handed = await handOver(undefined, labels, conversationReceiver(this), NOBODY);
+		return handed.kind === 'accepted';
 	}
 
 	/** Whether it may read something derived from what `labels` names: the strictest rule across its sources. */

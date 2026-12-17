@@ -10,12 +10,14 @@ user, starts the run, and hands over the result.
 |---|---|
 | `gate.ts` | `Gate`: turns a name into something to open, and checks every capability call |
 | `run.ts` | `Run`: what one run started with, and what it has read |
-| `approve.ts` | The questions asked before a call starts |
+| `signal.ts` | `Signal`: a value, or how a run ended, with its labels |
+| `receiver.ts` | `Receiver`, and `handOver`: the one function that gives something to what may refuse it |
+| `capability-receiver.ts` | A capability's input as a receiver: the checks and questions before a call starts |
 | `shared.ts` | One run for everyone reading the same capability and input |
 | `streams.ts` | Makes runs into Observables, and applies projections |
 | `collect.ts` | Sink: gathers a run's values, for a caller allowed to see them all |
 | `deliver.ts` | Sink: gives an agent's conversation what it may read |
-| `read.ts` | Whether an agent may read an output, asking if needed |
+| `conversation-receiver.ts` | An agent's conversation as a receiver: whether it may read something, asking if needed |
 | `instead.ts` | What an agent could read instead, when a run is withheld |
 | `deadline.ts` | A time limit that pauses while the user is asked |
 | `notifier.ts` | Passes notifications to the user, up to a limit |
@@ -24,19 +26,35 @@ user, starts the run, and hands over the result.
 ## Words
 
 - **Invokable**: a capability or a program, resolved for one principal. Sinks open either the same way.
-- **Sink**: what opens an invokable and reads its values. There are three: `collect`, `deliver`, and a view, which lives in the app.
+- **Signal**: what a sink gets from a run: a value, `done` or `failed`, each with everything the run held by then. One that is stopped, by a time limit or by unsubscribing, sends no last signal.
+- **Receiver**: what can be handed something and may refuse it. It lists its checks, so a new one can't be written without saying what it accepts.
+- **Sink**: what opens an invokable and reads its signals. There are three: `collect`, `deliver`, and a view, which lives in the app.
 - **Ending**: how a run ended: `complete`, `timed-out` or `failed`.
 - **Delivery**: what an agent's conversation received from a run.
 - **Hold**: wraps a wait on the user, so the time limit stops meanwhile.
 
 ## A run
 
-1. A sink calls `gate.resolve(who, owner, name)` and opens the result with a `Run`, which keeps what `who` held at that moment. Nothing starts until the sink subscribes to the values.
+1. A sink calls `gate.resolve(who, owner, name)` and opens the result with a `Run`, which keeps what `who` held at that moment. Nothing starts until the sink subscribes to the signals.
 2. A program is bundled and run in the sandbox, and each capability it calls comes back to the gate. A capability goes there directly.
 3. For each call, the gate checks that `who` reaches the capability, asks where a rule says to, starts or joins the run, and adds the read's labels to what the run holds.
 4. Unsubscribing aborts the run. Nobody waits for it to stop, so a capability that ignores its signal can't hold things up.
 
 Only runs that change nothing are shared. Each call is still checked for whoever makes it.
+
+## Handing over
+
+`handOver(item, labels, receiver, asker)` makes each of the receiver's checks in order,
+asks where one says to, and only then gives it the item and its labels together.
+
+| Receiver | Checks | Asker |
+|---|---|---|
+| a capability's input | send, then change | the user, with the time limit paused |
+| a conversation, given output | the agent's read rule | the user |
+| a conversation, given how a run ended, or a typecheck's result | the same | `NOBODY`: the question itself would tell the agent something |
+
+What accepts anything has no check to make, so it doesn't go through here: a run
+(`Run.add`), a saved program (`Programs.save`), a view, and the user's screen.
 
 ## What an agent receives
 

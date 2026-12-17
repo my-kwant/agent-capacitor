@@ -1,5 +1,5 @@
 import type { Surface, ViewCall } from '@ajit/agents';
-import type { Choice, Observable, GateUi, Notification } from '@ajit/core';
+import type { Choice, Observable, GateUi, Notification, Signal } from '@ajit/core';
 import type { Option, PageEvent, ViewCallBody } from '@ajit/protocol';
 
 // What the page shows: the event log every page replays, open prompts, and
@@ -21,6 +21,10 @@ function mayAnswer(prompt: OpenPrompt, channel: AnswerChannel): boolean {
 		return channel === 'typed';
 	}
 	return true;
+}
+
+function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
 }
 
 type NotificationEvent = Extract<PageEvent, { kind: 'notification' }>;
@@ -212,8 +216,8 @@ export class Terminal implements Surface {
 
 	// ─── Views ─────────────────────────────────────────────────────────────────
 
-	/** A view is a sink: it subscribes to its values, and stopping it unsubscribes, which ends the run. */
-	startView(who: string, title: string, html: string, values: Observable<unknown>, call: ViewCall): string {
+	/** A view is a sink: it subscribes to its run, and stopping it unsubscribes, which ends the run. The user may see anything, so the labels aren't looked at. */
+	startView(who: string, title: string, html: string, signals: Observable<Signal>, call: ViewCall): string {
 		const id = this.nextId('v');
 		this.emit({ kind: 'view', id, who, title, html });
 		this.calling.set(id, { call, open: new Map() });
@@ -228,11 +232,16 @@ export class Terminal implements Surface {
 			this.stopCalls(id);
 			ended('done');
 		} });
-		reading = values.subscribe({
-			next: (value) => this.emit({ kind: 'view-value', id, value }),
-			// Shown in the view, to the user only.
-			error: (err: unknown) => ended('error', err instanceof Error ? err.message : String(err)),
-			complete: () => ended('done'),
+		reading = signals.subscribe((signal) => {
+			switch (signal.kind) {
+				case 'value':
+					return this.emit({ kind: 'view-value', id, value: signal.value });
+				case 'failed':
+					// Shown in the view, to the user only.
+					return ended('error', errorText(signal.error));
+				case 'done':
+					return ended('done');
+			}
 		});
 		return id;
 	}
@@ -267,10 +276,15 @@ export class Terminal implements Surface {
 		// Held before subscribing: a call that ends at once takes itself out.
 		const closed = { unsubscribe() { } };
 		calls.open.set(call, closed);
-		const reading = calls.call(body.name, body.input).subscribe({
-			next: (value) => this.emit({ kind: 'view-call-value', id, call, value }),
-			error: (err: unknown) => ended({ kind: 'view-call-error', id, call, error: err instanceof Error ? err.message : String(err) }),
-			complete: () => ended({ kind: 'view-call-end', id, call }),
+		const reading = calls.call(body.name, body.input).subscribe((signal) => {
+			switch (signal.kind) {
+				case 'value':
+					return this.emit({ kind: 'view-call-value', id, call, value: signal.value });
+				case 'failed':
+					return ended({ kind: 'view-call-error', id, call, error: errorText(signal.error) });
+				case 'done':
+					return ended({ kind: 'view-call-end', id, call });
+			}
 		});
 		if (calls.open.get(call) === closed) {
 			calls.open.set(call, reading);

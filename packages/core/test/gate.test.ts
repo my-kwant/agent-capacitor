@@ -6,7 +6,7 @@ import { outsideFiles } from '../src/programs/imports.ts';
 import { errorsThatCount, typecheck } from '../src/programs/typecheck.ts';
 import { openWorkspace, writeTsconfig } from '../src/programs/workspace.ts';
 import { after, before, beforeEach, describe, test } from 'node:test';
-import { Agents, HEADLESS, Run, USER, Gate, NOTIFY, Labels, loadCaps, type Agent, type Approval, type CatalogueEntry, type CollectResult, collect, deliver, mayRead, readable, readableInstead } from '../src/index.ts';
+import { Agents, HEADLESS, Run, USER, Gate, NOTIFY, Labels, loadCaps, type Agent, type Approval, type CatalogueEntry, type CollectResult, collect, conversationReceiver, deliver, handOver, readable, readableInstead, withoutLabels } from '../src/index.ts';
 
 /** The error a run failed with, or undefined if it didn't fail. */
 function failureOf(run: CollectResult): unknown {
@@ -60,6 +60,12 @@ async function program(name: string, source: string) {
 	assert.ok(result.ok, result.ok ? '' : result.errors);
 }
 
+/** Offers a run's values to the agent's conversation, and says whether it got them. */
+async function give(run: CollectResult): Promise<boolean> {
+	const handed = await handOver(run.values, run.read, conversationReceiver(agent), gate.ui);
+	return handed.kind === 'accepted';
+}
+
 describe('approvals', () => {
 	test('wait for the user, whatever the time limit', async () => {
 		reply.after = 600;
@@ -89,7 +95,7 @@ describe('approvals', () => {
 		// What the agent layer does after each run: collect it, then ask whether the agent may read it.
 		const read = async (name: string) => {
 			const run = await collect(gate, { who: agent, owner: agent, name });
-			return mayRead(gate.ui, agent, run.values, run.read, name);
+			return give(run);
 		};
 
 		reply.answer = () => 'always';
@@ -131,9 +137,9 @@ describe('decide', () => {
 
 		// A run that read the salary is withheld without asking; the shares alone are not.
 		const salary = await collect(gate, { who: agent, owner: agent, name: 'caps/secret/salary' });
-		assert.equal(await mayRead(gate.ui, agent, salary.values, salary.read, 'salary'), false);
+		assert.equal(await give(salary), false);
 		const shares = await collect(gate, { who: agent, owner: agent, name: 'caps/secret/shares' });
-		assert.equal(await mayRead(gate.ui, agent, shares.values, shares.read, 'shares'), true);
+		assert.equal(await give(shares), true);
 		assert.equal(prompts.length, 0);
 	});
 
@@ -202,7 +208,7 @@ describe('contexts', () => {
 	const collectAs = (name: string, input?: unknown) => collect(gate, { who: agent, owner: agent, name, input });
 	const readAs = async (name: string) => {
 		const run = await collectAs(name);
-		return mayRead(gate.ui, agent, run.values, run.read, name);
+		return give(run);
 	};
 	const leaving = () => prompts.filter((prompt) => /leaves your network/.test(prompt.text));
 
@@ -527,9 +533,9 @@ describe('a run still open when the conversation starts over', () => {
 	/** Opens `name` as a view does, starts the conversation over once it is running, and waits for it to end. */
 	const openedThenFresh = async (name: string) => {
 		prompts.length = 0;
-		const { values } = gate.resolve(agent, agent, name).open(undefined, { run: Run.startedBy(agent) });
+		const { signals } = gate.resolve(agent, agent, name).open(undefined, { run: Run.startedBy(agent) });
 		await new Promise<void>((resolve) => {
-			values.subscribe({ next: () => agent.conversation.startFresh(), error: () => resolve(), complete: () => resolve() });
+			signals.subscribe((signal) => (signal.kind === 'value' ? agent.conversation.startFresh() : resolve()));
 		});
 		assert.deepEqual(agent.conversation.holds.sources, [], 'the conversation was started over');
 	};
@@ -563,9 +569,9 @@ import ping from 'caps/out/ping';
 import restart from 'caps/act/restart';
 export default async function* () { yield 'running'; await sleep(200); await restart(); await ping(); yield 'done'; }`);
 		const given: unknown[] = [];
-		const { values } = gate.resolve(agent, agent, 'mechanical').open(undefined, { run: Run.startedBy(agent) });
+		const { signals } = gate.resolve(agent, agent, 'mechanical').open(undefined, { run: Run.startedBy(agent) });
 		await new Promise<void>((resolve, reject) => {
-			values.subscribe({
+			withoutLabels(signals).subscribe({
 				next: (value) => {
 					given.push(value);
 					if (value === 'running') {
@@ -864,7 +870,7 @@ describe('inferred kinds', () => {
 	/** What a run said it gives once it started, as the time limit hears it. */
 	async function startedAs(name: string): Promise<string> {
 		const opened = gate.resolve(USER, agent, name).open(undefined, { run: Run.startedBy(USER) });
-		const reading = opened.values.subscribe({ error: () => { } });
+		const reading = opened.signals.subscribe();
 		const shape = await opened.started;
 		reading.unsubscribe();
 		return shape.gives;

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { parseArgs } from 'node:util';
 import { firstValueFrom, take, takeUntil, timer, toArray } from 'rxjs';
-import { Agents, DEFAULT_POLICY, Gate, loadCaps, type GateUi } from '@ajit/core';
+import { Agents, DEFAULT_POLICY, Gate, loadCaps, withoutLabels, type GateUi } from '@ajit/core';
 import { converse, fixedClock, openaiModel, type Message, type Model, type Surface, type ViewCalls, type ViewSetup } from '@ajit/agents';
 import { scriptedModel } from '@ajit/server/demo';
 import { withRecording, type CallRecord } from './fixtures.ts';
@@ -140,7 +140,9 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 		busy: () => { },
 		// An agent's own question gets its first choice, or a nudge to decide.
 		ask: async (_who, _question, choices) => choices[0]?.id ?? 'Use your best judgement.',
-		startView: (_who, _title, html, values, call) => {
+		startView: (_who, _title, html, signals, viewCall) => {
+			const values = withoutLabels(signals);
+			const call = (name: string, input: unknown) => withoutLabels(viewCall(name, input));
 			const drive = task.drive;
 			if (drive) {
 				rendering.push(renderLive(html, values, call, drive).catch((err): Rendered => ({ text: '', html: '', error: `could not render: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}` })));

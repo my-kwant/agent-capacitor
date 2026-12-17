@@ -7,11 +7,14 @@ import { Labels } from '../policy/labels.ts';
  */
 export class Run {
 	private added = Labels.none;
+	private all: Labels;
 
 	private constructor(
 		/** What whoever started it held then. The run keeps it if they forget, and nothing they read later is added. */
 		readonly startedWith: Labels,
-	) { }
+	) {
+		this.all = startedWith;
+	}
 
 	static startedBy(who: Principal): Run {
 		return new Run(who.holds);
@@ -24,10 +27,11 @@ export class Run {
 
 	/** Everything it holds, which its calls are judged by. */
 	get holds(): Labels {
-		return this.startedWith.plus(this.added);
+		return this.all;
 	}
 
 	add(labels: Labels) {
 		this.added = this.added.plus(labels);
+		this.all = this.all.plus(labels);
 	}
 }

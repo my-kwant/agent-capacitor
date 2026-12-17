@@ -1,7 +1,7 @@
 # The movement model
 
 Status, 2026-12-16: everything up to "Every movement today" says what the code does, with
-both leaks this page found now fixed. "The proposed shape" is, apart from its first step, not built. Edit anything that
+both leaks this page found now fixed. "The proposed shape" is half built: see its order of work. Edit anything that
 doesn't match how you think about it.
 
 ## The idea
@@ -81,10 +81,10 @@ run, later, it keeps the labels it was given.
 | From | To | Labels carried by | Holds? |
 |---|---|---|---|
 | a capability | the run that called it | `Labels.ofRead`, `Run.add` | yes |
-| a run | a capability | checked in `Gate.admit` | yes, but see **stored data** |
+| a run | a capability | `capabilityReceiver`, through `handOver` | yes, but see **stored data** |
 | a run | your screen | nothing to carry | yes |
 | a run | a notification | nothing to carry; the sender is told nothing, not even whether it was shown | yes |
-| a run | the conversation | `Conversation.receive`, in `deliver` and `mayRead` | yes |
+| a run | the conversation | `conversationReceiver`, through `handOver` | yes |
 | the conversation | a run it starts | `Run.startedWith` | yes, since leak 1 was fixed |
 | the conversation | a program it writes | `Programs.save` | yes |
 | the conversation | a view it writes | `viewPrincipal` | yes |
@@ -112,7 +112,7 @@ while a view is open, and the view can read it and send it out without asking.
 
 ## The proposed shape
 
-Agreed in outline 2026-12-16. Only `Labels` is built. The aim is that a new kind of invoker or
+Agreed in outline 2026-12-16. `Labels`, `Signal` and `Receiver` are built; `Invoker` isn't. The aim is that a new kind of invoker or
 receiver is one new type, and can't be added without saying what it holds and what it accepts.
 
 ```ts
@@ -127,7 +127,7 @@ type Signal<O> =
 interface Invokable<I, O> {
 	/** Unknown until it starts, for a program whose types don't say. */
 	gives: 'none' | 'one' | 'many' | undefined;
-	open(input: I, by: Invoker): AsyncIterable<Signal<O>>;
+	open(input: I, by: Invoker): Observable<Signal<O>>;
 }
 
 interface Invoker {
@@ -140,9 +140,10 @@ interface Invoker {
 	escalate(question: Question): Promise<'once' | 'always' | 'no'>;
 }
 
-interface Receiver {
-	accepts(labels: Labels, by: Invoker): 'allow' | 'ask' | 'deny';
-	receive(signal: Signal<unknown> | { kind: 'withheld' }): void;
+/** Built for one invoker, so its checks know whose rules apply. */
+interface Receiver<Item, Result> {
+	checks: readonly ((item: Item, labels: Labels) => Verdict)[];
+	receive(item: Item, labels: Labels): Result;
 }
 ```
 
@@ -150,7 +151,7 @@ Capabilities, programs and projections are invokables. A developer still writes 
 `run` function, and the runtime adds the labels. `done` and `failed` carry them too,
 since how a run ends can tell a secret.
 
-| | Invokes | Receives | `accepts` | `escalate` |
+| | Invokes | Receives | Accepts | `escalate` |
 |---|---|---|---|---|
 | You | yes | yes | anything | asks you |
 | A conversation | yes | yes | its agent's read rule | asks you, may offer "always" |
@@ -164,7 +165,7 @@ share. It holds no labels itself: `/fresh` is a new conversation.
 
 ### What must stay true
 
-1. **Every hand-over goes through one function**, which gives the receiver a value and its labels together.
+1. **Every hand-over that can be refused goes through one function**, `handOver`, which gives the receiver a value and its labels together.
 2. **A source is kept even when it has no labels.** A rule can deny one that is neither private nor outside text.
 3. **A conversation gets a run whole.** It is judged once, when the run ends, and a withheld run looks the same however it ended. Judging a stream value by value would tell the agent when a value it may not read arrived.
 4. **The runtime writes every question.** An invoker chooses who is asked, never the words.
@@ -205,7 +206,7 @@ notifications column.
 Behaviour stays the same through step 3. The scenarios must pass unchanged after each.
 
 1. **Done 2026-12-16.** `Labels` per source, in `policy/labels.ts`. Private data still makes everything mixed with it count as private.
-2. `Signal` and `Receiver`: one hand-over function, and a capability's send and change rules behind `accepts`. They come together, since until there is a receiver nothing reads the labels on a signal. A run stopped by a time limit sends no last signal, so its labels come from the run.
+2. **Done 2026-12-16.** `Signal` and `Receiver`, in [runs](../runs/README.md#handing-over). A receiver has a list of checks, not one `accepts`, since a call that both sends and changes asks two questions. A run stopped by a time limit sends no last signal, so its labels come from the run. Nothing acts on a signal's own labels until triggers: today's sinks either accept anything or judge a run whole.
 3. `Invoker`: `Principal` gains `escalate`, and the conversation takes over from the agent as the one that holds labels.
 4. Triggers, the first new kind. If one needs a special case in the runtime, the shape is wrong.
 5. Declassifiers written by agents, then messages between agents.

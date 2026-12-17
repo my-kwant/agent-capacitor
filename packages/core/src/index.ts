@@ -29,8 +29,10 @@ export * from './runs/collect.ts';
 export * from './runs/deliver.ts';
 export * from './runs/gate.ts';
 export { readableInstead } from './runs/instead.ts';
-export * from './runs/read.ts';
+export * from './runs/conversation-receiver.ts';
+export * from './runs/receiver.ts';
 export { Run } from './runs/run.ts';
+export { withoutLabels, type Signal } from './runs/signal.ts';
 export * from './runs/ui.ts';
-/** What an Invokable's values are, and what a sink subscribes to. */
+/** How signals arrive: a sink subscribes. */
 export type { Observable } from 'rxjs';

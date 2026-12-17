@@ -529,7 +529,7 @@ the model.
   mapped back through an esbuild source map. Today an error is a name and a
   message with no place.
 - **proposed:** `console.log` reaches the agent when its policy lets it read
-  the run's output, under the same `mayRead` rule. Print-debugging is the most
+  the run's output, under the same read rule. Print-debugging is the most
   familiar loop there is; today logs reach only the user.
 - Python was considered and not taken: it would need Pyodide, and it would lose
   the typecheck against the real zod types, which is what makes programs work.
@@ -569,7 +569,7 @@ Discussed while the eval ran; none is built. Each names the decision it needs.
   press. The view declares its controls (label, capability, input) and the
   host draws them outside the iframe, labelled with the real capability, so
   only a real click on the host's control runs one. It runs as the user,
-  through policy; whether its result reaches the agent is `mayRead`. The same
+  through policy; whether its result reaches the agent is the read rule. The same
   move gives forms: a zod input schema becomes a host-drawn form, so an agent
   can ask for typed input instead of asking in prose. This is open question 5.
   **Superseded** for views by [Interactive views](#interactive-views-proposed-2026-12-13):

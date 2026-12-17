@@ -1,4 +1,4 @@
-import { PROGRAM_NAME, Run, deliver, targetLabel, type Observable, type Agent, type Choice, type Gate, type Principal } from '@ajit/core';
+import { PROGRAM_NAME, Run, deliver, targetLabel, type Observable, type Agent, type Choice, type Gate, type Principal, type Signal } from '@ajit/core';
 import { stamped, systemClock, type Clock } from './clock.ts';
 import { systemPrompt } from './prompt.ts';
 import { DEFAULT_VIEWS, compileView, viewImports, type ViewSetup } from './views.ts';
@@ -16,12 +16,12 @@ export type Surface = {
 	busy(who: string, busy: boolean): void;
 	/** The agent's own question. Resolves with a choice's id, or the typed answer. */
 	ask(who: string, question: string, choices: Choice[]): Promise<string>;
-	/** Shows a view fed by `values`. The surface subscribes, which starts the run, and unsubscribes when the view is stopped. */
-	startView(who: string, title: string, html: string, values: Observable<unknown>, call: ViewCall): string;
+	/** Shows a view fed by `signals`. The surface subscribes, which starts the run, and unsubscribes when the view is stopped. */
+	startView(who: string, title: string, html: string, signals: Observable<Signal>, call: ViewCall): string;
 };
 
 /** Opens what a view calls: a capability as "caps/<group>/<name>", with its input. */
-export type ViewCall = (name: string, input: unknown) => Observable<unknown>;
+export type ViewCall = (name: string, input: unknown) => Observable<Signal>;
 
 /**
  * `raw` is the provider's own tool call, kept untouched and sent back as it
@@ -247,9 +247,9 @@ async function showView(gate: Gate, surface: Surface, agent: Agent, args: Record
 	// Made after the check, which adds the labels of the view's program to the agent's.
 	const view = viewPrincipal(agent, title);
 	const run = Run.startedBy(view);
-	const { values } = source.open(input, { run });
-	const call: ViewCall = (name, callInput) => gate.resolve(view, undefined, name).open(callInput, { run }).values;
-	const id = surface.startView(agent.name, title, compiled.html, values, call);
+	const { signals } = source.open(input, { run });
+	const call: ViewCall = (name, callInput) => gate.resolve(view, undefined, name).open(callInput, { run }).signals;
+	const id = surface.startView(agent.name, title, compiled.html, signals, call);
 	return { ok: true, id };
 }
 

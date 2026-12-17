@@ -9,10 +9,12 @@ import { joinSchemas, type CatalogueEntry } from '../capability/catalogue.ts';
 import type { Capability } from '../capability/define.ts';
 import { invoke } from '../capability/invoke.ts';
 import { capabilityRefText, parseCapabilityRef, parseTarget } from '../capability/target.ts';
-import { askBeforeStarting } from './approve.ts';
+import { capabilityReceiver } from './capability-receiver.ts';
 import { Notifier } from './notifier.ts';
+import { handOver, type Asker } from './receiver.ts';
 import type { Run } from './run.ts';
 import { SharedRuns } from './shared.ts';
+import { signalsOf, type Signal } from './signal.ts';
 import { fromLater, fromRun, project, type ProjectionErrors } from './streams.ts';
 import type { GateUi, Hold } from './ui.ts';
 
@@ -42,10 +44,16 @@ export type OpenOptions = {
 };
 
 export type Opened = {
-	/** Subscribing starts the run, unsubscribing ends it, and a run that fails errors here. */
-	values: Observable<unknown>;
+	/** Subscribing starts the run, and unsubscribing ends it. */
+	signals: Observable<Signal>;
 	/** Resolves once the run has started. One that fails before then never says. */
 	started: Promise<Shape>;
+};
+
+/** As the gate works with it, before it says what its values are labelled. */
+type Resolved = {
+	shape?: Shape;
+	open(input: unknown, run: OpenOptions): { values: Observable<unknown>; started: Promise<Shape> };
 };
 
 /** One call to a capability. */
@@ -88,18 +96,29 @@ export class Gate {
 	 * opened, where sinks already handle a failed run.
 	 */
 	resolve(who: Principal, owner: Agent | undefined, name: string): Invokable {
+		const source = this.sourceOf(who, owner, name);
+		return {
+			...(source.shape ? { shape: source.shape } : {}),
+			open: (input, options) => {
+				const { values, started } = source.open(input, options);
+				return { signals: signalsOf(values, options.run), started };
+			},
+		};
+	}
+
+	private sourceOf(who: Principal, owner: Agent | undefined, name: string): Resolved {
 		const target = parseTarget(name);
 		if (target.kind === 'capability') {
-			return this.capabilityInvokable(who, capabilityRefText(target));
+			return this.capabilitySource(who, capabilityRefText(target));
 		}
 		if (!owner) {
 			const refused = () => failing(`"${name}" is a program, and no agent's home was given to find it in.`);
 			return { open: () => ({ values: fromRun(refused), started: NEVER_STARTED }) };
 		}
-		return this.programInvokable(who, owner, target.name);
+		return this.programSource(who, owner, target.name);
 	}
 
-	private capabilityInvokable(who: Principal, target: string): Invokable {
+	private capabilitySource(who: Principal, target: string): Resolved {
 		const { cap: capName, projection } = parseCapabilityRef(target);
 		const cap = this.find(who, capName);
 		const open = (input: unknown, options: OpenOptions) => this.openCapability({ who, sender: who.sender, target, input }, options);
@@ -110,7 +129,7 @@ export class Gate {
 		return { shape, open: (input, options) => ({ values: open(input, options), started: Promise.resolve(shape) }) };
 	}
 
-	private programInvokable(who: Principal, owner: Agent, name: string): Invokable {
+	private programSource(who: Principal, owner: Agent, name: string): Resolved {
 		const recorded = owner.programs.shapeOf(name);
 		return {
 			...(recorded ? { shape: recorded } : {}),
@@ -177,20 +196,31 @@ export class Gate {
 		if (ref.projection !== undefined && (!projection || !projectionInfo)) {
 			throw new Error(`"caps/${ref.cap}" has no projection "${ref.projection}".`);
 		}
-		await askBeforeStarting(this.ui, this.caps, { who, cap, input, holds: run.holds, signal, hold });
 
-		if (cap.name === NOTIFY) {
-			// Nothing comes back, so the run has read nothing more.
-			return this.notify(call);
+		const start = () => {
+			if (cap.name === NOTIFY) {
+				// Nothing comes back, so the run has read nothing more.
+				return this.notify(call);
+			}
+			const values = this.shared.open(cap, input);
+			// A projection is labelled as itself, not as its capability.
+			run.add(Labels.ofRead(cap, ref));
+			if (!projection || !projectionInfo) {
+				return values;
+			}
+			const declassifies = cap.capability.sensitive && !projectionInfo.sensitive;
+			return project(values, projection, declassifies ? this.hiddenErrors(who, target) : { kind: 'shown' });
+		};
+		const asker: Asker = {
+			ask: (question) => hold(this.ui.ask(question, signal)),
+			say: (text) => this.ui.say(text),
+		};
+		// The input can depend on anything the run holds.
+		const handed = await handOver(input, run.holds, capabilityReceiver(this.caps, { who, cap, start }), asker);
+		if (handed.kind === 'refused') {
+			throw new Error(handed.reason);
 		}
-		const values = this.shared.open(cap, input);
-		// A projection is labelled as itself, not as its capability.
-		run.add(Labels.ofRead(cap, ref));
-		if (!projection || !projectionInfo) {
-			return values;
-		}
-		const declassifies = cap.capability.sensitive && !projectionInfo.sensitive;
-		return project(values, projection, declassifies ? this.hiddenErrors(who, target) : { kind: 'shown' });
+		return handed.result;
 	}
 
 	private notify({ sender, input }: Call): Observable<unknown> {

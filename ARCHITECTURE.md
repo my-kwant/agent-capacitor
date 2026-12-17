@@ -44,7 +44,7 @@ page (apps/web) ──POST /input──▶ http.ts ──▶ commands.ts Shell
     │                                    · labels · SharedRuns.open → an Observable over invoke(capability)
     │                            sinks subscribe: collect · a view · the Inbox a program pulls from
     │                                                     ▼
-    │                            agent.readRules(labels) decide; mayRead shows, asks, `receive`s
+    │                            deliver shows the output; handOver checks the read rule, asks, `receive`s
     └──────────── Terminal.emit(PageEvent) ◀── GateUi / Surface ◀─────┘
 ```
 
