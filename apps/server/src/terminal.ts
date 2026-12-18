@@ -1,4 +1,5 @@
-import type { Surface, ViewCall } from '@ajit/agents';
+import type { Surface } from '@ajit/agents';
+import type { ViewCall, ViewPort } from '@ajit/runtime';
 import { SYSTEM, type Approval, type Choice, type Observable, type GateUi, type Notification, type Signal } from '@ajit/core';
 import type { Option, PageEvent, ViewCallBody } from '@ajit/protocol';
 
@@ -49,7 +50,7 @@ const MAX_OPEN_CALLS = 16;
 /** Who may speak as what: the gate's prompts come from "system", and no agent may take these names. */
 export const RESERVED_NAMES = new Set([SYSTEM, 'user', 'root', 'router']);
 
-export class Terminal implements Surface {
+export class Terminal implements Surface, ViewPort {
 	readonly live = new Map<string, Live>();
 	/** What each view that hasn't been stopped may call, and the calls it has open, by the view's own numbers. */
 	private readonly calling = new Map<string, { call: ViewCall; open: Map<number, { unsubscribe(): void }> }>();

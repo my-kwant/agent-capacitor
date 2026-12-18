@@ -1,5 +1,5 @@
 import { capabilityRefText, isBuiltIn, type Action, type Agent, type CatalogueEntry, type Rule } from '@ajit/core';
-import { DEFAULT_VIEWS, viewModules, type ViewSetup } from './views.ts';
+import { DEFAULT_VIEWS, viewModules, type Extra, type ViewSetup } from '@ajit/runtime';
 
 // What an agent is told: how to answer, how to write programs and views, and
 // every capability it can reach.
@@ -9,9 +9,6 @@ import { DEFAULT_VIEWS, viewModules, type ViewSetup } from './views.ts';
  * `slim` gives only its description and how to run it directly.
  */
 export type Listing = 'full' | 'slim';
-
-/** What an agent is told of only where the app offers it. */
-export type Extra = 'triggers' | 'declassify';
 
 export async function systemPrompt(agent: Agent, listingStyle: Listing = 'full', views: ViewSetup = DEFAULT_VIEWS, extras: readonly Extra[] = []): Promise<string> {
 	const caps = agent.capabilities();

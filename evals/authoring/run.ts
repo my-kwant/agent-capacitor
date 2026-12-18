@@ -4,7 +4,8 @@ import { loadEnvFile } from 'node:process';
 import { parseArgs } from 'node:util';
 import { firstValueFrom, take, takeUntil, timer, toArray } from 'rxjs';
 import { Agents, DEFAULT_POLICY, Gate, Triggers, loadCaps, withoutLabels, type GateUi } from '@ajit/core';
-import { converse, fixedClock, openaiModel, type Message, type Model, type Surface, type ViewCalls, type ViewSetup } from '@ajit/agents';
+import { converse, fixedClock, openaiModel, type Message, type Model, type Surface } from '@ajit/agents';
+import { agentOperations, type ViewCalls, type ViewPort, type ViewSetup } from '@ajit/runtime';
 import { scriptedModel } from '@ajit/server/demo';
 import { withRecording, type CallRecord } from './fixtures.ts';
 import { resetGarden } from '../caps/_data.ts';
@@ -146,9 +147,8 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 	const triggers = new Triggers(gate);
 	const replies: string[] = [];
 	const rendering: Promise<Rendered>[] = [];
-	const surface: Surface = {
+	const surface: Surface & ViewPort = {
 		say: (who, text) => void (who === agent.name && replies.push(text)),
-		note: () => { },
 		busy: () => { },
 		// An agent's own question gets its first choice, or a nudge to decide.
 		ask: async (_who, _question, choices) => choices[0]?.id ?? 'Use your best judgement.',
@@ -192,7 +192,8 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 	};
 
 	try {
-		for (const text of task.messages) await converse(gate, { ...surface, say: (who, line) => (who === 'system' && /failed:/.test(line) ? (crashed = line) : surface.say(who, line)) }, model, agent, text, { clock: FIXTURE_CLOCK, views: viewSetup, declassify, ...(args.triggers === 'offered' ? { triggers } : {}) });
+		const operations = agentOperations(gate, surface, agent, { views: viewSetup, declassify, ...(args.triggers === 'offered' ? { triggers } : {}) });
+		for (const text of task.messages) await converse(operations, { ...surface, say: (who, line) => (who === 'system' && /failed:/.test(line) ? (crashed = line) : surface.say(who, line)) }, model, text, { clock: FIXTURE_CLOCK });
 	} catch (err) {
 		crashed = err instanceof Error ? err.message : String(err);
 	}

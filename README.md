@@ -381,7 +381,8 @@ Next, roughly in order (see [design.md](design.md)):
 | Path                 | What it is                                                                                                          |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `packages/core`      | The kernel: the capability contract, registry, agents, programs, QuickJS sandbox, the gate, sinks, policy and taint |
-| `packages/agents`    | The agent loop and its tools, the router, an OpenAI-compatible client, view compilation                             |
+| `packages/runtime`   | What an agent may ask, whatever asks it: the operations behind its tools, their wording, view compilation           |
+| `packages/agents`    | A model's loop over the runtime, the router, an OpenAI-compatible client                                            |
 | `packages/protocol`  | What the page and server exchange, as zod schemas                                                                   |
 | `apps/server`        | The app's server: shell, conversations, terminal, HTTP (Hono), scripted model ([apps/README.md](apps/README.md))    |
 | `apps/web`           | The page: Preact components, markdown replies, live views, voice (Silero VAD)                                       |

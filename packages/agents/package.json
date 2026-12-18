@@ -2,7 +2,7 @@
   "name": "@ajit/agents",
   "version": "0.1.0",
   "private": true,
-  "description": "Agents over @ajit/core: the conversation loop and its tools, routing, models, and compiling views.",
+  "description": "A model's loop over @ajit/runtime: the conversation, routing, and an OpenAI-compatible client.",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
@@ -13,14 +13,8 @@
   },
   "dependencies": {
     "@ajit/core": "*",
-    "esbuild": "^0.28.2",
-    "lucide-react": "^1.91.0",
-    "openai": "^7.32.0",
-    "preact": "^11.3.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "recharts": "^3.11.3",
-    "tailwindcss": "^4.3.5"
+    "@ajit/runtime": "*",
+    "openai": "^7.32.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",

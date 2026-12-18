@@ -12,15 +12,18 @@ Without `AJIT_MODEL` it uses a scripted stand-in model that knows a few requests
 
 Type a message and the right agent picks it up, or address one with `@name`. `help` lists the commands. Ctrl+Space turns on the microphone: pause to send. It needs a local Whisper server at `AJIT_STT_URL` (default `http://127.0.0.1:8178/inference`, whisper.cpp).
 
-The kernel is [`packages/core`](../packages/core) (`@ajit/core`), the agents [`packages/agents`](../packages/agents) (`@ajit/agents`), and what the page and server exchange [`packages/protocol`](../packages/protocol). This folder is the app around them: `server/` and `web/`. Your capabilities go in `caps/` (git-ignored); the evals bring their own in [`evals/caps`](../evals/caps).
+The kernel is [`packages/core`](../packages/core) (`@ajit/core`), the runtime [`packages/runtime`](../packages/runtime) (`@ajit/runtime`), the agents' loop [`packages/agents`](../packages/agents) (`@ajit/agents`), and what the page and server exchange [`packages/protocol`](../packages/protocol). This folder is the app around them: `server/` and `web/`. Your capabilities go in `caps/` (git-ignored); the evals bring their own in [`evals/caps`](../evals/caps).
 
 | Path | What it is |
 |---|---|
 | `packages/core/src/` | The kernel, in five groups: `capability/`, `policy/`, `programs/`, `agents/` and `runs/`. Each has a README. Capabilities import `@ajit/core/define`. |
-| `packages/agents/src/agent.ts` | The agent's prompt and its four tools: `run_program`, `write_program`, `show_view`, `ask`. Reaches the user through `Surface`. |
+| `packages/runtime/src/agent-api.ts` | What an agent may ask: run, write a program, show a view, declassify, attach, detach |
+| `packages/runtime/src/tools.ts` | Those as tools (`run_program`, `write_program`, `show_view`, …), and how each result is worded |
+| `packages/runtime/src/view-compile.ts` | Compiles a view to a sandboxed iframe |
+| `packages/agents/src/agent.ts` | The model's loop, and its own tool, `ask`. Reaches the user through `Surface`. |
+| `packages/agents/src/prompt.ts` | What an agent is told |
 | `packages/agents/src/router.ts` | Picks the agent for a message without `@` |
 | `packages/agents/src/openai.ts` | Any OpenAI-compatible model |
-| `packages/agents/src/views.ts` | Compiles a view to a sandboxed iframe |
 | `packages/protocol/src/index.ts` | `PageEvent` and the request bodies |
 | `caps/<group>/<name>.ts` | Your capabilities (git-ignored); `evals/caps` holds a fixed-data set |
 | `server/src/main.ts` | Wires everything together |
@@ -38,5 +41,5 @@ Agent homes are written to `.proto-home/<port>/` and wiped when that port's serv
 
 ```bash
 npm test          # every workspace's tests
-npm run typecheck # protocol, core, agents, server, web and evals
+npm run typecheck # protocol, core, runtime, agents, server, web and evals
 ```

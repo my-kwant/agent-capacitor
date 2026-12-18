@@ -1,5 +1,6 @@
 import { converse, route, type Model } from '@ajit/agents';
-import { grantableGroups, type Agents, type Gate, type Triggers } from '@ajit/core';
+import { grantableGroups } from '@ajit/core';
+import type { Runtime } from '@ajit/runtime';
 import type { Terminal } from './terminal.ts';
 
 // Who a message goes to, and in what order.
@@ -68,11 +69,9 @@ export class Conversations {
 	private routing = Promise.resolve();
 
 	constructor(
-		private readonly gate: Gate,
-		private readonly agents: Agents,
+		private readonly runtime: Runtime,
 		private readonly terminal: Terminal,
 		private readonly model: Model,
-		private readonly triggers: Triggers,
 	) { }
 
 	private say(text: string) {
@@ -85,7 +84,7 @@ export class Conversations {
 
 	/** Queues a message for one agent. It starts once the messages ahead of it are done. */
 	send(name: string, text: string) {
-		const agent = this.agents.get(name)!;
+		const operations = this.runtime.agent(name)!;
 		const line = this.lineOf(name);
 		this.lastAgent = name;
 
@@ -96,7 +95,7 @@ export class Conversations {
 		}
 
 		const done = waitFor(line)
-			.then(() => converse(this.gate, this.terminal, this.model, agent, text, { triggers: this.triggers, declassify: 'offered' }))
+			.then(() => converse(operations, this.terminal, this.model, text))
 			.catch((err) => {
 				this.say(`${name} failed: ${errorMessage(err)}`);
 			})
@@ -117,7 +116,7 @@ export class Conversations {
 		if (this.lastAgent === name) {
 			this.lastAgent = undefined;
 		}
-		this.agents.get(name)?.conversation.startFresh();
+		this.runtime.agents.get(name)?.conversation.startFresh();
 		return 'started';
 	}
 
@@ -149,7 +148,7 @@ export class Conversations {
 	}
 
 	private async routeOne(text: string) {
-		const { gate, agents } = this;
+		const { gate, agents } = this.runtime;
 		if (agents.size === 0) {
 			return this.say('No agents yet. Make one first, e.g.: /new @finance brave,finnhub');
 		}

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { converse, type Message, type Model, type Reply } from '@ajit/agents';
 import { loadCaps } from '@ajit/core';
+import { agentOperations } from '@ajit/runtime';
 import type { PageEvent } from '@ajit/protocol';
 import { createApp } from '../src/app.ts';
 import { reply, tool } from './scenarios/harness.ts';
@@ -94,7 +95,7 @@ test('an agent is told of it only where it is offered', { timeout: 20_000 }, asy
 	await app.shell.command('@helper hi');
 	await app.conversations.idle();
 	assert.match(prompts[0]!, /## Asking for part of private data/);
-	await converse(app.gate, app.terminal, model, app.agents.get('helper')!, 'hi');
+	await converse(agentOperations(app.gate, app.terminal, app.agents.get('helper')!), app.terminal, model, 'hi');
 	assert.doesNotMatch(prompts.at(-1)!, /declassify/);
 	assert.match(results.at(-1)!, /Unknown tool/);
 });

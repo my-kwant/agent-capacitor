@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { firstValueFrom } from 'rxjs';
 import { Agents, HEADLESS, Gate, Labels, loadCaps, withoutLabels, type Agent, type Approval, type CatalogueEntry } from '@ajit/core';
-import { converse, route, type Model, type Reply, type Surface, type ViewCall } from '../src/index.ts';
+import { agentOperations, type ViewCall, type ViewPort } from '@ajit/runtime';
+import { converse, route, type Model, type Reply, type Surface } from '../src/index.ts';
 
 const CAPS = join(import.meta.dirname, 'fixtures', 'caps');
 const HOMES = join(import.meta.dirname, '..', '..', '..', '.proto-home', `test-agents-${process.pid}`);
@@ -15,12 +16,13 @@ before(async () => {
 });
 after(() => rm(HOMES, { recursive: true, force: true }));
 
+type Shows = Surface & ViewPort;
+
 /** A surface that records what the user would see. */
 function recording() {
 	const shown: string[] = [];
-	const surface: Surface = {
+	const surface: Shows = {
 		say: (_who, text) => void shown.push(text),
-		note: (_who, text, detail) => void shown.push(detail ? `${text}\n${detail}` : text),
 		busy: () => { },
 		ask: async () => '',
 		startView: () => 'v1',
@@ -29,7 +31,7 @@ function recording() {
 }
 
 /** Makes one tool call through the real agent loop and returns what the agent was given back. */
-async function toolResult(gate: Gate, surface: Surface, agent: Agent, name: string, args: object) {
+async function toolResult(gate: Gate, surface: Shows, agent: Agent, name: string, args: object) {
 	let result: any;
 	const model: Model = {
 		async complete(_agent, messages) {
@@ -38,7 +40,7 @@ async function toolResult(gate: Gate, surface: Surface, agent: Agent, name: stri
 			return { content: null, tool_calls: [{ id: 'c1', name, arguments: JSON.stringify(args) }] };
 		},
 	};
-	await converse(gate, surface, model, agent, 'go');
+	await converse(agentOperations(gate, surface, agent), surface, model, 'go');
 	return result;
 }
 
@@ -86,7 +88,7 @@ describe("a view's calls", () => {
 			agent.conversation.receive(alreadyRead);
 		}
 		let call!: ViewCall;
-		const surface: Surface = {
+		const surface: Shows = {
 			...recording().surface,
 			// The surface subscribes, as the page does: the view reads its feed.
 			startView: (_who, _title, _html, values, viewCall) => (values.subscribe(), (call = viewCall), 'v1'),

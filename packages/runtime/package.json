@@ -1,0 +1,30 @@
+{
+  "name": "@ajit/runtime",
+  "version": "0.1.0",
+  "private": true,
+  "description": "What an agent may ask of a-jit, whatever asks it: the operations behind its tools, how each result is worded, and compiling views.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "tsx --test test/*.test.ts",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@ajit/core": "*",
+    "esbuild": "^0.28.2",
+    "lucide-react": "^1.91.0",
+    "preact": "^11.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "recharts": "^3.11.3",
+    "tailwindcss": "^4.3.5"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "tsx": "^4.23.15",
+    "zod": "^4.6.5"
+  },
+  "license": "Apache-2.0"
+}

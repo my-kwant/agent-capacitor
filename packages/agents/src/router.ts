@@ -1,4 +1,5 @@
-import type { Message, Model, ToolSpec } from './agent.ts';
+import type { ToolSpec } from '@ajit/runtime';
+import type { Message, Model } from './agent.ts';
 import { isBuiltIn, type Agent } from '@ajit/core';
 
 // Picks which agent a message without "@" goes to. The router sees only the

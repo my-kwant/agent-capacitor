@@ -1,16 +1,17 @@
 import type { Model } from '@ajit/agents';
-import { Agents, Gate, Triggers, type CatalogueEntry, type Dirs, type Store } from '@ajit/core';
+import type { Agents, CatalogueEntry, Dirs, Gate, Store, Triggers } from '@ajit/core';
+import { createRuntime, type Runtime } from '@ajit/runtime';
 import { Shell } from './commands.ts';
 import { Conversations } from './conversations.ts';
 import { Terminal } from './terminal.ts';
 
-// The app without its transport: the gate, the agents, the terminal they
-// report to, the queue of messages for each agent, and the shell. main.ts puts
-// HTTP in front of it; the scenarios drive it directly, so both run the same
-// wiring.
+// The app without its transport: the runtime, the terminal it reports to, the
+// queue of messages for each agent, and the shell. main.ts puts HTTP in front
+// of it; the scenarios drive it directly, so both run the same wiring.
 
 export type App = {
 	terminal: Terminal;
+	runtime: Runtime;
 	gate: Gate;
 	agents: Agents;
 	triggers: Triggers;
@@ -25,10 +26,9 @@ export type App = {
  */
 export function createApp(caps: Map<string, CatalogueEntry>, model: Model, dirs: Dirs, store?: Store): App {
 	const terminal = new Terminal();
-	const agents = new Agents(caps, dirs, store);
-	const gate = new Gate(caps, terminal.gateUi);
-	const triggers = new Triggers(gate);
-	const conversations = new Conversations(gate, agents, terminal, model, triggers);
+	const runtime = createRuntime({ caps, dirs, ui: terminal.gateUi, views: terminal, ...(store ? { store } : {}) });
+	const { gate, agents, triggers } = runtime;
+	const conversations = new Conversations(runtime, terminal, model);
 	const shell = new Shell(gate, agents, terminal, conversations, triggers);
-	return { terminal, gate, agents, triggers, conversations, shell };
+	return { terminal, runtime, gate, agents, triggers, conversations, shell };
 }

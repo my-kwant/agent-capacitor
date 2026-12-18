@@ -43,7 +43,7 @@ has a rule of its own, `read`.
 | a capability | the run that called it | `Labels.ofRead`, `Run.add` |
 | a run | the conversation that received its result | `Conversation.receive` |
 | a conversation | the runs it starts, which keep the labels if it starts over | `Run.startedWith` |
-| a conversation | a view the agent writes | `viewInvoker`, in `@ajit/agents` |
+| a conversation | a view the agent writes | `viewInvoker`, in `@ajit/runtime` |
 | a conversation | a program the agent writes | `Programs.save` |
 | a program | its runs, programs that import it, and its build errors | `Programs.bundle` |
 

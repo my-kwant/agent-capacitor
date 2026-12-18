@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { closeRenderer, render } from '../../../evals/authoring/render.ts';
-import { compileView } from '../src/views.ts';
+import { compileView } from '../src/view-compile.ts';
 
 // Views are written as React and built with preact/compat.
 

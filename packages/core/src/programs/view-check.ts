@@ -23,7 +23,7 @@ export async function checkView(workspace: Workspace, target: string, source: st
 	await writeFile(join(home, `${name}.tsx`), source);
 	await writeTsconfig(workspace, name, [`${name}.tsx`, `${name}.props.d.ts`, `${name}.gives.ts`], {
 		jsx: 'react-jsx',
-		// Checked as React, the types models know; built as preact/compat (agents/src/views.ts).
+		// Checked as React, the types models know; built as preact/compat (runtime/src/view-compile.ts).
 		jsxImportSource: 'react',
 		types: [],
 		lib: ['es2022', 'dom'],

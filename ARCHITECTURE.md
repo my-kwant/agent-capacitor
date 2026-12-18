@@ -26,7 +26,8 @@ page (apps/web) ──POST /input──▶ http.ts ──▶ commands.ts Shell
     │                                   └─ anything else → conversations.route → router route()
     │                                        (no reasoning, ≤128 tokens, temp 0) → "→ agent" + its queue
     │                                                   ▼
-    │                     agents: converse(gate, surface, model, agent, text): ≤16 steps;      
+    │                     agents: converse(operations, surface, model, text): ≤16 steps;
+    │                             each tool call goes to the runtime's callTool(operations, …)
     │                             the calls in one reply run together
     │      run_program  ─── "caps/x/y" or a program ──▶ deliver(gate, agent) ┐
     │      write_program ───────────▶ agent.programs.save → tsc          │
@@ -62,15 +63,24 @@ is the reference for it, and each depends only on the ones above it:
 | [`runs/`](packages/core/src/runs/README.md) | What happens when something runs, and what reaches the agent? |
 | [`triggers/`](packages/core/src/triggers/README.md) | What goes on without the conversation, and who answers for it? |
 
+The runtime, `@ajit/runtime` (`packages/runtime/src/`), stands between the kernel and whatever asks things of it. Its [README](packages/runtime/README.md) is the reference:
+
+| File | Role |
+|---|---|
+| `runtime.ts` | `createRuntime`: the gate, the agents and the triggers, wired once, and `agent(name)`, the operations for one agent. |
+| `agent-api.ts` | `AgentApi`: run, write a program, show a view, declassify, attach, detach. Errors from runs the agent may not read go to the user only. `showView` gives the app a `ViewCall`: what the view calls is resolved by the gate for a principal with the agent's reach and rules, holding what the agent held when it wrote the view and what the view has read, and nowhere to keep an "always". |
+| `tools.ts` | The operations as tools, and `callTool`, which words each result. A run the agent may not read gives one withheld result however it ended; the user sees the real ending. `run_program` only words the `Delivery` that `deliver` gave; `declassify` does the same for what the agent's own program makes of private data. |
+| `view-compile.ts` | Bundles agent TSX with Preact 11 into a CSP-locked `srcdoc` iframe (`default-src 'none'`). Values arrive by `postMessage`. A view's capability imports become functions that post the call to the page (`call-open`, `call-close`) and resolve with what comes back; `useValue(stream, write)` from "a-jit" binds a stream's value to a setter. `ViewSetup.calls` turns this off. |
+
 Agents, `@ajit/agents` (`packages/agents/src/`):
 
 | File | Role |
 |---|---|
-| `agent.ts` | The system prompt (capabilities with copyable usage lines and zod source, and an "How to answer" order: direct runs, then `show_view`, then programs), the four tools, the conversation loop (`converse` reads the agent's messages and keeps what the turn added), and tool dispatch. It reaches the user through `Surface`: `say`, `note`, `busy`, `ask`, `startView`. `show_view` gives the surface a `ViewCall`: what the view calls is resolved by the gate for a principal with the agent's reach and rules, holding what the agent held when it wrote the view and what the view has read, and nowhere to keep an "always". Errors from runs the agent may not read go to the user only. `CallOptions` lets a side request set reasoning, a token cap and temperature. A run the agent may not read gives one `withheld()` result however it ended; the user sees the real ending. `run_program` calls `deliver` and only words the `Delivery` as a tool result; `declassify`, offered by the app, does the same for what the agent's own program makes of private data. |
+| `agent.ts` | The conversation loop (`converse` reads the agent's messages and keeps what the turn added), and the loop's own tool, `ask`. The other tools are the runtime's: the loop offers them and passes each call to `callTool`. It reaches the user through `Surface`: `say`, `busy`, `ask`. `CallOptions` lets a side request set reasoning, a token cap and temperature. |
+| `prompt.ts` | The system prompt: capabilities with copyable usage lines and zod source, and an "How to answer" order: direct runs, then `show_view`, then programs. |
 | `clock.ts` | Puts the date, time and zone on each user message, since models don't know the date. Not in the system prompt, which stays byte-identical so it stays cached. `AJIT_TIME_ZONE` names the user's zone when the machine's differs; the authoring eval uses a fixed clock matching its dated fixtures. |
 | `router.ts` | Picks the agent for a message without `@`. Its prompt lists each agent and what it can do, without the built-ins every agent has. It never sees data. |
 | `openai.ts` | An OpenAI-compatible client; passes `reasoning_effort`, `max_tokens`, `temperature` when asked. |
-| `views.ts` | Bundles agent TSX with Preact 11 into a CSP-locked `srcdoc` iframe (`default-src 'none'`). Values arrive by `postMessage`. A view's capability imports become functions that post the call to the page (`call-open`, `call-close`) and resolve with what comes back; `useValue(stream, write)` from "a-jit" binds a stream's value to a setter. `ViewSetup.calls` turns this off. |
 
 `@ajit/protocol` (`packages/protocol/src/index.ts`) holds `PageEvent` and the
 request bodies the page and server exchange, as zod schemas (`zod/mini`, so the
@@ -82,7 +92,7 @@ The server (`apps/server/src/`, `@ajit/server`):
 | File | Role |
 |---|---|
 | `main.ts` | Configures dirs, loads caps, picks the model, and puts HTTP in front of `createApp`. |
-| `app.ts` | `createApp(caps, model, dirs, store?)`: `Terminal`, `Agents`, `Gate`, `Conversations` and `Shell`, wired as the app and the scenarios both use them. |
+| `app.ts` | `createApp(caps, model, dirs, store?)`: `Terminal`, the runtime, `Conversations` and `Shell`, wired as the app and the scenarios both use them. |
 | `terminal.ts` | `Terminal`: the event log every page replays, prompts (spoken answers refused where a key is needed), live views, each a subscription to its values that stopping the view ends, the calls each view has open (`viewCall`), which stopping it closes, the notifications not yet dismissed, and the questions that wait beside the log. Implements `Surface`, and `GateUi` as `terminal.gateUi`, whose prompts alone come from "system". Agent names that could pass for it are reserved. |
 | `conversations.ts` | Routing without `@`, follow-ups to the last agent, and one queue per agent. The messages are the agent's own (`agent.conversation`); only the queue is the server's. `idle()` waits for every agent, for scripts. |
 | `commands.ts` | `Shell`: a line starting with `/` is a command, one starting with `@<agent>` a message for that agent, and anything else a message to route; spoken lines are always messages. One name per thing: `@<agent>`, `@<agent>/<program>`, `caps/<group>/<name>`, `caps/<group>/<name>#<projection>`. `/allow`, `/ask` and `/deny` set an agent's rule (`@<agent> <read\|change\|send> [sensitive]`), clearing the overrides of that kind, or with a capability, a rule for that one; `/reset` removes those; `/agents` lists both. `/fresh` starts a conversation over. |
@@ -334,7 +344,7 @@ here.
   real pace it showed that every run had 4 s, so a program averaging 5
   readings could never finish. Runs that give one value (a request, or a
   program whose default export is a plain `async function`) now get 60 s;
-  streams still give a 4 s sample (`LIMIT` in `agent.ts`).
+  streams still give a 4 s sample (`LIMIT` in the runtime's `agent-api.ts`).
   The five stream tasks × 3: 14 of 15 (rescored) with the old limit, all three
   `avg-load` episodes timing out into workarounds; 15 of 15 with the new one,
   every first program accepted, `avg-load` answering 30% from one program.
@@ -375,7 +385,8 @@ An npm workspace, since 2026-12-12:
 | Path | What |
 |---|---|
 | `packages/core` (`@ajit/core`) | The kernel: the gate, agents, capabilities, programs, the sandbox, and the sinks. No HTTP, no UI, no models. `Agents` is given the two directories, `{ caps, homes }`, and a `Store` for what it remembers; a `Gate` is given the catalogue and a way to reach the user. Its tests check the guarantees: approvals wait for the user, derived data keeps its taint, private data leaving the network asks, imports stay in the home, time limits hold. |
-| `packages/agents` (`@ajit/agents`) | The agent loop and tools, routing, the OpenAI-compatible model, compiling views. Tests: errors are redacted, the router says why it failed. |
+| `packages/runtime` (`@ajit/runtime`) | What an agent may ask, whatever asks it: the operations behind its tools, how each result is worded, and compiling views. No model, no page, no transport. Tests: the operations with nothing around them, and views that build and render. |
+| `packages/agents` (`@ajit/agents`) | A model's loop over the runtime, routing, and the OpenAI-compatible model. Tests: errors are redacted, a view's calls are judged as its agent, the router says why it failed. |
 | `packages/protocol` (`@ajit/protocol`) | What the page and server exchange, as zod schemas. |
 | `apps/server` (`@ajit/server`) | The app's server: terminal, conversations, shell, HTTP, scripted model. Tests: the terminal's prompts and replay, request checks, the event stream. |
 | `apps/web` (`@ajit/web`) | The page: log, prompts, views, markdown, voice. Tests: the log reducer, markdown rendering, the voice rules. |
