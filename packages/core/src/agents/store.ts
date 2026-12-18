@@ -1,3 +1,4 @@
+import type { Containment } from '../policy/containment.ts';
 import type { Policy } from '../policy/decide.ts';
 import type { Declassification } from '../policy/declassify.ts';
 import type { Action, Rule } from '../policy/rule.ts';
@@ -17,8 +18,8 @@ export interface Table<Value> {
 	readonly size: number;
 }
 
-/** What `Agents` makes an `Agent` from. */
-export type AgentRecord = { name: string; groups: string[]; policy: Policy };
+/** What `Agents` makes an `Agent` from. `containment` left out: contained, as every agent was before there was a choice. */
+export type AgentRecord = { name: string; groups: string[]; policy: Policy; containment?: Containment };
 
 /** Subject name → action → rule. */
 export type SubjectRules = Record<string, Partial<Record<Action, Rule>>>;

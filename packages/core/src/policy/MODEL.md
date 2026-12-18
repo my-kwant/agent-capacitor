@@ -44,6 +44,10 @@ decides afterward could depend on it. A task that was already defined can't.
 `/fresh` works because it clears an agent's memory and its taint together. An agent that
 remembers nothing has nothing to give away or be steered by.
 
+For an [open agent](README.md#an-open-agent) the memory is its harness's, which nothing here
+can clear or see. `/fresh` is then your word that the harness started over, and it never
+clears the outside text the harness may hold.
+
 ## Destinations
 
 | Destination | Rule | Afterward |

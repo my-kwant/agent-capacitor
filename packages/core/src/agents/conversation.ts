@@ -38,9 +38,14 @@ export class Conversation implements Invoker {
 		return this.store.conversations.get(this.name) ?? [];
 	}
 
-	/** What the agent has read in it. */
+	/**
+	 * What the agent has read in it. An open agent also holds whatever its
+	 * harness read, from the start and after starting fresh: nothing here can
+	 * see that it forgot.
+	 */
 	get holds(): Labels {
-		return this.store.contexts.get(this.name) ?? Labels.none;
+		const read = this.store.contexts.get(this.name) ?? Labels.none;
+		return this.agent.containment.kind === 'open' ? read.plus(Labels.fromHarness) : read;
 	}
 
 	reaches(cap: CatalogueEntry): boolean {

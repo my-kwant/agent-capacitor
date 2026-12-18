@@ -8,6 +8,7 @@ export { grantableGroups, isBuiltIn, loadCaps, type CatalogueEntry, type Schemas
 export { invoke } from './capability/invoke.ts';
 export { zodSource } from './capability/zod-source.ts';
 
+export * from './policy/containment.ts';
 export * from './policy/decide.ts';
 export * from './policy/declassify.ts';
 export * from './policy/grants.ts';

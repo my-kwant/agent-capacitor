@@ -13,6 +13,7 @@ these functions, then acts on the answer.
 | `grants.ts` | `Grant`: what the user allowed ahead, and which calls it covers |
 | `declassify.ts` | `Declassification`: what an agent's own program may make readable, and how its label comes off |
 | `principal.ts` | `Principal`: whose reach and rules apply, an agent's or the user's |
+| `containment.ts` | `Containment`: whether a capability is an agent's only way out |
 
 ## The three rules
 
@@ -35,6 +36,7 @@ has a rule of its own, `read`.
 - **Grant**: an answer given ahead, for calls made with nobody there. It names one capability, one action and the sources it covers.
 - **Declassification**: your yes to what an agent's own program makes of one private source. The result's source is `<group>/<name>#~<program>`.
 - **Action**: `read` a run's output, start a `change`, or `send` (call outside while holding private data).
+- **Contained**, **open**: a contained agent is driven by a loop of a-jit's own, so it reaches nothing but capabilities. An open one is driven by a harness somewhere else, which may have a shell, a browser or other servers.
 
 ## Where labels travel
 
@@ -50,6 +52,21 @@ has a rule of its own, `read`.
 A program with no record, such as one saved before these were kept, counts as holding
 both labels. Reading it follows the agent's rule for private data, and saving it again
 gives it a record.
+
+## An open agent
+
+The three rules assume a capability is the only way out. For an agent a harness drives,
+it isn't, so each rule holds as far as a-jit can see:
+
+| | For an open agent |
+|---|---|
+| The read rule, reach, and every question | Hold in full. What it is never given can't leave. |
+| Rule 2, outside text in | It holds outside text from the start, as the source `its own harness`: the harness may have read anything. So every change it starts asks, whatever you allowed, and no "always" is offered. |
+| Rule 1, private data in | Holds for its programs, views and triggers, which run here. For what the agent itself has read, it is advice: the harness can send that anywhere. The question about reading says so. |
+| Starting fresh | Forgets what it read here. `its own harness` stays, since nothing here can see that a harness forgot. |
+
+Reading `its own harness` is allowed to the open agent, which holds it already, and denied
+to any other. A grant ahead can name it, as it names any source of outside text.
 
 ## Decision tree: may this call start?
 
@@ -145,6 +162,8 @@ grant never changes a rule, so it can't turn a `deny` into anything else.
 
 ## Known gaps
 
+- **Containment is all or nothing.** A chat app with no shell is far nearer to contained than a coding agent, and both are `open`.
+- **Where an agent's model runs is still one setting for all contained agents** (`Agents.model`). An open agent's always counts as off the machine.
 - **An allowed declassifier is a narrow channel.** "Always" lets later results through without asking, though you see each on your screen, and the agent also learns whether there was one. The schema says how much each can carry, and the question warns where it can be free text.
 - **Capabilities that store data.** a-jit can't see inside one, so private data saved to a local capability comes back with only the labels its developer gave it. A view already open can read it there and send it out without asking. Mark such a capability `sensitive`, and `untrusted` if it can hold outside text.
 

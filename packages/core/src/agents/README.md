@@ -20,6 +20,7 @@ them, and keeps no table of agents.
 | Part | What it is | Changed by |
 |---|---|---|
 | `groups` | the capability groups it reaches | set when it is created |
+| `containment` | whether a loop here drives it, or a harness somewhere else ([policy](../policy/README.md#an-open-agent)) | set when it is created, and never after: what an open agent read can't be taken back |
 | `policy` | its rules by kind of capability | `setPolicy` |
 | `rules` | its rules for single capabilities, which come first | "always" answers, `/allow`, `/ask`, `/deny`, `/reset` |
 | `declassifications` | what its own programs may make of private data for it | "always" answers, `/reset`, and any rule for reading set later, except an `/allow` for one capability |
@@ -29,6 +30,9 @@ them, and keeps no table of agents.
 An agent holds nothing itself. Each run its conversation starts takes a copy of what that holds, so what
 it read earlier still counts. Only `startFresh` clears that, along with the messages. Programs
 keep what the agent held when it wrote them.
+
+An open agent has no messages here: its harness keeps them. Its conversation is only what holds
+its labels, and always holds `its own harness` besides.
 
 Only `Agents` can make an agent, so any agent in hand has its record in the store.
 

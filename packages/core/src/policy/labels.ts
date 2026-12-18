@@ -4,8 +4,19 @@ import { capabilityRefText, type CapabilityRef } from '../capability/target.ts';
 /** The source of a program with no record. Not a capability's name, so no rule set for one covers it. */
 export const NO_RECORD = 'a program with no record';
 
-/** "<group>/<name>[#<projection>]", or `NO_RECORD`. */
+/**
+ * The source of whatever an open agent's harness has read: nothing a-jit gave
+ * it. Not a capability's name, so no rule set for one covers it.
+ */
+export const ITS_HARNESS = 'its own harness';
+
+/** "<group>/<name>[#<projection>]", `NO_RECORD` or `ITS_HARNESS`. */
 export type Source = string;
+
+/** A source as the user reads it. */
+export function sourceText(source: Source): string {
+	return source === NO_RECORD || source === ITS_HARNESS ? source : `caps/${source}`;
+}
 
 export type SourceLabels = {
 	/** Private data. */
@@ -25,6 +36,8 @@ export class Labels {
 	static readonly none = new Labels([]);
 	/** For what could have come from anywhere. */
 	static readonly unknown = Labels.of(NO_RECORD, { sensitive: true, untrusted: true });
+	/** What an open agent holds before it has run anything: outside text, since its harness may have read any. */
+	static readonly fromHarness = Labels.of(ITS_HARNESS, { untrusted: true });
 
 	/** A source with neither label is kept: a rule can still deny it. */
 	readonly bySource: ReadonlyMap<Source, SourceLabels>;

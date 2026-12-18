@@ -1,10 +1,11 @@
 import { CapabilityRules } from './capability-rules.ts';
 import { Conversation } from './conversation.ts';
 import { Declassifications } from './declassifications.ts';
+import { CONTAINED, type Containment } from '../policy/containment.ts';
 import { DEFAULT_POLICY, decide, judgedWithin, subjectOf, type Policy } from '../policy/decide.ts';
 import type { Principal } from '../policy/principal.ts';
 import { strictest, type Action, type Rule } from '../policy/rule.ts';
-import { NO_RECORD, type Labels } from '../policy/labels.ts';
+import { ITS_HARNESS, NO_RECORD, type Labels } from '../policy/labels.ts';
 import { Programs } from '../programs/programs.ts';
 import type { Dirs } from '../programs/workspace.ts';
 import { isBuiltIn, type CatalogueEntry } from '../capability/catalogue.ts';
@@ -53,8 +54,13 @@ class Agent implements Principal {
 		return this.record.policy;
 	}
 
+	get containment(): Containment {
+		return this.record.containment ?? CONTAINED;
+	}
+
+	/** An open agent's model is wherever its harness sends things, which is never known to be here. */
 	get model(): ModelLocation {
-		return this.shared.model;
+		return this.containment.kind === 'open' ? 'external' : this.shared.model;
 	}
 
 	setPolicy(change: Partial<Policy>) {
@@ -80,6 +86,10 @@ class Agent implements Principal {
 		return labels.sources.map((source) => {
 			if (source === NO_RECORD) {
 				return { source, rule: this.record.policy.readSensitive };
+			}
+			if (source === ITS_HARNESS) {
+				// Nothing of a-jit's is in it, and an open agent holds it already. To any other agent it has no rule.
+				return { source, rule: this.containment.kind === 'open' ? ('allow' as const) : ('deny' as const) };
 			}
 			const subject = subjectOf(this.shared.caps, source);
 			if (!subject) {
@@ -142,11 +152,12 @@ export class Agents {
 		return [...this.byName.values()];
 	}
 
-	create(name: string, groups: readonly string[], policy: Policy = DEFAULT_POLICY): Agent {
+	/** `containment` can't be changed afterwards: what an open agent has read can't be taken back. */
+	create(name: string, groups: readonly string[], policy: Policy = DEFAULT_POLICY, containment: Containment = CONTAINED): Agent {
 		if (this.byName.has(name)) {
 			throw new Error(`An agent named "${name}" already exists.`);
 		}
-		const record: AgentRecord = { name, groups: [...groups], policy: { ...policy } };
+		const record: AgentRecord = { name, groups: [...groups], policy: { ...policy }, containment };
 		this.shared.store.agents.set(name, record);
 		const agent = new Agent(record, this.shared);
 		this.byName.set(name, agent);

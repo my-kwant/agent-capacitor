@@ -1,7 +1,7 @@
 import { targetLabel } from '../capability/target.ts';
 import type { CatalogueEntry } from '../capability/catalogue.ts';
 import type { Grant } from '../policy/grants.ts';
-import type { Labels } from '../policy/labels.ts';
+import { sourceText, type Labels } from '../policy/labels.ts';
 import type { Principal } from '../policy/principal.ts';
 import type { Kept } from '../programs/programs.ts';
 import type { Receiver, Verdict } from '../runs/receiver.ts';
@@ -106,7 +106,7 @@ function grantLines(foreseen: Foreseen[]): string[] {
 
 /** What one grant allows, as the user reads it. */
 export function grantText({ cap, action, sources }: Grant): string {
-	const from = sources.map((source) => `caps/${source}`).join(', ');
+	const from = sources.map(sourceText).join(', ');
 	if (action === 'send') {
 		return `send what may come from private data in ${from} to caps/${cap}, off your network`;
 	}
