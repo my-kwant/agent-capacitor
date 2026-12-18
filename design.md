@@ -1403,7 +1403,7 @@ A reviewer that approves for you: a model with no context and no tools, given yo
 
 ## Companion mode (direction, 2026-12-18)
 
-Discussed on 2026-12-18; nothing here is built. Decided that day:
+Discussed on 2026-12-18. The first part of step 1 in [Order](#order) was built that day, in `packages/runtime`; nothing else here is. Decided that day:
 
 - a-jit is built for external models first. A frontier harness connects over MCP, and its agent gets what a-jit's own agents have: capabilities, programs, views, tasks and notifications.
 - The runtime becomes a daemon, and that comes before [media handles](#media-handles-proposed-2026-12-15). It runs on your machine, where the capabilities live.
@@ -1549,14 +1549,20 @@ type JournalEvent = { seq: number; at: number } & PageEvent;
 ```ts
 /** What an agent may ask. Its credential names the agent, and no argument can. */
 interface AgentApi {
+  // Built, in packages/runtime/src/agent-api.ts.
+  run(target: string, input?: unknown): Promise<Delivery | Refused>;
+  writeProgram(name: string, source: string): Promise<CheckResult | Refused>;
+  showView(view: { program: string; input?: unknown; title?: string; source: string }): Promise<Shown | Refused>;
+  declassify(request: DeclassifyRequest): Promise<Declassified>;
+  attach(request: AttachRequest): Promise<AttachResult | Refused>;
+  detach(id?: string): Detached | Refused;
+  // To come.
   capabilities(): CapabilityListing[];
-  run(target: string, input?: unknown): Promise<Delivery>;
-  writeProgram(name: string, source: string): Promise<CheckResult>;
-  showView(view: { program: string; input?: unknown; title: string; source: string }): Promise<ViewResult>;
-  declassify(request: { source: string; program: string; input?: unknown }): Promise<DeclassifyResult>;
-  attach(request: AttachRequest): Promise<AttachResult>;
-  detach(id?: string): DetachResult;
+  draftCapability(group: string, name: string, source: string): Promise<CheckResult | Refused>;
 }
+
+/** An operation that wasn't tried, or went wrong before it gave anything. */
+type Refused = { kind: 'refused'; reason: string };
 
 /** What you may ask, from the page or a CLI. Approvals travel only here. */
 interface RootApi {
@@ -1564,12 +1570,170 @@ interface RootApi {
   answer(question: string, choice: string, channel: 'typed' | 'spoken'): boolean;
   command(line: string): Promise<void>;
   viewCall(call: ViewCallBody): boolean;
+  place(view: string, slot: string | undefined): void;
+  dismiss(notifications: readonly string[]): void;
+  /** The step that takes your yes: a draft becomes a capability. */
+  install(draft: { agent: string; group: string; name: string }): Promise<CheckResult>;
 }
+
+/** A binding turns a credential into one of these. Nothing a caller sends can. */
+type Caller = { kind: 'root' } | { kind: 'agent'; name: string };
 ```
 
 - **MCP is one binding of `AgentApi`.** The scenarios and the evals call it directly.
 - **Tool names and shapes stay as the evals tuned them.** `ask` goes: a harness has its own way to ask you.
 - **`Delivery` and its wording move into the runtime**, so a withheld run looks the same whatever calls it.
+
+### Layout
+
+Agreed on 2026-12-18 as what to start from. `=` is as built, `~` moved or changed, `+` new. `packages/runtime` exists with its first four files; the rest is to come.
+
+```
+packages/
+  core/                       = the kernel: no HTTP, no page, no model
+    src/
+      capability/             = define, catalogue, invoke, zod-source, target, built-ins
+        provider.ts           + where a capability runs: in process, a child, or an MCP server
+      policy/                 = decide, rule, labels, grants, declassify, principal
+        containment.ts        + replaces ModelLocation
+      programs/               = typecheck, bundle, imports, hints, kind, view-check
+        revisions.ts          + one revision for each save, never changed
+        sandbox/              ~ QuickJS, in a worker
+      runs/                   = gate, invoker, run, signal, receiver, the sinks
+        record.ts             + the id, parent, status and effects of each run
+        user.ts               ~ was ui.ts: ask and askLater become one
+      tasks/                  ~ was triggers/, kept across restarts
+      agents/                 ~ agents, rules, declassifications
+        holder.ts             ~ was conversation.ts, without the messages
+      store/                  ~ store.ts and sqlite-store.ts, with the new tables
+
+  runtime/                    what is kept, and the two APIs
+    src/
+      runtime.ts              = createRuntime
+      agent-api.ts            = the operations behind an agent's tools
+      tools.ts                = the operations as tools, and how each result is worded
+      view-compile.ts         = builds a view into a sandboxed frame
+      root-api.ts             ~ from apps/server/src/commands.ts, without messages to agents
+      listing.ts              ~ from packages/agents/src/prompt.ts: what an agent is told of its capabilities
+      journal.ts              ~ ┐
+      questions.ts            ~ │ the four jobs Terminal does today
+      notifications.ts        ~ │
+      views.ts                ~ ┘ live views, their calls, saved views and slots
+      render-check.ts         ~ from evals/authoring/render.ts, on made-up values
+    test/scenarios/           ~ from apps/server/test/scenarios, calling AgentApi
+
+  protocol/                   ~ zod for both wires: journal events, your requests, tool inputs
+  mcp/                        + AgentApi as MCP tools, and the stdio program a harness starts
+
+apps/
+  daemon/                     ~ was apps/server: main, your HTTP and SSE, the MCP endpoint, credentials
+  web/                        ~ views and slots, questions, notifications, the log; no chat, no speech
+
+evals/
+  authoring/                  = tasks, checks and fixtures
+    driver.ts                 ~ packages/agents, cut down to a model loop for tests
+  caps/                       = capabilities on fixed data
+
+caps/<group>/<name>.ts        = yours
+drafts/<agent>/<group>/…      + what an agent drafted; never loaded
+home/<agent>/<name>.ts        = programs, as files
+home/<agent>/views/<name>.tsx + saved views
+```
+
+`core` and `runtime` are two packages so that `core` comes across as it is, with its tests. `runtime` is where state takes the shape clients see.
+
+The types [Layers](#layers) doesn't give:
+
+```ts
+/**
+ * What the runtime needs to know of a capability, wherever it runs. Today
+ * CatalogueEntry holds the zod objects and `run` themselves, so it can't cross a process.
+ */
+type CapabilityInfo = {
+  /** "<group>/<name>" */
+  name: string;
+  group: string;
+  description: string;
+  gives: 'one' | 'many' | 'none';
+  effect: 'none' | 'mutating' | 'destructive';
+  sensitive: boolean;
+  external: boolean;
+  untrusted: boolean;
+  approval: 'policy' | 'always';
+  /** As zod source, which is what agents read and programs are typed by. */
+  schemas: { input?: string; output?: string };
+  projections: Record<string, { description: string; output: string; sensitive: boolean }>;
+  /** Whose word the labels are. Until you label a wrapped tool, it counts as private, changing and outside. */
+  labelledBy: 'its-author' | 'you' | 'nobody';
+};
+
+/** In process as today, a child process, or an MCP server wrapped as a group. */
+interface Provider {
+  readonly name: string;
+  catalogue(): Promise<CapabilityInfo[]>;
+  /** The input and every value are checked against the schemas on the provider's side. */
+  invoke(target: string, input: unknown, signal: AbortSignal): AsyncIterable<unknown>;
+  close(): Promise<void>;
+}
+
+/** What an agent reads of one capability: how to call it, and what your rules let it do. */
+type CapabilityListing = CapabilityInfo & { usage: string; notes: string[] };
+
+/** `Conversation` without the messages. For an open agent it starts with outside text, and only grows. */
+interface Holder extends Invoker {
+  receive(labels: Labels): void;
+  /** Your claim that it remembers nothing. */
+  startFresh(): void;
+}
+
+/** `GateUi`, with one way to ask. An invoker's `escalate` picks `until`. */
+interface UserPort {
+  ask(approval: Approval, about: { run: string; until: number; accepts: 'key-or-click' | 'spoken-too' }, signal?: AbortSignal): Promise<string>;
+  show(title: string, value: unknown, readBy?: string): void;
+  say(text: string): void;
+  log(who: string, text: string, detail?: string): void;
+  notify(sender: string, notification: Notification): void;
+}
+
+type SavedView = {
+  id: string;
+  agent: string;
+  title: string;
+  revision: string;
+  feed: TaskSource;
+  input?: unknown;
+  /** Where the page puts it. Undefined: in the log, until you place it. */
+  slot: string | undefined;
+  /** What its agent held when writing it, as `viewInvoker` keeps today. */
+  holds: Labels;
+};
+
+/** `conversations` goes, `contexts` becomes `holds`, and `programs` with `authored` becomes `revisions`. */
+interface Store {
+  agents: Table<AgentRecord>;
+  rules: Table<SubjectRules>;
+  declassifications: Table<Declassification[]>;
+  holds: Table<Labels>;
+  revisions: Table<Revision>;
+  /** "<agent>/<name>" to the revision the name points at now. */
+  names: Table<string>;
+  views: Table<SavedView>;
+  tasks: Table<Task>;
+  runs: Table<RunRecord>;
+  questions: Table<Question>;
+  journal: { append(event: PageEvent): JournalEvent; after(seq: number): Iterable<JournalEvent> };
+}
+
+interface Runtime {
+  as(caller: { kind: 'root' }): RootApi;
+  as(caller: { kind: 'agent'; name: string }): AgentApi;
+  close(): Promise<void>;
+}
+```
+
+- **A `Revision` also records what its save found**: `check: { state: 'broken' } | { state: 'checked'; shape?: Shape }`, which is `ProgramRecord` today.
+- **A run that waits on you may outlast a harness's own time limit.** `run` could answer `{ kind: 'waiting'; run: string }`, with a way to come back for the result. Not settled.
+- **`Store` as tables fits SQLite.** With [a real tree](#a-real-tree-direction-2026-12-17), the same shapes are files.
 
 ### What an external agent is told
 
@@ -1647,7 +1811,7 @@ A separate discussion note of the same day was read against this one.
 
 ### Order
 
-1. One runtime object with `AgentApi`, `RootApi` and a record for each run. The scenarios pass unchanged.
+1. One runtime object with `AgentApi`, `RootApi` and a record for each run. The scenarios pass unchanged. **`AgentApi` done 2026-12-18**, see [runtime](packages/runtime/README.md); `RootApi` and the records are not. Step 2 needs neither, only an operation that lists capabilities.
 2. The MCP binding and `Containment`, tried with Claude Desktop over what step 1 gives. The authoring tasks are run through it.
 3. Revisions, saved views, tasks, questions and the journal are kept. The test of disconnecting the model passes across a restart.
 4. It runs as a daemon: sandboxes in workers, a clean shutdown, and separate credentials for you and for agents.
