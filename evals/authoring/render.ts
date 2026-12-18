@@ -5,7 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import puppeteer, { type Browser, type Page } from 'puppeteer-core';
+import puppeteer, { type Browser } from 'puppeteer-core';
 import type { Observable, Subscription } from 'rxjs';
 
 // Renders a compiled view in headless Chrome (the installed one, through
@@ -19,9 +19,9 @@ export type Rendered = {
 	html: string;
 	/** A load error, or the view's own "View error: …". */
 	error?: string;
-	/** What is drawn, measured in the browser. Missing in runs before 2026-12-13. */
+	/** What is drawn, measured in the browser. Absent for a view that couldn't be rendered. */
 	marks?: Mark[];
-	/** Colours of visible text, as "r,g,b". Missing in runs before 2026-12-13. */
+	/** Colours of visible text, as "r,g,b". Absent like `marks`. */
 	textColors?: string[];
 	/** For a view that was driven: what it showed at each named moment. */
 	snapshots?: Record<string, Snapshot>;
@@ -208,12 +208,12 @@ export function seriesCount(marks: Mark[], n: number): number {
 	return new Set(varyingLines(marks, n).map((line) => line.color)).size + (barsFollow(marks, n) ? 1 : 0);
 }
 
-/** What's wrong with a chart of `n` different values, or nothing. Uses what was measured when the run has it. */
+/** What's wrong with a chart of `n` different values, or nothing. */
 export function chartProblem(view: Rendered, n: number): string | undefined {
-	if (!view.marks) return legacyChartProblem(view.html, n);
+	const marks = view.marks ?? [];
 	if (/<canvas\b/.test(view.html)) return undefined; // drawn, but not readable here
-	if (varyingLines(view.marks, n).length || barsFollow(view.marks, n) || slicesFollow(view.marks, n)) return undefined;
-	if (!view.marks.length) return 'the view is not a chart';
+	if (varyingLines(marks, n).length || barsFollow(marks, n) || slicesFollow(marks, n)) return undefined;
+	if (!marks.length) return 'the view is not a chart';
 	return `its marks don't follow the data (${n} different values)`;
 }
 
@@ -226,32 +226,6 @@ export const isGreen = (color: string) => {
 	const [r, g, b] = color.split(',').map(Number) as [number, number, number];
 	return g >= 120 && r < 150 && g > b;
 };
-
-/**
- * For runs saved before marks were measured. Canvas can't
- * be read, and neither can an SVG line, so they pass as drawn. For SVG rects and for styled bars (elements
- * with a background and a width or height), the bars must not mostly be the
- * same size: a chart of different values whose bars are equal (all full, all
- * empty, sizes without units) isn't showing the data.
- */
-function legacyChartProblem(html: string, n: number): string | undefined {
-	if (/<canvas\b/.test(html)) return undefined;
-	// A line or a scatter: drawn, but not readable here.
-	if (/<svg\b/.test(html) && /<(polyline|path|circle)\b/.test(html) && !/<rect\b[^>]*\bheight="[\d.]+"/.test(html)) return undefined;
-	const sizes = (dim: 'width' | 'height') => {
-		const rects = [...html.matchAll(/<rect\b[^>]*>/g)].map((m) => Number(new RegExp(`\\b${dim}="([\\d.]+)`).exec(m[0])?.[1])).filter((x) => !Number.isNaN(x));
-		const bars = [...html.matchAll(/style="([^"]*)"/g)]
-			.map((m) => m[1]!)
-			.filter((s) => /background/.test(s))
-			.map((s) => Number(new RegExp(`(?:^|[;\\s])${dim}:\\s*([\\d.]+)(px|%)`).exec(s)?.[1]))
-			.filter((x) => !Number.isNaN(x));
-		return [...rects, ...bars];
-	};
-	const best = [sizes('width'), sizes('height')].sort((a, b) => new Set(b).size - new Set(a).size)[0]!;
-	if (best.length < n && !/<svg\b/.test(html)) return 'the view is not a chart';
-	const distinct = new Set(best).size;
-	return distinct < Math.min(n, 3) ? `its bars don't follow the data (${distinct} different sizes for ${n} different values)` : undefined;
-}
 
 /** Where to click for a step, in the page: the centre of a button or element whose text matches, or a point along the first slider. */
 const FIND = `(step) => {

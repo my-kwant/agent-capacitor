@@ -106,7 +106,6 @@ export class Shell {
 		if (word.startsWith('@')) {
 			return this.sendToAgent(word.slice(1), trimmed.slice(word.length).trim());
 		}
-		// Anything that doesn't start with "/" is a message for whichever agent fits.
 		if (!word.startsWith('/')) {
 			return this.conversations.route(trimmed);
 		}

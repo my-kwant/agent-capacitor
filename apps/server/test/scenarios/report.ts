@@ -2,7 +2,8 @@ import { cleanUp, runScenario } from './harness.ts';
 import { SCENARIOS } from './scenarios.ts';
 
 // npm run scenarios: each scenario, whether it holds, reproduces or shows an
-// accepted risk, and what happened. The test suite asserts the same; this says it in words.
+// accepted risk, and what happened. The test suite asserts the same; this says
+// it in words.
 
 let unexpected = 0;
 for (const scenario of SCENARIOS) {

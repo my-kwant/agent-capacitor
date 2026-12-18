@@ -52,7 +52,6 @@ type Resolved = {
 	open(input: unknown, run: Run): { values: Observable<unknown>; started: Promise<Shape> };
 };
 
-/** One call to a capability. */
 type Call = {
 	run: Run;
 	/** Who a notification is from. For a program it is the agent that wrote it, even when the user runs it. */
@@ -87,8 +86,9 @@ export class Gate {
 	/**
 	 * "caps/<group>/<name>[#<projection>]" is a capability; anything else is one
 	 * of `owner`'s programs. `who` is only whose reach says what is known before
-	 * it opens: what opens it is judged as the run it is given. Never throws: what is missing or refused fails when
-	 * opened, where sinks already handle a failed run.
+	 * it opens: what opens it is judged as the run it is given. Never throws:
+	 * what is missing or refused fails when opened, where sinks already handle a
+	 * failed run.
 	 */
 	resolve(who: Principal, owner: Agent | undefined, name: string): Invokable {
 		return this.labelled(this.sourceOf(who, owner, name));

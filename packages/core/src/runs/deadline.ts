@@ -101,7 +101,6 @@ export class Deadline {
 		this.state = initialState(limitMs);
 	}
 
-	/** The limit it is running under now. */
 	get limitMs(): number {
 		return this.state.limitMs;
 	}

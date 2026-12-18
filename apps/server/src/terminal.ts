@@ -31,11 +31,9 @@ type NotificationEvent = Extract<PageEvent, { kind: 'notification' }>;
 type QuestionEvent = Extract<PageEvent, { kind: 'question' }>;
 
 type PromptSettings = {
-	/** What is being sent or changed, shown with the question. */
 	detail?: string;
 	/** Aborting it answers "no". */
 	signal?: AbortSignal;
-	/** Whether a spoken answer may settle it. */
 	voice?: boolean;
 };
 
@@ -91,7 +89,6 @@ export class Terminal implements Surface {
 	}
 
 	emit(event: PageEvent) {
-		// Live values, and what a view's calls gave, aren't replayed to a reloaded page; everything else is.
 		if (!NOT_REPLAYED.has(event.kind)) {
 			this.history.push(event);
 		}

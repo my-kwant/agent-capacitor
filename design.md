@@ -57,6 +57,9 @@ permissions. Those come from [policy](#policy).
 An agent can write only in its own home. Ephemeral means this tree lives in
 memory. Persistent means writing the same tree to disk.
 
+The direction since 2026-12-17 is a real tree that also keeps agent memory,
+rules and tasks: see [A real tree](#a-real-tree-direction-2026-12-17).
+
 **Lines.** A line's first character says what it is, and nothing else does:
 `/` starts a command, `@<agent>` addresses an agent, anything else is a
 message to route. No word is a command by itself, so "kill the lights" is a
@@ -142,34 +145,32 @@ See "Programs are Observables" below.
 
 ### Invokable
 
-What a [starter](packages/core/src/policy/MODEL.md#starters) opens: you, an agent
-or a view. The gate resolves a name for a principal,
-`gate.resolve(who, owner, name)`, and hands back a handle:
+What a sink opens: `deliver` for an agent's conversation, `collect` for your
+`/run`, a view, a trigger's attachment, or `declassify`. The gate resolves a
+name, `gate.resolve(who, owner, name)`, and hands back a handle:
 
 ```ts
 type Invokable = {
   shape?: { gives: 'one' | 'many' | 'none'; schema?: string };
-  open(input, { taint, hold? }): { values: Observable<unknown>; started };
+  open(input, run: Run): { signals: Observable<Signal>; started: Promise<Shape> };
 };
 ```
 
-- A starter opens it without knowing whether it was given a capability or a
-  program, and decides where the output goes. Three exist. `deliver(gate, agent, …)`
-  is the agent's: it decides what an agent's conversation receives from a run
+- A sink opens it without knowing whether it was given a capability or a
+  program, and decides where the output goes. `deliver(gate, agent, …)` is the
+  agent's: it decides what an agent's conversation receives from a run
   (output, done, an error, or one `withheld` result for every ending) and
-  records what it now holds;
-  `run_program` words its result, and a trigger's wake would call the same
-  function. `collect(gate, …)` gathers values for the user's `/run`. A view is
-  the third, in the surface.
-- `values` is an Observable, the host's one stream type. Subscribing starts
-  the run and unsubscribing ends it, so a starter needs no signal of its own.
+  records what it now holds; `run_program` words its result.
+- `signals` is an Observable, the host's one stream type. Subscribing starts
+  the run and unsubscribing ends it, so a sink needs no signal of its own.
   Only a program in the sandbox pulls, through a queue bounded at 1024
   values: a stream that outruns its reader is stopped and the read fails.
-- Authority is fixed when it is resolved: every capability the run calls is
-  checked against that principal, through one gate.
-- Labels are not on the handle. They reach the starter through the `taint` each
-  open fills in, so it decides what to do with output from what the run
-  actually touched.
+- Authority comes from the `run` it is opened with: every capability the run
+  calls is checked against that run's invoker, through one gate. `who` only
+  says whose reach decides what is known before it opens.
+- Labels are not on the handle. Each signal carries everything the run held
+  by then, the ending included, so a sink decides what to do with output from
+  what the run actually touched.
 - `shape` is known before anything runs: a capability's own, or what a
   program's last save recorded. Saving reads what the program gives from
   its types and the schemas it declares by loading it without calling it.
@@ -177,7 +178,7 @@ type Invokable = {
   none, and a run still says what it gave (`started`, and how it ended).
   A program whose types don't say (a return type of `any`) has no shape.
 - Resolving never throws. A name that is missing or not allowed fails when
-  opened, where the starter already handles a failed run.
+  opened, where the sink already handles a failed run.
 
 ### Agent
 
@@ -784,7 +785,7 @@ What offering triggers does to tasks that don't need one, 2026-12-17, the same c
 
 - `attach` and `detach` for agents, and a command that lists triggers.
 - `daily`, from `a-jit`.
-- A table of attachments in the `Store`: both bundles, their labels, what the agent held, and the agent. They then last as long as programs do. What would have fired while the server was off is skipped.
+- A table of attachments in the `Store`: both bundles, their labels, what the agent held, and the agent. They then last as long as programs do. What would have fired while the server was off is skipped. Since 2026-12-17 the direction is three files for each task, not a table: see [Tasks](#tasks).
 - An invoker like `viewInvoker`: the agent's reach and rules, with labels fixed when attached.
 - A late reader of a shared stream gets its latest value first (`runs/shared.ts`), so attaching to one already open would fire for something that has already happened.
 
@@ -1200,6 +1201,201 @@ What it does to the 14 tasks whose agent has private data, 2026-12-17, three tri
 - **Offered where reading is denied, one task of three tried it first in every trial**, and one program written for it was then reused in a view, where it failed. So an agent is told of it only when it has a private capability it must ask about.
 - **The example must import the capability plainly.** With `import type`, agents copied that into ordinary programs: over all tasks, the first one was accepted 47 times in 59, against 55 in 60.
 - **Asked directly** (does my salary pass 100k, is a share over 1 TB), the local model used it properly 4 times in 4, and where a developer's projection would do, it used that instead.
+
+## A real tree (direction, 2026-12-17)
+
+Discussed on 2026-12-17; nothing here is built. Decided that day:
+
+- A real file tree is how programs, agent memory and tasks are kept, and the app builds its abstractions on it.
+- A task is an attached program that keeps its own labels and starts again if the process exits.
+- After a restart, a task stays quiet about what it already reported.
+- Node stays. Sandboxed code moves to a worker.
+
+Everything else in this section is **proposed**: the layout, the file formats, and the rules that make it safe. It replaces "ephemeral now, persistent later" in [The filesystem](#the-filesystem), and the table of attachments that [Triggers](#triggers-agreed-2026-12-16-attaching-built-that-day) asks for.
+
+The repo so far is a scratchpad for finding the shape of the problem. This section is the first written from the ground up, so it may disagree with what is built.
+
+### The tree
+
+```
+<a-jit home>/
+  caps/<group>/<name>.ts          capabilities, written by the developer
+  home/<agent>/
+    <program>.ts                  programs
+    views/<name>.tsx              views it saved
+    memory/<note>.md              what it chose to remember
+    tasks/<name>.task             what it asked to keep going
+    .labels                       written by the runtime: path, content hash, labels
+  etc/<agent>/
+    groups                        what it reaches
+    rules                         everything you told it, in order
+    grants/<task>                 your yes to one task
+  var/<agent>/conversation.jsonl
+  var/<agent>/tasks/<name>.state
+  var/questions/  var/notifications/  var/log
+  run/                            what is live now; not kept
+  cache/                          typecheck working files and bundles
+```
+
+- **`caps/` and the homes are real files today.** The rest is in the `Store` or in memory.
+- **Authority is kept apart from the homes.** An agent can't write a file except through `write_program`, so this isn't to stop it. It means a home can be copied, committed or restored without carrying any rule or grant with it.
+- **`cache/` takes the working files** that checks leave in the home today (`x.kind.ts`, `view.x.tsx`, `fit.*.ts`).
+- **Private data sits in plain files.** `var/` and `memory/` need the owner-only mode the SQLite file has now.
+- **File modes don't separate agents.** Everything runs in one process, so the gate still does that. Modes only keep other people and programs out of the tree.
+
+### A file is a holder
+
+> A file carries labels, like everything else that holds data.
+
+Three tables in the `Store` each keep "the labels of something saved": `authored`, `contexts` and `programs`. With files they are one thing.
+
+```ts
+type Entry = { path: string; hash: string; labels: Labels };
+
+interface Tree {
+  read(path: string): { content: string; labels: Labels };    // no entry for this path: unknown, so both labels
+  write(path: string, content: string, labels: Labels): void; // always allowed, and keeps what its writer held
+  watch(onChange: (path: string) => void): void;              // an edit made outside is seen, not trusted
+}
+```
+
+- **Writing is always allowed and keeps the writer's labels**, as a saved program does today.
+- **Reading a file into a conversation is a hand-over** with the file's labels, so the agent's read rule applies. A memory note then gives back the labels of the run that wrote it, which is what "Memory as a capability" above asked for.
+- **It closes the stored-data gap for a-jit's own storage.** A capability that stores data itself still gives it back with only its developer's labels.
+- **Labels are kept in a manifest, by content hash.** Extended attributes would be the Unix way, but `git`, `cp` and most editors drop them.
+- **A file you edit keeps its path's last labels.** You hold none, so you can't add any. `/trust <path>` would say you vouch that it is clean. That is a fifth way to take a label off, so if adopted it belongs in [the model](packages/core/src/policy/MODEL.md#four-laws)'s laws.
+
+### What each abstraction becomes
+
+| | Reads | Instead of |
+|---|---|---|
+| Programs | `home/<agent>/*.ts` and `.labels` | the files, plus two tables |
+| Memory | `home/<agent>/memory/` | nothing yet |
+| Tasks | `home/<agent>/tasks/`, `etc/<agent>/grants/`, `var/<agent>/tasks/` | `Triggers`, which lasts as long as the process |
+| Rules | `etc/<agent>/rules` | a policy, a table of rules for single capabilities, and a table of declassifications |
+| Agents | the folders under `etc/` | a table and a registry kept in step with it |
+| Conversations | `var/<agent>/conversation.jsonl`, with its labels in the manifest | two tables |
+
+How an agent writes and reads its memory isn't designed: a built-in capability or a tool, and what it is told of it.
+
+### The rules file
+
+```
+# etc/finance/rules
+allow read
+ask   read sensitive
+ask   change
+ask   send
+allow read caps/nas/shares#total
+allow read caps/secret/salary#~band  version 3f9a…  input {}
+```
+
+- **The last line that matches wins.** `/deny @finance read sensitive` adds a line that beats every earlier `allow read caps/…`. Nothing is deleted, and the file is its own history.
+- **No cascade is kept anywhere.** Today setting an agent's rule has to clear the rules for single capabilities and the declassifications it replaces, and the shell does that. Here `ruleFor` is a pure function of the file's text.
+- **`/allow`, `/ask`, `/deny` and an "always" answer each add a line.** `/reset` adds one too.
+- **A file that doesn't parse fails closed.** That agent asks about everything until it does, and you are told.
+- **Floors stay in the gate**, whatever the file says: a destructive change asks, and sending private data out asks at least.
+
+### Tasks
+
+A task is three files, one for each writer.
+
+```ts
+// home/<agent>/tasks/<name>.task: written when the agent attaches, never edited after
+type TaskUnit = {
+  agent: string;
+  trigger: KeptSource;
+  program: KeptSource;
+  input?: unknown;
+  keep: 'none' | 'all';
+  holds: Labels;      // what the agent held when attaching
+  version: string;    // a hash of both sources, all they import, and the schemas of every capability they call
+};
+type KeptSource =
+  | { kind: 'capability'; name: string }
+  | { kind: 'program'; name: string; sources: Record<string, string>; labels: Labels };
+
+// etc/<agent>/grants/<name>: written only by your yes
+type TaskApproval = { version: string; grants: readonly Grant[]; approvedAt: number };
+
+// var/<agent>/tasks/<name>.state: rewritten as it runs
+type TaskState = {
+  runs: number;
+  skipped: number;
+  going?: { startedAt: number };  // still there at start: a run was interrupted
+  lastGave?: string;              // a hash of the last value the trigger gave
+  due?: Record<string, number>;   // for the clock helpers: after, every, daily
+};
+```
+
+The unit keeps the source as you approved it. Bundles are built from it into `cache/`.
+
+**At start:**
+
+1. Each unit is matched to its approval. With another version, or none, it is stale: it doesn't start, and attaching again asks again. The schemas are in the version, so a capability that changed while a-jit was off is caught.
+2. Its invoker is made again: the agent's reach and rules as they are now, `holds` from the unit, the grants from the approval.
+3. What was lost is reported from the state file, and the trigger is opened.
+
+**A task starts again; it doesn't continue.** A sandbox's state can't be saved.
+
+| | After a restart |
+|---|---|
+| The task, what it holds, its grants | come back |
+| The agent's rules | apply as they are now, as today |
+| What the trigger had read | starts over |
+| The trigger's own memory (`distinctUntilChanged`, `scan`) | starts over |
+| A run that was going | reported to you, not replayed: a change could happen twice |
+| Values waiting their turn (`keep: 'all'`) | dropped, and counted |
+| A question waiting for you | gone with its run; a note says so |
+| `interval` and `timer` | count from the restart, unless written with a helper whose due time the state file keeps |
+
+Losing what the trigger had read is sound. The data is gone with the sandbox, and it picks the labels up again as it reads again. `/fresh` is safe for the same reason: memory and labels go together.
+
+**A restart stays quiet** (decided 2026-12-17). The first value a trigger gives after a restart is dropped if its hash is `lastGave`.
+
+- **Whatever `keep` says.** With `keep: 'all'` each value is a thing of its own, such as an email, so two equal ones in a row are the same thing seen twice.
+- **It covers a trigger that joins a stream already open** too, which gets that stream's latest value first (listed under "What it needs" in Triggers).
+- **Only the first value is compared.** After it, the trigger's own operators decide.
+- **Quiet about a gap as well.** If the NAS cooled and got hot again while a-jit was off, you aren't told twice. Nothing told you it had cooled.
+- **A plain `interval` counts from 0 again**, so one that had fired exactly once loses its first tick. The clock helpers don't.
+
+### Commands over the tree
+
+The first character still says what a line is, and `@<agent>` is still the agent's name everywhere.
+
+| Today | Becomes |
+|---|---|
+| `/ls`, `/cat` on capabilities and programs | `/ls [-l]`, `/cat` on any path |
+| `/agents` | `/ls -l @` |
+| `/views`, `/triggers` | `/ps`, which is `/ls -l run` |
+| `/stop`, `/detach` | `/kill <id>` |
+| `/run @<agent>/<program>` | `/run <path>`, a capability too |
+| `/allow`, `/ask`, `/deny`, `/reset`, `/new`, `/fresh` | as they are |
+| | `/rm @<agent>`, and a way to change its groups |
+
+What it should show that nothing shows today:
+
+- **What each holder holds**: a conversation, a view, a task. It is behind every question you are asked, and prints only after a rule is set.
+- **Which sources a send or a change question is about.** The read question names them; the other two say only "private data" and "outside text".
+- **A program's state, and what it was written from**, which is what makes it ask after `/fresh`.
+
+No mode bits and no `chmod`: three actions with three answers don't fit `rwx`. And permissions say who may open a file, while most of a-jit's rules are about what may happen after reading one, so labels are shown as their own column.
+
+### What it costs
+
+- **Labels have to survive tools that don't know them**, which is why the manifest is by content hash.
+- **No change covers several files at once.** One record to a file, written by rename, does what the `Store` does today.
+- **Edits made outside have to be watched and checked**, the rules file above all.
+
+### Pinned
+
+A reviewer that approves for you: a model with no context and no tools, given your instruction for one capability and what the runtime knows of the call. It answers "approve" or "ask me", for one call, and never for a destructive one. The bound that would make it safe is that it can never do more than a grant made ahead could, so it is only ever stricter than one. Put aside on 2026-12-17; the [model](packages/core/src/policy/MODEL.md) pins the same reviewer.
+
+### To decide
+
+- **Whether a waiting question outlives its run.** The only way seen so far is to keep your yes as a one-time approval of that exact call, by capability and input hash, for the next run that makes it. That approves a call in another run than the one that asked. Left out for now.
+- **`/trust`**, and whether a changed file should keep its path's last labels or count as unknown.
+- **Whether `rules` is edited by hand or only through commands.** By hand fits a real tree; commands can't write a line that doesn't parse.
 
 ## Later
 

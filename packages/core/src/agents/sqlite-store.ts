@@ -1,6 +1,6 @@
 import { chmodSync, closeSync, openSync } from 'node:fs';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
-import { Labels, NO_RECORD, type Source, type SourceLabels } from '../policy/labels.ts';
+import { Labels, type Source, type SourceLabels } from '../policy/labels.ts';
 import type { Store, Table } from './store.ts';
 
 // A Store in one SQLite file: one table of JSON values, read whole at open and
@@ -12,25 +12,12 @@ function asItIs<Value>(): Codec<Value> {
 	return { encode: (value) => value, decode: (json) => json as Value };
 }
 
-type StoredLabels =
-	| { bySource: [Source, SourceLabels][] }
-	/** An older row, which doesn't say which source had which label. */
-	| { labels: string[]; sources: Source[] };
+type StoredLabels = { bySource: [Source, SourceLabels][] };
 
 /** Labels hold a Map, which JSON has no form for. */
 const LABELS: Codec<Labels> = {
 	encode: (labels): StoredLabels => ({ bySource: [...labels.bySource] }),
-	decode: (json) => {
-		const stored = json as StoredLabels;
-		if ('bySource' in stored) {
-			return new Labels(stored.bySource);
-		}
-		// Any source could have had each label, so all of them get it.
-		const each: SourceLabels = { sensitive: stored.labels.includes('sensitive'), untrusted: stored.labels.includes('untrusted') };
-		const unnamed = stored.sources.length === 0 && stored.labels.length > 0;
-		const sources = unnamed ? [NO_RECORD] : stored.sources;
-		return new Labels(sources.map((source) => [source, each]));
-	},
+	decode: (json) => new Labels((json as StoredLabels).bySource),
 };
 
 type Statements = { all: StatementSync; put: StatementSync; remove: StatementSync };
@@ -75,8 +62,6 @@ export function sqliteStore(path: string): SqliteStore {
 			PRIMARY KEY (table_name, name)
 		) WITHOUT ROWID
 	`);
-	// Before programs had records, the table only listed the broken ones.
-	database.exec(`UPDATE OR REPLACE records SET table_name = 'programs', value = '{"state":"broken"}' WHERE table_name = 'brokenPrograms'`);
 	const statements: Statements = {
 		all: database.prepare('SELECT name, value FROM records WHERE table_name = ?'),
 		put: database.prepare('INSERT INTO records (table_name, name, value) VALUES (?, ?, ?) ON CONFLICT (table_name, name) DO UPDATE SET value = excluded.value'),

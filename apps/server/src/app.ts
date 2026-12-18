@@ -5,8 +5,9 @@ import { Conversations } from './conversations.ts';
 import { Terminal } from './terminal.ts';
 
 // The app without its transport: the gate, the agents, the terminal they
-// report to, the queue of messages for each agent, and the shell. main.ts puts HTTP in front of it; the
-// scenarios drive it directly, so both run the same wiring.
+// report to, the queue of messages for each agent, and the shell. main.ts puts
+// HTTP in front of it; the scenarios drive it directly, so both run the same
+// wiring.
 
 export type App = {
 	terminal: Terminal;

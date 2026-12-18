@@ -7,7 +7,7 @@
  *
  * The input comes from a companion `<name>.mock.ts`, if there is one: its
  * default export is the input, or a function that returns it. The capability
- * knows nothing of it, and the registry skips it (it isn't a capability name).
+ * knows nothing of it, and the loader skips it (it isn't a capability name).
  */
 import { existsSync } from 'node:fs';
 import { loadEnvFile } from 'node:process';

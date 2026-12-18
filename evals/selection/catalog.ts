@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { Capability, CatalogueEntry, Effect } from '@ajit/core';
 
 // Distractor capabilities: plausible ones an agent might be granted alongside
-// the real ones in src/caps. Several are deliberate look-alikes (weather/daily
+// the real ones in evals/caps. Several are deliberate look-alikes (weather/daily
 // beside weather/hourly, host/processes beside host/telemetry). They are never
 // run: the eval only records which capability the model chooses.
 

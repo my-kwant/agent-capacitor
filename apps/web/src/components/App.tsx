@@ -8,9 +8,9 @@ import { spokenAnswer } from '../voice/rules.ts';
 import { JsonOutput, Line, Note, Prompt, View } from './Entries.tsx';
 import { Notifications } from './Notifications.tsx';
 
-// The page: the log, the notifications beside it, the status line and the command line. Events from the
-// server fold into the log; what the user types or says goes back as input or
-// as an answer to the oldest open prompt.
+// The page: the log, the notifications beside it, the status line and the
+// command line. Events from the server fold into the log; what the user types
+// or says goes back as input or as an answer to the oldest open prompt.
 
 /** `heard`: the words came from speech and haven't been sent or taken over by typing. */
 type CommandLine = { text: string; heard: boolean };

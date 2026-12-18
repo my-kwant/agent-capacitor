@@ -11,7 +11,6 @@ import { Run } from './run.ts';
 export type Limit = number | { one: number; many: number };
 
 export type CollectRequest = RunTarget & {
-	/** Stop after this many values. */
 	maxValues?: number;
 	limit?: Limit;
 };

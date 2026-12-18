@@ -2,8 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
-import { DatabaseSync } from 'node:sqlite';
-import { Agents, DEFAULT_POLICY, HEADLESS, Gate, loadCaps, memoryStore, Labels, NO_RECORD, sqliteStore, type AgentRecord, type Store, type Table, collect } from '../src/index.ts';
+import { Agents, DEFAULT_POLICY, HEADLESS, Gate, loadCaps, memoryStore, Labels, sqliteStore, type AgentRecord, type Store, type Table, collect } from '../src/index.ts';
 
 // What is remembered about agents is in a store, which only the registry
 // (`Agents`) reads and writes: a second implementation can persist it, and two
@@ -159,26 +158,6 @@ describe(`the store, ${where}`, () => {
 }
 
 describe('the SQLite store', () => {
-	test('a row from before labels were kept by source gives each source all of them', () => {
-		const path = newFile();
-		sqliteStore(path).close();
-		const database = new DatabaseSync(path);
-		const put = (name: string, value: unknown) => database.prepare('INSERT INTO records VALUES (?, ?, ?)').run('contexts', name, JSON.stringify(value));
-		put('mixed', { labels: ['sensitive', 'untrusted'], sources: ['secret/salary', 'live/headlines'] });
-		put('plain', { labels: [], sources: ['live/ticks'] });
-		put('unnamed', { labels: ['sensitive'], sources: [] });
-		put('empty', { labels: [], sources: [] });
-		database.close();
-
-		const { contexts, close } = sqliteStore(path);
-		const both = { sensitive: true, untrusted: true };
-		assert.deepEqual(contexts.get('mixed'), Labels.of('secret/salary', both).plus(Labels.of('live/headlines', both)));
-		assert.deepEqual(contexts.get('plain'), Labels.of('live/ticks'));
-		assert.deepEqual(contexts.get('unnamed'), Labels.of(NO_RECORD, { sensitive: true }));
-		assert.deepEqual(contexts.get('empty'), Labels.none);
-		close();
-	});
-
 	test('what it was told is there when the file is opened again', async () => {
 		const path = newFile();
 		const store = sqliteStore(path);

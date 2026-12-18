@@ -287,10 +287,7 @@ const [fan, setFan, status] = useValue(fanSpeed, (next) => setFanSpeed({ rpm: ne
 // <input type="range" value={fan?.rpm ?? 0} disabled={status === 'pending'} onChange={(e) => setFan({ rpm: Number(e.target.value) })} />
 \`\`\``;
 
-/**
- * What a view may import and how to style it. With the default setup this is
- * the one paragraph every eval before 2026-12-13 measured.
- */
+/** What a view may import and how to style it. */
 function viewRules(views: ViewSetup): string {
 	const modules = viewModules(views);
 	const imports =

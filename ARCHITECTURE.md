@@ -50,7 +50,7 @@ page (apps/web) ──POST /input──▶ http.ts ──▶ commands.ts Shell
 
 ## Modules
 
-The kernel, `@ajit/core` (`packages/core/src/`), is five groups. Each one's README
+The kernel, `@ajit/core` (`packages/core/src/`), is six groups. Each one's README
 is the reference for it, and each depends only on the ones above it:
 
 | Group | The question it answers |
@@ -60,6 +60,7 @@ is the reference for it, and each depends only on the ones above it:
 | [`programs/`](packages/core/src/programs/README.md) | How is the code an agent writes checked, and run where it reaches nothing but capabilities? |
 | [`agents/`](packages/core/src/agents/README.md) | What is an agent, and what is remembered about it? |
 | [`runs/`](packages/core/src/runs/README.md) | What happens when something runs, and what reaches the agent? |
+| [`triggers/`](packages/core/src/triggers/README.md) | What goes on without the conversation, and who answers for it? |
 
 Agents, `@ajit/agents` (`packages/agents/src/`):
 

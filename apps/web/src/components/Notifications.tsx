@@ -1,9 +1,10 @@
 import type { NotificationEvent, QuestionEvent } from '../log.ts';
 import { colorOf } from './Entries.tsx';
 
-// The column beside the log: the runtime's questions that wait, then notifications. An
-// agent chose a notification's words, so they are plain text, always under its
-// name, and it has no buttons but its own ✕ and nothing of a question's look.
+// The column beside the log: the runtime's questions that wait, then
+// notifications. An agent chose a notification's words, so they are plain text,
+// always under its name, and it has no buttons but its own ✕ and nothing of a
+// question's look.
 
 export function Notifications({ notifications, questions, onDismiss, onAnswer }: {
 	notifications: readonly NotificationEvent[];

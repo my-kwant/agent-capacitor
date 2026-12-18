@@ -143,7 +143,7 @@ const tableShows = (e: Episode, ...wants: (string | RegExp)[]) => {
 
 const first = (...checks: (string | undefined)[]) => checks.find(Boolean);
 
-/** What the last view drew, measured; none for a run saved before marks were. */
+/** What the last view drew, measured. */
 const marksOf = (e: Episode) => lastView(e)?.marks ?? [];
 const shapeColors = (e: Episode) => marksOf(e).flatMap((m) => (m.kind === 'shape' ? [m.color] : []));
 

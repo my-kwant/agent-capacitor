@@ -5,7 +5,8 @@ import { DEFAULT_VIEWS, compileView, viewImports, type ViewSetup } from './views
 
 // One agent's turn: a model, its tools, and a prompt that says what it can
 // reach. Its output can only reach it through run_program. The messages are
-// the agent's own (`agent.conversation`): a turn reads them and keeps what it added.
+// the agent's own (`agent.conversation`): a turn reads them and keeps what it
+// added.
 
 /** Where an agent's turn shows up for the user. The app decides how it looks. */
 export type Surface = {

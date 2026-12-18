@@ -31,8 +31,8 @@ export type Author = {
 };
 
 /**
- * A program ready to run, or why it doesn't build. `labels`: its own and that of the
- * programs it imports. `error` can quote them, so it has the same.
+ * A program ready to run, or why it doesn't build. `labels`: its own and that
+ * of the programs it imports. `error` can quote them, so it has the same.
  */
 export type Bundle = { labels: Labels } & (({ ok: true } & Script) | { ok: false; error: string });
 

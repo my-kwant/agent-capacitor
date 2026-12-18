@@ -33,14 +33,12 @@ export class CapabilityRules {
 		this.byAgent.set(this.agentName, subjects);
 	}
 
-	/** Removes every rule for `action`. */
 	clear(action: Action) {
 		for (const subjectName of Object.keys(this.subjects)) {
 			this.set(subjectName, action, undefined);
 		}
 	}
 
-	/** Removes every rule for one capability or projection. */
 	reset(subjectName: string) {
 		for (const action of ACTIONS) {
 			this.set(subjectName, action, undefined);

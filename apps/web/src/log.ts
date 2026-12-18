@@ -1,7 +1,8 @@
 import type { PageEvent } from '@ajit/protocol';
 
 // What the page shows, as data: the server's events fold into a list of log
-// entries, the notifications and questions beside it, and who is busy. No DOM here, so it is tested without a browser.
+// entries, the notifications and questions beside it, and who is busy. No DOM
+// here, so it is tested without a browser.
 
 export type PromptEvent = Extract<PageEvent, { kind: 'prompt' }>;
 

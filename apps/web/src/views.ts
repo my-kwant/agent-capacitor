@@ -1,8 +1,8 @@
 import type { PageEvent } from '@ajit/protocol';
 
 // Each live view runs in its own sandboxed frame and hears its values, and
-// what its own calls gave, by postMessage. A value can arrive before the frame has loaded, so messages
-// wait in a queue until it has.
+// what its own calls gave, by postMessage. A value can arrive before the frame
+// has loaded, so messages wait in a queue until it has.
 
 type ViewMessage =
 	| { type: 'value'; value: unknown }

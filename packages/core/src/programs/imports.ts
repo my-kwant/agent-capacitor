@@ -5,8 +5,8 @@ import { basename, dirname, resolve, sep } from 'node:path';
 /** Lowercase letters, digits and "-": the name of a program in an agent's home. */
 export const PROGRAM_NAME = /^[a-z][a-z0-9-]{0,40}$/;
 
-/** React by any of its names, and Preact itself for views written before React. */
-const REACT = /^(react(\/jsx-runtime)?|react-dom(\/client)?|preact(\/hooks|\/jsx-runtime|\/compat(\/jsx-runtime|\/client)?)?)$/;
+/** React by any of its names. */
+const REACT = /^(react(\/jsx-runtime)?|react-dom(\/client)?)$/;
 
 /** "caps/<group>/<name>": whether the group was granted is for the typecheck and the gate to say. */
 const CAPABILITY = /^caps\/[\w-]+\/[\w-]+(\.ts|\.js)?$/;

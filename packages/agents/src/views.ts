@@ -371,9 +371,9 @@ export async function compileView(source: string, setup: ViewSetup = DEFAULT_VIE
 					setup(build) {
 						build.onResolve({ filter: /^view$/ }, () => ({ path: 'view', namespace: 'view' }));
 						build.onLoad({ filter: /.*/, namespace: 'view' }, () => ({ contents: source, loader: 'tsx', resolveDir: ROOT }));
-						// The view's own imports follow the same rule as when it was
-						// checked: React, the setup's libraries and, when it has them, calls. No files. What those
-						// libraries import themselves is theirs.
+						// The view's own imports follow the same rule as when it was checked:
+						// React, the setup's libraries and, when it has them, calls. No files.
+						// What those libraries import themselves is theirs.
 						build.onResolve({ filter: /.*/ }, (args) => {
 							if (args.namespace !== 'view') {
 								return undefined;

@@ -40,7 +40,6 @@ export type AttachedInfo = {
 	running: boolean;
 	/** Values waiting for their turn. */
 	waiting: number;
-	/** How many runs it has started. */
 	runs: number;
 	/** How many values arrived during a run and were not kept. */
 	skipped: number;
