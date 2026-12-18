@@ -71,14 +71,24 @@ The runtime, `@ajit/runtime` (`packages/runtime/src/`), stands between the kerne
 | `agent-api.ts` | `AgentApi`: run, write a program, show a view, declassify, attach, detach. Errors from runs the agent may not read go to the user only. `showView` gives the app a `ViewCall`: what the view calls is resolved by the gate for a principal with the agent's reach and rules, holding what the agent held when it wrote the view and what the view has read, and nowhere to keep an "always". |
 | `tools.ts` | The operations as tools, and `callTool`, which words each result. A run the agent may not read gives one withheld result however it ended; the user sees the real ending. `run_program` only words the `Delivery` that `deliver` gave; `declassify` does the same for what the agent's own program makes of private data. |
 | `listing.ts` | `listCapabilities`: each capability an agent reaches, with a copyable usage line, its zod source, and what the user's rules deny, asked of the agent itself. `describeCapability` words one, `full` or `slim`. |
+| `guide.ts` | What both bindings tell an agent about programs and views: `PROGRAMS_GUIDE`, `PROGRAM_RULES`, `viewsGuide`, and the two told only where their tools are offered. |
 | `view-compile.ts` | Bundles agent TSX with Preact 11 into a CSP-locked `srcdoc` iframe (`default-src 'none'`). Values arrive by `postMessage`. A view's capability imports become functions that post the call to the page (`call-open`, `call-close`) and resolve with what comes back; `useValue(stream, write)` from "a-jit" binds a stream's value to a setter. `ViewSetup.calls` turns this off. |
+
+MCP, `@ajit/mcp` (`packages/mcp/`), is the binding for a harness somewhere else, such as Claude Desktop. Its [README](packages/mcp/README.md) is the reference:
+
+| File | Role |
+|---|---|
+| `server.ts` | `mcpServer(operations)`: `list_capabilities` and the runtime's tools, for the one agent it was made for. Results are `callTool`'s, as one text. A call still going sends progress every five seconds. |
+| `guide.ts` | The server's instructions, and `harnessGuide`: an opening for an agent outside a-jit, the runtime's guides, and the listing. |
+| `socket.ts` | `listenForHarnesses(path, admit)`: a Unix socket only its owner can open (a named pipe on Windows). A connection names its agent on its first line, is admitted or refused with a reason, and then carries MCP. |
+| `bin/ajit-mcp.mjs` | What a harness starts. It carries its stdin and stdout to the socket, and retries for ten seconds if a-jit isn't up. Plain JavaScript with no imports but Node's. |
 
 Agents, `@ajit/agents` (`packages/agents/src/`):
 
 | File | Role |
 |---|---|
 | `agent.ts` | The conversation loop (`converse` reads the agent's messages and keeps what the turn added), and the loop's own tool, `ask`. The other tools are the runtime's: the loop offers them and passes each call to `callTool`. It reaches the user through `Surface`: `say`, `busy`, `ask`. `CallOptions` lets a side request set reasoning, a token cap and temperature. |
-| `prompt.ts` | The system prompt: an "How to answer" order (direct runs, then `show_view`, then programs), then the runtime's listing of each capability. |
+| `prompt.ts` | The system prompt: an "How to answer" order (direct runs, then `show_view`, then programs), the runtime's guides to programs and views, then its listing of each capability. |
 | `clock.ts` | Puts the date, time and zone on each user message, since models don't know the date. Not in the system prompt, which stays byte-identical so it stays cached. `AJIT_TIME_ZONE` names the user's zone when the machine's differs; the authoring eval uses a fixed clock matching its dated fixtures. |
 | `router.ts` | Picks the agent for a message without `@`. Its prompt lists each agent and what it can do, without the built-ins every agent has. It never sees data. |
 | `openai.ts` | An OpenAI-compatible client; passes `reasoning_effort`, `max_tokens`, `temperature` when asked. |
@@ -92,11 +102,12 @@ The server (`apps/server/src/`, `@ajit/server`):
 
 | File | Role |
 |---|---|
-| `main.ts` | Configures dirs, loads caps, picks the model, and puts HTTP in front of `createApp`. |
-| `app.ts` | `createApp(caps, model, dirs, store?)`: `Terminal`, the runtime, `Conversations` and `Shell`, wired as the app and the scenarios both use them. |
+| `main.ts` | Configures dirs, loads caps, picks the model, puts HTTP in front of `createApp`, and listens for harnesses at `.proto-home/<port>.sock` (`AJIT_SOCKET`). |
+| `harnesses.ts` | `openToHarnesses`: admits a harness to an open agent only, and says on the page that it connected. `harnessesAt`: the block the user gives a harness, with full paths. |
+| `app.ts` | `createApp(caps, model, dirs, store?, harnesses?)`: `Terminal`, the runtime, `Conversations` and `Shell`, wired as the app and the scenarios both use them. |
 | `terminal.ts` | `Terminal`: the event log every page replays, prompts (spoken answers refused where a key is needed), live views, each a subscription to its values that stopping the view ends, the calls each view has open (`viewCall`), which stopping it closes, the notifications not yet dismissed, and the questions that wait beside the log. Implements `Surface`, and `GateUi` as `terminal.gateUi`, whose prompts alone come from "system". Agent names that could pass for it are reserved. |
 | `conversations.ts` | Routing without `@`, follow-ups to the last agent, and one queue per agent. The messages are the agent's own (`agent.conversation`); only the queue is the server's. `idle()` waits for every agent, for scripts. |
-| `commands.ts` | `Shell`: a line starting with `/` is a command, one starting with `@<agent>` a message for that agent, and anything else a message to route; spoken lines are always messages. One name per thing: `@<agent>`, `@<agent>/<program>`, `caps/<group>/<name>`, `caps/<group>/<name>#<projection>`. `/allow`, `/ask` and `/deny` set an agent's rule (`@<agent> <read\|change\|send> [sensitive]`), clearing the overrides of that kind, or with a capability, a rule for that one; `/reset` removes those; `/agents` lists both. `/fresh` starts a conversation over. |
+| `commands.ts` | `Shell`: a line starting with `/` is a command, one starting with `@<agent>` a message for that agent, and anything else a message to route; spoken lines are always messages. One name per thing: `@<agent>`, `@<agent>/<program>`, `caps/<group>/<name>`, `caps/<group>/<name>#<projection>`. `/allow`, `/ask` and `/deny` set an agent's rule (`@<agent> <read\|change\|send> [sensitive]`), clearing the overrides of that kind, or with a capability, a rule for that one; `/reset` removes those; `/agents` lists both. `/fresh` starts a conversation over. `/new … open` makes an agent for a harness, which gets no messages from here, and `/connect` says how to connect one. |
 | `test/scenarios/` | The app driven by script: `harness.ts` (scripted user and agents, the episode), `scenarios.ts` (guards, the review's findings, and accepted risks), `caps/` (a capability per finding), `report.ts` (`npm run scenarios`). |
 | `http.ts` | Hono on `@hono/node-server`: the page's files, `/events` SSE, `/input`, `/answer`, `/dismiss`, `/view-call`, `/transcribe`. A body that doesn't parse gets 400. Decides nothing, except which requests come from its own page: `checkRequest` refuses a `Host` other than `127.0.0.1` or `localhost` on its port (DNS rebinding), and a POST without its own `Origin` or without its endpoint's content type (`application/json`, or `audio/wav` for speech), so another web page can't send commands or answer prompts. `AJIT_ALLOWED_HOSTS` adds `host:port` names, e.g. a forwarded port. |
 | `demo/scripted.ts` | A scripted model with canned flows and a word-matching router, for running without one. Exported as `@ajit/server/demo` for the authoring eval. |
@@ -387,6 +398,7 @@ An npm workspace, since 2026-12-12:
 |---|---|
 | `packages/core` (`@ajit/core`) | The kernel: the gate, agents, capabilities, programs, the sandbox, and the sinks. No HTTP, no UI, no models. `Agents` is given the two directories, `{ caps, homes }`, and a `Store` for what it remembers; a `Gate` is given the catalogue and a way to reach the user. Its tests check the guarantees: approvals wait for the user, derived data keeps its taint, private data leaving the network asks, imports stay in the home, time limits hold. |
 | `packages/runtime` (`@ajit/runtime`) | What an agent may ask, whatever asks it: the operations behind its tools, how each result is worded, and compiling views. No model, no page, no transport. Tests: the operations with nothing around them, and views that build and render. |
+| `packages/mcp` (`@ajit/mcp`) | The runtime's operations over MCP, for a harness somewhere else, and the program such a harness starts. Tests: an MCP client in process, and one through the bridge and a socket. |
 | `packages/agents` (`@ajit/agents`) | A model's loop over the runtime, routing, and the OpenAI-compatible model. Tests: errors are redacted, a view's calls are judged as its agent, the router says why it failed. |
 | `packages/protocol` (`@ajit/protocol`) | What the page and server exchange, as zod schemas. |
 | `apps/server` (`@ajit/server`) | The app's server: terminal, conversations, shell, HTTP, scripted model. Tests: the terminal's prompts and replay, request checks, the event stream. |
@@ -394,7 +406,7 @@ An npm workspace, since 2026-12-12:
 | `caps/` | The developer's capabilities. They import `@ajit/core/define`. |
 | `evals/` | Selection and routing evals. |
 
-Agent homes are `.proto-home/<port>/`, so two servers don't wipe each other's.
+Agent homes are `.proto-home/<port>/`, so two servers don't wipe each other's. The socket for harnesses is beside them, `.proto-home/<port>.sock`.
 
 ## Open issues
 

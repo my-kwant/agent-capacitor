@@ -1403,7 +1403,7 @@ A reviewer that approves for you: a model with no context and no tools, given yo
 
 ## Companion mode (direction, 2026-12-18)
 
-Discussed on 2026-12-18. The first part of step 1 in [Order](#order) was built that day, in `packages/runtime`; nothing else here is. Decided that day:
+Discussed on 2026-12-18. Built that day: `AgentApi` from step 1 of [Order](#order), in `packages/runtime`, and step 2, in `packages/mcp`, as far as tests with an MCP client go. Nothing else here is. Decided that day:
 
 - a-jit is built for external models first. A frontier harness connects over MCP, and its agent gets what a-jit's own agents have: capabilities, programs, views, tasks and notifications.
 - The runtime becomes a daemon, and that comes before [media handles](#media-handles-proposed-2026-12-15). It runs on your machine, where the capabilities live.
@@ -1474,6 +1474,8 @@ type AgentRecord = { name: string; groups: string[]; policy: Policy; containment
 ```
 
 Every agent is `open` at first. `contained` stays in the type for the loop the evals use, and for a local agent if one comes back.
+
+As built on 2026-12-18, `contained` has no `model` yet: where a contained agent's model runs is still one setting for all of them (`Agents.model`). A record with no `containment` is contained, so what was kept before still loads. Both kinds live side by side, and the page's own loop is refused for an open agent.
 
 **Runs** stay as they are, and each gains a record.
 
@@ -1586,7 +1588,7 @@ type Caller = { kind: 'root' } | { kind: 'agent'; name: string };
 
 ### Layout
 
-Agreed on 2026-12-18 as what to start from. `=` is as built, `~` moved or changed, `+` new. `packages/runtime` exists with its first four files; the rest is to come.
+Agreed on 2026-12-18 as what to start from. `=` is as built, `~` moved or changed, `+` new. Of what is marked `~` or `+`, these exist: `policy/containment.ts`, `runtime/listing.ts` and `mcp/`. The MCP endpoint is in `apps/server` for now (`harnesses.ts`), and `runtime/guide.ts` was added: what both bindings tell an agent about programs and views.
 
 ```
 packages/
@@ -1812,7 +1814,7 @@ A separate discussion note of the same day was read against this one.
 ### Order
 
 1. One runtime object with `AgentApi`, `RootApi` and a record for each run. The scenarios pass unchanged. **`AgentApi` done 2026-12-18**, see [runtime](packages/runtime/README.md); `RootApi` and the records are not. Step 2 needs neither. The operation it did need, `capabilities()`, is there.
-2. The MCP binding and `Containment`, tried with Claude Desktop over what step 1 gives. The authoring tasks are run through it.
+2. The MCP binding and `Containment`, tried with Claude Desktop over what step 1 gives. The authoring tasks are run through it. **Built 2026-12-18**, see [mcp](packages/mcp/README.md) and [an open agent](packages/core/src/policy/README.md#an-open-agent): an agent is made `open` on the page, a harness reaches it over a socket through a small program it starts, and questions stay on the page. Not yet tried with Claude Desktop itself, and the authoring tasks haven't been run through it.
 3. Revisions, saved views, tasks, questions and the journal are kept. The test of disconnecting the model passes across a restart.
 4. It runs as a daemon: sandboxes in workers, a clean shutdown, and separate credentials for you and for agents.
 5. Capabilities in their own process, then installing and drafting them.

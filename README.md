@@ -175,6 +175,11 @@ Then open the address it prints. Type `help` for the commands.
     AJIT_STORE=.proto-home/kept.sqlite # to keep agents, rules, conversations and programs across restarts
     ```
 
+- **With a harness of your own**, such as Claude Desktop, no model is set
+  here at all. Make an agent for it on the page, `/new @claude host,nas open`,
+  and give the harness the block the page prints. Its model then runs your
+  capabilities, writes programs and shows views here, and every question
+  comes to this page. See [packages/mcp](packages/mcp/README.md).
 - **Capabilities.** With no `caps/` folder of your own, the app uses the
   evals' demo set (`evals/caps`): a NAS, a host, market data, news search and
   weather, all on fixed data, so nothing leaves your machine. Write your own
@@ -382,6 +387,7 @@ Next, roughly in order (see [design.md](design.md)):
 | -------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `packages/core`      | The kernel: the capability contract, registry, agents, programs, QuickJS sandbox, the gate, sinks, policy and taint |
 | `packages/runtime`   | What an agent may ask, whatever asks it: the operations behind its tools, their wording, view compilation           |
+| `packages/mcp`       | The same operations over MCP, for a harness such as Claude Desktop ([README](packages/mcp/README.md))               |
 | `packages/agents`    | A model's loop over the runtime, the router, an OpenAI-compatible client                                            |
 | `packages/protocol`  | What the page and server exchange, as zod schemas                                                                   |
 | `apps/server`        | The app's server: shell, conversations, terminal, HTTP (Hono), scripted model ([apps/README.md](apps/README.md))    |

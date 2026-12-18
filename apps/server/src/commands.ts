@@ -1,4 +1,4 @@
-import { CAPS_PREFIX, NO_RECORD, PROGRAM_NAME, USER, collect, declassifierRefText, grantableGroups, parseCapabilityRef, targetLabel, withoutCapsPrefix, type Action, type Agent, type Agents, type Rule, type Gate, type Triggers } from '@ajit/core';
+import { CAPS_PREFIX, CONTAINED, OPEN, PROGRAM_NAME, USER, collect, declassifierRefText, grantableGroups, parseCapabilityRef, sourceText, targetLabel, withoutCapsPrefix, type Action, type Agent, type Agents, type Rule, type Gate, type Triggers } from '@ajit/core';
 import { KIND } from '@ajit/runtime';
 import type { Conversations } from './conversations.ts';
 import { RESERVED_NAMES, type Terminal } from './terminal.ts';
@@ -15,8 +15,12 @@ import { RESERVED_NAMES, type Terminal } from './terminal.ts';
 
 const HELP = `Type a message and the right agent picks it up; @<agent> <message> talks to one.
 Commands start with "/":
-  /new @<agent> <group,group>     make an agent that can use those capability groups
+  /new @<agent> <group,group> [open]
+                                  make an agent that can use those capability groups.
+                                  "open": a harness of your own drives it, such as Claude Desktop,
+                                  not the model here. It asks before every change
   /agents                         agents, their rules, and rules set for single capabilities
+  /connect @<agent>               how to connect a harness to an open agent
   /fresh @<agent>                 start its conversation over: it forgets what it read, so
                                   private data or outside text no longer makes its calls ask.
                                   Programs it wrote from them still do
@@ -54,6 +58,14 @@ function errorMessage(err: unknown): string {
 	return String(err);
 }
 
+/** Where a harness reaches an open agent, as far as the shell has to say. */
+export type Harnesses = {
+	/** What the user is told to do to connect one to `agent`. */
+	howToConnect(agent: string): string;
+};
+
+const NO_HARNESSES: Harnesses = { howToConnect: () => 'Nothing here listens for a harness.' };
+
 export class Shell {
 	constructor(
 		private readonly gate: Gate,
@@ -61,6 +73,7 @@ export class Shell {
 		private readonly terminal: Terminal,
 		private readonly conversations: Conversations,
 		private readonly triggers: Triggers,
+		private readonly harnesses: Harnesses = NO_HARNESSES,
 	) { }
 
 	private say(text: string) {
@@ -114,9 +127,11 @@ export class Shell {
 			case '/help':
 				return this.say(HELP);
 			case '/new':
-				return this.createAgent(agentNamed(rest[0]), rest[1] ?? '');
+				return this.createAgent(agentNamed(rest[0]), rest[1] ?? '', rest[2]);
 			case '/agents':
 				return this.listAgents();
+			case '/connect':
+				return this.connect(agentNamed(rest[0]) ?? '');
 			case '/fresh':
 				return this.startFresh(agentNamed(rest[0]) ?? '');
 			case '/allow':
@@ -156,10 +171,10 @@ export class Shell {
 		}
 	}
 
-	private createAgent(name: string | undefined, groupList: string) {
+	private createAgent(name: string | undefined, groupList: string, kind?: string) {
 		const { agents } = this;
-		if (name === undefined || !PROGRAM_NAME.test(name)) {
-			return this.say('Usage: /new @<agent> <group,group>');
+		if (name === undefined || !PROGRAM_NAME.test(name) || (kind !== undefined && kind !== 'open')) {
+			return this.say('Usage: /new @<agent> <group,group> [open]');
 		}
 		if (RESERVED_NAMES.has(name)) {
 			return this.say(`"${name}" is reserved: pick another name.`);
@@ -178,7 +193,8 @@ export class Shell {
 			return this.say(`No such group: ${unknownGroups.join(', ')}. Groups: ${knownGroups.join(', ')}`);
 		}
 
-		const caps = agents.create(name, wantedGroups).capabilities();
+		const containment = kind === 'open' ? OPEN : CONTAINED;
+		const caps = agents.create(name, wantedGroups, undefined, containment).capabilities();
 		const capNames = caps.map((cap) => cap.name);
 		const changingCaps = caps.filter((cap) => cap.capability.effect !== 'none').map((cap) => cap.name);
 		const externalCaps = caps.filter((cap) => cap.capability.external).map((cap) => cap.name);
@@ -187,6 +203,14 @@ export class Shell {
 			`Created ${name} with ${caps.length} capabilities: ${capNames.join(', ')}.`,
 			'It reads non-sensitive output freely, asks before reading sensitive output, and asks before any change.',
 		];
+		if (containment.kind === 'open') {
+			lines.push(
+				'A harness of your own drives it. That harness may have read anything, so every change asks, whatever you allow.',
+				'What it reads here goes wherever its harness sends things: the rule about sending private data out only covers its programs, views and triggers.',
+				this.harnesses.howToConnect(name),
+			);
+			return this.say(lines.join('\n'));
+		}
 		if (changingCaps.length > 0 && externalCaps.length > 0) {
 			lines.push(
 				`Note: it can both make changes (${changingCaps.join(', ')}) and read outside content (${externalCaps.join(', ')}). Outside content could try to steer it.`,
@@ -202,9 +226,21 @@ export class Shell {
 		}
 		const rows = agents.map((agent) => {
 			const groups = agent.groups.join(',');
-			return `${`@${agent.name}`.padEnd(13)} ${groups.padEnd(20)} ${this.rulesText(agent)}`;
+			const driven = agent.containment.kind === 'open' ? ' · open' : '';
+			return `${`@${agent.name}`.padEnd(13)} ${groups.padEnd(20)} ${this.rulesText(agent)}${driven}`;
 		});
 		return this.say(rows.join('\n'));
+	}
+
+	private connect(agentName: string) {
+		const agent = this.agents.get(agentName);
+		if (!agent) {
+			return this.say('Usage: /connect @<agent>');
+		}
+		if (agent.containment.kind !== 'open') {
+			return this.say(`${agentName} is driven by the model here. Make one for a harness with: /new @<agent> <group,group> open`);
+		}
+		return this.say(this.harnesses.howToConnect(agentName));
 	}
 
 	private startFresh(agentName: string) {
@@ -302,7 +338,10 @@ export class Shell {
 		if (read.length === 0) {
 			return '';
 		}
-		const sources = [...read].sort().map((source) => (source === NO_RECORD ? source : `${CAPS_PREFIX}${source}`));
+		const sources = [...read].sort().map(sourceText);
+		if (agent.containment.kind === 'open') {
+			return `. It holds what it read from ${sources.join(', ')}: /fresh @${agent.name} forgets all but its harness.`;
+		}
 		return `. Its conversation still holds what it read from ${sources.join(', ')}: /fresh @${agent.name} starts it over.`;
 	}
 

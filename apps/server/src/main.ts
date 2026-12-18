@@ -4,7 +4,9 @@ import { dirname, join, resolve } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { openaiModel } from '@ajit/agents';
 import { grantableGroups, loadCaps, memoryStore, sqliteStore, type Store } from '@ajit/core';
+import { socketPath } from '@ajit/mcp';
 import { createApp } from './app.ts';
+import { harnessesAt, openToHarnesses } from './harnesses.ts';
 import { startHttp } from './http.ts';
 import { scriptedModel } from './demo/scripted.ts';
 
@@ -41,7 +43,9 @@ if (AJIT_MODEL) {
 	model = openaiModel(baseUrl, apiKey, AJIT_MODEL);
 	modelDescription = `model ${AJIT_MODEL}`;
 }
-const { terminal, shell, agents } = createApp(caps, model, dirs, store);
+// Where a harness on this machine reaches an open agent. Beside the homes, not in them: they may be emptied at each start.
+const socket = process.env.AJIT_SOCKET ? resolve(PROJECT, process.env.AJIT_SOCKET) : socketPath(join(PROJECT, '.proto-home', `${port}.sock`), `ajit-${port}`);
+const { terminal, shell, agents, runtime } = createApp(caps, model, dirs, store, harnessesAt(socket));
 // What an agent reads goes to its model. The scripted one runs here; a real
 // one counts as off the machine unless the user says it is local.
 agents.model = AJIT_MODEL && AJIT_MODEL_LOCATION !== 'local' ? 'external' : 'local';
@@ -54,10 +58,19 @@ Try:  /new @finance brave,finnhub
       @finance morning digest, potential catalysts
       /new @sysadmin host,nas
       @sysadmin show me what's going on with my computer and NAS
+For a harness of your own, such as Claude Desktop:
+      /new @claude host,nas open
 Type /help for every command.`,
 );
 
 startHttp({ terminal, shell, port });
+try {
+	await openToHarnesses(socket, runtime, terminal);
+} catch (err) {
+	// The page still works without it.
+	const reason = err instanceof Error ? err.message : String(err);
+	terminal.say('system', `No harness can connect: ${socket} could not be listened at (${reason}). Set AJIT_SOCKET to a short path of your own.`);
+}
 
 /**
  * What the app remembers, and for how long. Without AJIT_STORE nothing lasts:

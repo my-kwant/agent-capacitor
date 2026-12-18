@@ -5,7 +5,7 @@
   "scripts": {
     "start": "npm start -w @ajit/server",
     "test": "npm test --workspaces --if-present",
-    "typecheck": "tsc -p packages/protocol && tsc -p packages/core && tsc -p packages/runtime && tsc -p packages/agents && tsc -p apps/server && tsc -p apps/web && tsc -p evals",
+    "typecheck": "tsc -p packages/protocol && tsc -p packages/core && tsc -p packages/runtime && tsc -p packages/mcp && tsc -p packages/agents && tsc -p apps/server && tsc -p apps/web && tsc -p evals",
     "eval:selection": "tsx evals/selection/run.ts",
     "eval:routing": "tsx evals/routing/run.ts",
     "eval:authoring": "tsx evals/authoring/run.ts",
@@ -36,6 +36,7 @@
   "dependencies": {
     "@ajit/agents": "*",
     "@ajit/core": "*",
+    "@ajit/mcp": "*",
     "@ajit/protocol": "*",
     "@ajit/runtime": "*",
     "systeminformation": "^5.33.34",

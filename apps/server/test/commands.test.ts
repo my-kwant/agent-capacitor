@@ -157,3 +157,45 @@ describe('browsing and running', () => {
 		assert.match(lines.at(-1)!, /^\/stop: no view v9/);
 	});
 });
+
+describe('an agent for a harness', () => {
+	test('is made with "open", and the user is told what that changes and how to connect one', async () => {
+		const { type, lines, agents } = await shell();
+		await type('/new @outsider act,secret open');
+		assert.deepEqual(agents.get('outsider')!.containment, { kind: 'open' });
+		assert.match(lines.at(-1)!, /every change asks, whatever you allow/);
+		assert.match(lines.at(-1)!, /Nothing here listens for a harness\./);
+		await type('/new @other act closed');
+		assert.equal(lines.at(-1), 'Usage: /new @<agent> <group,group> [open]');
+		assert.equal(agents.has('other'), false);
+	});
+
+	test('is marked in /agents, with what it holds from the start', async () => {
+		const { type, lines } = await shell();
+		await type('/new @outsider act open');
+		await type('/agents');
+		assert.match(lines.at(-1)!, /@outsider\s+act\s+.*· open$/m);
+		assert.doesNotMatch(lines.at(-1)!, /@helper.*open/);
+		await type('/ask @outsider change');
+		assert.match(lines.at(-1)!, /It holds what it read from its own harness: \/fresh @outsider forgets all but its harness\.$/);
+	});
+
+	test('is not sent messages from here, addressed or routed', async () => {
+		const { type, lines, conversations } = await shell();
+		await type('/new @outsider act open');
+		await type('@outsider restart the box');
+		assert.equal(lines.at(-1), 'outsider is driven by a harness of its own: talk to it there.');
+		await conversations.idle();
+	});
+
+	test('/connect says how for an open agent, and why not for another', async () => {
+		const { type, lines } = await shell();
+		await type('/new @outsider act open');
+		await type('/connect @outsider');
+		assert.equal(lines.at(-1), 'Nothing here listens for a harness.');
+		await type('/connect @helper');
+		assert.match(lines.at(-1)!, /^helper is driven by the model here\./);
+		await type('/connect');
+		assert.equal(lines.at(-1), 'Usage: /connect @<agent>');
+	});
+});

@@ -1,0 +1,27 @@
+{
+  "name": "@ajit/mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "An agent's operations as MCP tools, for a harness somewhere else, and the small program such a harness starts to reach a-jit.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "bin": {
+    "ajit-mcp": "./bin/ajit-mcp.mjs"
+  },
+  "scripts": {
+    "test": "tsx --test test/*.test.ts",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@ajit/core": "*",
+    "@ajit/runtime": "*",
+    "@modelcontextprotocol/sdk": "^1.32.3"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "tsx": "^4.23.15"
+  },
+  "license": "Apache-2.0"
+}

@@ -20,7 +20,9 @@ The kernel is [`packages/core`](../packages/core) (`@ajit/core`), the runtime [`
 | `packages/runtime/src/agent-api.ts` | What an agent may ask: run, write a program, show a view, declassify, attach, detach |
 | `packages/runtime/src/tools.ts` | Those as tools (`run_program`, `write_program`, `show_view`, …), and how each result is worded |
 | `packages/runtime/src/listing.ts` | What an agent is told of each capability |
+| `packages/runtime/src/guide.ts` | What every agent is told about programs and views |
 | `packages/runtime/src/view-compile.ts` | Compiles a view to a sandboxed iframe |
+| `packages/mcp/` | The operations over MCP, for a harness such as Claude Desktop, and the program it starts |
 | `packages/agents/src/agent.ts` | The model's loop, and its own tool, `ask`. Reaches the user through `Surface`. |
 | `packages/agents/src/prompt.ts` | What an agent is told |
 | `packages/agents/src/router.ts` | Picks the agent for a message without `@` |
@@ -28,6 +30,7 @@ The kernel is [`packages/core`](../packages/core) (`@ajit/core`), the runtime [`
 | `packages/protocol/src/index.ts` | `PageEvent` and the request bodies |
 | `caps/<group>/<name>.ts` | Your capabilities (git-ignored); `evals/caps` holds a fixed-data set |
 | `server/src/main.ts` | Wires everything together |
+| `server/src/harnesses.ts` | Lets a harness in to an open agent, and says what to give it |
 | `server/src/terminal.ts` | The event log, prompts and live views; implements `Surface` and `RuntimeUi` |
 | `server/src/conversations.ts` | Routing and one queue per agent |
 | `server/src/commands.ts` | The shell's commands |

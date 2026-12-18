@@ -15,6 +15,7 @@
   "dependencies": {
     "@ajit/agents": "*",
     "@ajit/core": "*",
+    "@ajit/mcp": "*",
     "@ajit/protocol": "*",
     "@ajit/runtime": "*",
     "@ajit/web": "*",
@@ -22,6 +23,7 @@
     "hono": "^5.0.2"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@types/node": "^26.6.5",
     "tsx": "^4.23.15"
   },

@@ -16,13 +16,15 @@ which says what comes next.
 | `agent-api.ts` | `AgentApi`: the operations, for one agent |
 | `tools.ts` | The operations as tools: their names, what they take, and how each result is worded |
 | `listing.ts` | What an agent is told of its capabilities: how to call each, and what your rules stop it doing |
+| `guide.ts` | What every agent is told about writing programs and views |
 | `view-compile.ts` | Builds an agent's TSX into a sandboxed frame |
 
 ## Words
 
 - **Operation**: one thing an agent may ask: list its capabilities, run, write a program, show a view, declassify, attach, detach.
 - **Listing**: one capability as an agent reads it: its kind and labels, its zod source, a usage line ready to copy, and notes on what you deny. Worked out from the agent's own rules each time it is asked for, so it never disagrees with what happens.
-- **Binding**: what carries operations to an agent. The loop in [`@ajit/agents`](../agents) is the only one so far; MCP is next.
+- **Binding**: what carries operations to an agent. There are two: the loop in [`@ajit/agents`](../agents), for a model a-jit runs itself, and [`@ajit/mcp`](../mcp), for a harness somewhere else.
+- **Guide**: the text on writing programs and views that both bindings give their agents. Each adds its own opening.
 - **Refused**: an operation that wasn't tried, or went wrong before it gave anything. The agent is told why.
 - **Extra**: a tool offered only where it can be used: `declassify` where the agent has something private it must ask about, `attach` and `detach` where there are triggers.
 
@@ -59,7 +61,8 @@ A view's calls are made as its agent, holding what the agent held when it wrote 
 ## Known gaps
 
 - **A listing's usage names `run_program`.** It is written for the tools above. A binding that names its tools differently would have to reword it.
-- **`AgentOperations` hands out the `Agent`**, which the loop needs for its prompt and its messages. A binding for an outside harness must not pass it on.
+- **`AgentOperations` hands out the `Agent`**, which the loop needs for its prompt and its messages. The MCP binding reads its name and nothing else.
+- **A run can't be cancelled.** No operation takes a signal, so a harness that gives up on a call leaves it going.
 - **`viewInvoker` and the trigger's invoker are the same shape**, built twice (`triggers.ts` in core).
 - **What you may ask isn't here yet**: commands, answers and the event log are still the server's (`Shell`, `Terminal`).
 - **A run has no record.** Nothing gives it an id, or says what started it.

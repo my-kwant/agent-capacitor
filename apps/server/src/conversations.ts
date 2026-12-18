@@ -82,9 +82,12 @@ export class Conversations {
 		return this.lines.get(name) ?? IDLE;
 	}
 
-	/** Queues a message for one agent. It starts once the messages ahead of it are done. */
+	/** Queues a message for one agent. It starts once the messages ahead of it are done. An open agent has no model here to hear it. */
 	send(name: string, text: string) {
 		const operations = this.runtime.agent(name)!;
+		if (operations.agent.containment.kind === 'open') {
+			return this.say(`${name} is driven by a harness of its own: talk to it there.`);
+		}
 		const line = this.lineOf(name);
 		this.lastAgent = name;
 
@@ -149,17 +152,19 @@ export class Conversations {
 
 	private async routeOne(text: string) {
 		const { gate, agents } = this.runtime;
-		if (agents.size === 0) {
-			return this.say('No agents yet. Make one first, e.g.: /new @finance brave,finnhub');
+		// An open agent is talked to in its own harness.
+		const here = agents.all().filter((agent) => agent.containment.kind === 'contained');
+		if (here.length === 0) {
+			return this.say('No agent here to pick this up. Make one first, e.g.: /new @finance brave,finnhub');
 		}
 		let picked;
 		try {
-			picked = await route(agents.all(), this.model, text, this.lastAgent);
+			picked = await route(here, this.model, text, this.lastAgent);
 		} catch (err) {
 			return this.say(`Routing failed: ${errorMessage(err)}. Address an agent with @<name>.`);
 		}
 		if ('none' in picked) {
-			return this.say(`No agent fits this (${picked.reason}). Agents: ${agents.names().join(', ')}. Groups you could give one: ${grantableGroups(gate.caps).join(', ')}.`);
+			return this.say(`No agent fits this (${picked.reason}). Agents: ${here.map((agent) => agent.name).join(', ')}. Groups you could give one: ${grantableGroups(gate.caps).join(', ')}.`);
 		}
 		this.say(`→ ${picked.agent}`);
 		this.send(picked.agent, text);

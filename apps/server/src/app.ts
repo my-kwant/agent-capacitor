@@ -1,7 +1,7 @@
 import type { Model } from '@ajit/agents';
 import type { Agents, CatalogueEntry, Dirs, Gate, Store, Triggers } from '@ajit/core';
 import { createRuntime, type Runtime } from '@ajit/runtime';
-import { Shell } from './commands.ts';
+import { Shell, type Harnesses } from './commands.ts';
 import { Conversations } from './conversations.ts';
 import { Terminal } from './terminal.ts';
 
@@ -22,13 +22,14 @@ export type App = {
 /**
  * Wires the app around loaded capabilities and a model. `dirs`: where the
  * capabilities were loaded from and where agent homes go. `store`: what it
- * remembers; left out, it lasts as long as the process.
+ * remembers; left out, it lasts as long as the process. `harnesses`: what the
+ * shell says of connecting one; left out, nothing listens for any.
  */
-export function createApp(caps: Map<string, CatalogueEntry>, model: Model, dirs: Dirs, store?: Store): App {
+export function createApp(caps: Map<string, CatalogueEntry>, model: Model, dirs: Dirs, store?: Store, harnesses?: Harnesses): App {
 	const terminal = new Terminal();
 	const runtime = createRuntime({ caps, dirs, ui: terminal.gateUi, views: terminal, ...(store ? { store } : {}) });
 	const { gate, agents, triggers } = runtime;
 	const conversations = new Conversations(runtime, terminal, model);
-	const shell = new Shell(gate, agents, terminal, conversations, triggers);
+	const shell = new Shell(gate, agents, terminal, conversations, triggers, harnesses);
 	return { terminal, runtime, gate, agents, triggers, conversations, shell };
 }
