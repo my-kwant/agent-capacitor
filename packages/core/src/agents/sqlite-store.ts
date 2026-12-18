@@ -86,6 +86,7 @@ export function sqliteStore(path: string): SqliteStore {
 	return {
 		agents: tableIn(statements, 'agents', asItIs()),
 		overrides: tableIn(statements, 'overrides', asItIs()),
+		declassifications: tableIn(statements, 'declassifications', asItIs()),
 		contexts: tableIn(statements, 'contexts', LABELS),
 		conversations: tableIn(statements, 'conversations', asItIs()),
 		programs: tableIn(statements, 'programs', asItIs()),

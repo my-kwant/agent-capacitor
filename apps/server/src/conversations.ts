@@ -96,7 +96,7 @@ export class Conversations {
 		}
 
 		const done = waitFor(line)
-			.then(() => converse(this.gate, this.terminal, this.model, agent, text, { triggers: this.triggers }))
+			.then(() => converse(this.gate, this.terminal, this.model, agent, text, { triggers: this.triggers, declassify: 'offered' }))
 			.catch((err) => {
 				this.say(`${name} failed: ${errorMessage(err)}`);
 			})

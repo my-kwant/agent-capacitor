@@ -2,6 +2,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import type { Subscription } from 'rxjs';
 import type { Agent } from '../agents/agents.ts';
 import { parseTarget, targetLabel } from '../capability/target.ts';
+import type { Grant } from '../policy/grants.ts';
 import type { Labels } from '../policy/labels.ts';
 import { gather } from '../runs/collect.ts';
 import type { Gate } from '../runs/gate.ts';
@@ -12,7 +13,7 @@ import type { Signal } from '../runs/signal.ts';
 import { SYSTEM, type Approval } from '../runs/ui.ts';
 import { labelsOf } from './foresee.ts';
 import { ANSWER_WITHIN_MS, patience, type Patience } from './patience.ts';
-import { triggerReceiver, type Attachment } from './trigger-receiver.ts';
+import { grantText, triggerReceiver, type Attachment } from './trigger-receiver.ts';
 import { IDLE, arrived, finished, type Keep, type Turn, type Turns } from './turns.ts';
 
 export type AttachRequest = {
@@ -33,6 +34,8 @@ export type AttachedInfo = {
 	trigger: string;
 	program: string;
 	keep: Keep;
+	/** What you allowed it ahead. For the user only. */
+	allowed: string[];
 	/** Or resting after a run. */
 	running: boolean;
 	/** Values waiting for their turn. */
@@ -98,7 +101,7 @@ export class Triggers {
 		const receiver = triggerReceiver({
 			who: agent,
 			caps: gate.caps,
-			start: (approved, labels) => this.start(agent, approved, labels),
+			start: (approved, labels, grants) => this.start(agent, approved, labels, grants),
 		});
 		const handed = await handOver(attachment, holds, receiver, askerFor(agent.conversation, gate.ui));
 		return handed.kind === 'accepted' ? { ok: true, id: handed.result } : { ok: false, error: handed.reason };
@@ -142,10 +145,10 @@ export class Triggers {
 		return undefined;
 	}
 
-	private start(agent: Agent, attachment: Attachment, labels: Labels): string {
+	private start(agent: Agent, attachment: Attachment, labels: Labels, grants: readonly Grant[]): string {
 		this.lastId += 1;
 		const id = `t${this.lastId}`;
-		const attached = new Attached(this.gate, agent, id, attachment, labels, this.answerWithinMs, () => this.attached.delete(id));
+		const attached = new Attached(this.gate, agent, id, attachment, labels, grants, this.answerWithinMs, () => this.attached.delete(id));
 		// Listed first: one that ends at once takes itself off.
 		this.attached.set(id, attached);
 		attached.listen();
@@ -169,6 +172,7 @@ class Attached {
 		readonly id: string,
 		private readonly attachment: Attachment,
 		private readonly holds: Labels,
+		private readonly grants: readonly Grant[],
 		answerWithinMs: number,
 		private readonly onEnd: () => void,
 	) {
@@ -190,6 +194,7 @@ class Attached {
 			trigger: trigger.name,
 			program: program.name,
 			keep,
+			allowed: this.grants.map(grantText),
 			running: turns.kind === 'running',
 			waiting: turns.kind === 'running' ? turns.waiting.length : 0,
 			runs: this.runs,
@@ -283,6 +288,7 @@ class Attached {
 			reaches: (cap) => agent.reaches(cap),
 			ruleFor: (subjectName, action) => agent.ruleFor(subjectName, action),
 			holds,
+			grants: this.grants,
 			// No "always": the answer would cover every run from then on.
 			rules: undefined,
 			escalate: this.patience.ask,

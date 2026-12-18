@@ -1,6 +1,6 @@
 import type { Effect } from '../capability/define.ts';
 import type { CatalogueEntry } from '../capability/catalogue.ts';
-import { parseCapabilityRef } from '../capability/target.ts';
+import { isDeclassifierRef, parseCapabilityRef } from '../capability/target.ts';
 import type { Principal } from './principal.ts';
 import { strictest, type Action, type Rule } from './rule.ts';
 import type { Labels } from './labels.ts';
@@ -16,12 +16,17 @@ export type Subject = { name: string; sensitive: boolean; effect: Effect; approv
 
 /** The subject "<group>/<name>[#<projection>]" names, or undefined if the catalogue has none. */
 export function subjectOf(caps: ReadonlyMap<string, CatalogueEntry>, name: string): Subject | undefined {
-	const { cap: capName, projection } = parseCapabilityRef(name);
-	const cap = caps.get(capName);
+	const ref = parseCapabilityRef(name);
+	const { projection } = ref;
+	const cap = caps.get(ref.cap);
 	if (!cap) {
 		return undefined;
 	}
 	const { effect, approval } = cap.capability;
+	if (isDeclassifierRef(ref)) {
+		// Only the user's yes gives a label this name.
+		return { name, sensitive: false, effect, approval };
+	}
 	const sensitive = projection === undefined ? cap.capability.sensitive : cap.projections[projection]?.sensitive;
 	if (sensitive === undefined) {
 		return undefined;
@@ -35,7 +40,7 @@ function isGated(subject: Subject): boolean {
 }
 
 /** Whether it asks before every run, whatever the rules say. */
-function hasFloor(subject: Subject): boolean {
+export function hasFloor(subject: Subject): boolean {
 	return subject.effect === 'destructive' || subject.approval === 'always';
 }
 

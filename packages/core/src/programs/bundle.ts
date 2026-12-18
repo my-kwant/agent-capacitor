@@ -78,7 +78,7 @@ export async function bundleProgram(home: string, name: string, caps: ReadonlyMa
 	const options: esbuild.BuildOptions = {
 		stdin: {
 			// These exports are what the host gets back from evaluating the bundle.
-			contents: `export { start, schemasOf } from 'a-jit'; import { installTimers } from 'a-jit'; installTimers(); import * as program from ${JSON.stringify(entry)}; export { program };`,
+			contents: `export { start, schemasOf, outputJsonSchemaOf } from 'a-jit'; import { installTimers } from 'a-jit'; installTimers(); import * as program from ${JSON.stringify(entry)}; export { program };`,
 			resolveDir: HERE,
 			loader: 'ts',
 		},
@@ -89,6 +89,8 @@ export async function bundleProgram(home: string, name: string, caps: ReadonlyMa
 		mainFields: ['module', 'main'],
 		target: 'es2020',
 		nodePaths: [MODULES],
+		// Otherwise esbuild takes settings from whatever tsconfig.json is above the home. With none, an import used only for types is dropped.
+		tsconfigRaw: {},
 		plugins: [plugin],
 		logLevel: 'silent',
 	};

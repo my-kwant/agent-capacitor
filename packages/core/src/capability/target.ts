@@ -17,6 +17,18 @@ export function capabilityRefText({ cap, projection }: CapabilityRef): string {
 	return projection === undefined ? cap : `${cap}#${projection}`;
 }
 
+/**
+ * What an agent's own program makes of a capability, once the user let it be read:
+ * "<group>/<name>#~<program>". No developer's projection can start with "~".
+ */
+export function declassifierRefText(cap: string, program: string): string {
+	return capabilityRefText({ cap, projection: `~${program}` });
+}
+
+export function isDeclassifierRef({ projection }: CapabilityRef): boolean {
+	return projection?.startsWith('~') === true;
+}
+
 /** Undefined for a word that doesn't start with "caps/". */
 export function withoutCapsPrefix(word: string | undefined): string | undefined {
 	if (!word?.startsWith(CAPS_PREFIX)) {

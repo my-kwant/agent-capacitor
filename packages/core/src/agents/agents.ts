@@ -1,5 +1,6 @@
 import { CapabilityRules } from './capability-rules.ts';
 import { Conversation } from './conversation.ts';
+import { Declassifications } from './declassifications.ts';
 import { DEFAULT_POLICY, decide, judgedWithin, subjectOf, type Policy } from '../policy/decide.ts';
 import type { Principal } from '../policy/principal.ts';
 import { strictest, type Action, type Rule } from '../policy/rule.ts';
@@ -27,6 +28,7 @@ class Agent implements Principal {
 	readonly conversation: Conversation;
 	/** For single capabilities. They come before its policy. */
 	readonly rules: CapabilityRules;
+	readonly declassifications: Declassifications;
 	readonly programs: Programs;
 
 	constructor(
@@ -35,6 +37,7 @@ class Agent implements Principal {
 	) {
 		this.conversation = new Conversation(shared.store, this);
 		this.rules = new CapabilityRules(shared.store.overrides, record.name);
+		this.declassifications = new Declassifications(shared.store.declassifications, record.name);
 		this.programs = new Programs(shared.dirs, shared.store, shared.caps, this, this.conversation);
 	}
 

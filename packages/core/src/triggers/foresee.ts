@@ -1,6 +1,7 @@
 import { parseCapabilityRef } from '../capability/target.ts';
 import type { CatalogueEntry } from '../capability/catalogue.ts';
-import { ruleToChange, ruleToSend, subjectOf } from '../policy/decide.ts';
+import { ruleToChange, ruleToSend, subjectOf, type Subject } from '../policy/decide.ts';
+import { grantFor, type Grant, type GrantedAction } from '../policy/grants.ts';
 import { Labels } from '../policy/labels.ts';
 import type { Principal } from '../policy/principal.ts';
 import type { Kept } from '../programs/programs.ts';
@@ -8,8 +9,14 @@ import type { Kept } from '../programs/programs.ts';
 // Which calls of an attachment will need approval, as far as can be told before
 // it runs: from what its programs import, and the rules as they are now.
 
-/** When a call to one capability will ask. `after`: the capabilities whose output, once read, makes it ask. */
-export type Foreseen = { cap: string; when: { kind: 'always' } | { kind: 'after-reading'; after: string[] } };
+/** When a call to one capability will ask. */
+export type Foreseen = {
+	cap: string;
+	/** `after`: the capabilities whose output, once read, makes it ask. */
+	when: { kind: 'always' } | { kind: 'after-reading'; after: string[] };
+	/** What would have to be allowed for it never to ask. Empty: it can't be allowed ahead. */
+	grants: Grant[];
+};
 
 type Caps = ReadonlyMap<string, CatalogueEntry>;
 
@@ -52,8 +59,9 @@ function foreseeCall(who: Principal, caps: Caps, capName: string, holds: Labels,
 	}
 	const sends = (labels: Labels) => ruleToSend(who, cap, labels) === 'ask';
 	const changes = (labels: Labels) => ruleToChange(who, subject, labels).rule === 'ask';
+	const grants = grantsNeeded(subject, holds.plus(mayRead), { sends, changes });
 	if (sends(holds) || changes(holds)) {
-		return { cap: capName, when: { kind: 'always' } };
+		return { cap: capName, when: { kind: 'always' }, grants };
 	}
 
 	const after = new Set<string>();
@@ -63,7 +71,22 @@ function foreseeCall(who: Principal, caps: Caps, capName: string, holds: Labels,
 			after.add(capNameOf(source));
 		}
 	}
-	return after.size > 0 ? { cap: capName, when: { kind: 'after-reading', after: [...after] } } : undefined;
+	return after.size > 0 ? { cap: capName, when: { kind: 'after-reading', after: [...after] }, grants } : undefined;
+}
+
+type Asks = Record<'sends' | 'changes', (labels: Labels) => boolean>;
+
+/** `couldHold`: the most it could hold. All of them or none, since one left out would still ask. */
+function grantsNeeded(subject: Subject, couldHold: Labels, { sends, changes }: Asks): Grant[] {
+	const actions: GrantedAction[] = [];
+	if (sends(couldHold)) {
+		actions.push('send');
+	}
+	if (changes(couldHold)) {
+		actions.push('change');
+	}
+	const grants = actions.map((action) => grantFor(subject, action, couldHold));
+	return grants.every((grant) => grant !== undefined) ? grants : [];
 }
 
 /** Everything its imports could give it. Which projections it uses isn't known, so each counts. */

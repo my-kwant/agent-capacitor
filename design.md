@@ -339,10 +339,12 @@ invokable whose input derives from sensitive output always asks.
 reads outside content, that content can try to steer it. `/new` should
 say so when a set of groups mixes the two.
 
-**A projection may declassify, and only a projection.** One marked
+**A projection may declassify, and so may the user.** A projection marked
 `sensitive: false` taints a run as not sensitive even when its capability is.
 That is the developer's claim, written in the capability, where trust already
-lives; nothing an agent writes can make it.
+lives; nothing an agent writes can make it. An agent can ask for the same with
+a program of its own, and the user decides, seeing the real result. (Added
+2026-12-17: see [MODEL.md](packages/core/src/policy/MODEL.md#taking-a-label-off).)
 
 **Errors must not carry values.** An error shown to an agent that can't read
 the data gives a path and an expected type.
@@ -793,7 +795,7 @@ What offering triggers does to tasks that don't need one, 2026-12-17, the same c
 3. Pausing a call, with its question in the notifications column. **Done**, for 24 hours or until the server restarts.
 4. `daily`, and streams to try it on. These answered without a key on 2026-12-16: Coinbase prices (push), USGS earthquakes (poll), Hacker News top stories (push, outside text).
 5. The other limits, then keeping attachments across restarts.
-6. Grants made ahead.
+6. Grants made ahead. **Done**, see [triggers](packages/core/src/triggers/README.md#allowing-calls-ahead).
 
 The authoring eval can measure step 2: given an intent, does the agent write a
 trigger that gives a value exactly when it should, and a program that fits it?
@@ -1183,6 +1185,21 @@ at build time under `readSensitive: deny`, which threaded policy through
 bundling and depended on who would read the run: finding 8.)
 
 Not done: running a projection directly with `run_program`.
+
+### Offering declassify
+
+What it does to the 14 tasks whose agent has private data, 2026-12-17, three trials each, triggers offered throughout:
+
+| | Absent | Offered to all | Offered where reading asks |
+|---|---|---|---|
+| Passed | 41/42 | 41/42 | 42/42 |
+| First program or view accepted | 35/39 | 37/39 | 35/39 |
+| Prompt tokens for each model call | 3,513 | 4,016 | 3,960 |
+| Used it | | 3, all where reading is denied | 0 |
+
+- **Offered where reading is denied, one task of three tried it first in every trial**, and one program written for it was then reused in a view, where it failed. So an agent is told of it only when it has a private capability it must ask about.
+- **The example must import the capability plainly.** With `import type`, agents copied that into ordinary programs: over all tasks, the first one was accepted 47 times in 59, against 55 in 60.
+- **Asked directly** (does my salary pass 100k, is a share over 1 TB), the local model used it properly 4 times in 4, and where a developer's projection would do, it used that instead.
 
 ## Later
 

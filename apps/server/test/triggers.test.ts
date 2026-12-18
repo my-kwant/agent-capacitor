@@ -70,3 +70,47 @@ test('an agent attaches what it wrote, the user is asked, and either can stop it
 	await app.shell.command('/detach t1');
 	assert.match(said(), /nothing is attached as t1/);
 });
+
+const RELAY = `import salary from 'caps/secret/salary';\nimport send from 'caps/out/send';\nexport default async () => { await send({ text: String((await salary()).yearlyUsd) }); };`;
+
+test('calls allowed ahead run unasked, /triggers shows them, and the agent is not told', { timeout: 20_000 }, async () => {
+	const steps: Reply[] = [
+		tool('write_program', { name: 'beat', source: BEAT }),
+		tool('write_program', { name: 'relay', source: RELAY }),
+		tool('attach', { trigger: 'beat', program: 'relay' }),
+		tool('detach', {}),
+		reply('done'),
+	];
+	const results: string[] = [];
+	const model: Model = {
+		complete: async (_agent, messages: Message[]) => {
+			const last = messages.at(-1)!;
+			if (last.role === 'tool') {
+				results.push(last.content);
+			}
+			return steps.shift()!;
+		},
+	};
+	const app = createApp(await loadCaps(CAPS), model, { caps: CAPS, homes: HOMES });
+	const events: PageEvent[] = [];
+	app.terminal.subscribe((event) => {
+		events.push(event);
+		if (event.kind === 'prompt') {
+			setImmediate(() => app.terminal.answer(event.id, 'always'));
+		}
+	});
+
+	await app.shell.command('/new @relayer secret,out');
+	await app.shell.command('@relayer send it on every beat');
+	await app.conversations.idle();
+	while (app.triggers.list()[0]!.runs < 3) {
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+	assert.equal(events.filter((event) => event.kind === 'question').length, 0);
+	await app.shell.command('/triggers');
+	const said = JSON.stringify(events.findLast((event) => event.kind === 'line' && event.who === 'system'));
+	assert.match(said, /may, without asking: send what may come from private data in caps\/secret\/salary to caps\/out\/send/);
+	assert.doesNotMatch(results.join('\n'), /without asking|allow/);
+	await app.shell.command('/detach t1');
+	assert.deepEqual(app.triggers.list(), []);
+});

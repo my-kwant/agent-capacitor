@@ -10,6 +10,8 @@ these functions, then acts on the answer.
 | `decide.ts` | Every decision, as pure functions |
 | `rule.ts` | The words: a rule, an action, and the strictest of several rules |
 | `labels.ts` | `Labels`: the sources something is derived from, what each is labelled, and how two combine |
+| `grants.ts` | `Grant`: what the user allowed ahead, and which calls it covers |
+| `declassify.ts` | `Declassification`: what an agent's own program may make readable, and how its label comes off |
 | `principal.ts` | `Principal`: whose reach and rules apply, an agent's or the user's |
 
 ## The three rules
@@ -30,6 +32,8 @@ has a rule of its own, `read`.
 - **Labels** (in code, `Labels`): every source something is derived from, with the labels of each. They never change. A conversation, a run and a saved program each hold their own, and a move passes a copy. Elsewhere this is called taint.
 - **Subject**: a capability, or one projection of it, as far as policy cares.
 - **Rule**: `allow`, `ask` or `deny`. Where several apply, the strictest wins.
+- **Grant**: an answer given ahead, for calls made with nobody there. It names one capability, one action and the sources it covers.
+- **Declassification**: your yes to what an agent's own program makes of one private source. The result's source is `<group>/<name>#~<program>`.
 - **Action**: `read` a run's output, start a `change`, or `send` (call outside while holding private data).
 
 ## Where labels travel
@@ -59,15 +63,19 @@ flowchart TD
     sends -- no --> changes{"Does it change something,<br/>or always need approval?"}
     sends -- yes --> sendRule{Rule for send}
     sendRule -- deny --> refuse
-    sendRule -- ask --> askSend[/Ask the user/]
+    sendRule -- ask --> sendGrant{Granted ahead?}
+    sendGrant -- yes --> changes
+    sendGrant -- no --> askSend[/Ask the user/]
     askSend -- no --> refuse
     askSend -- once --> changes
     changes -- no --> run([It runs, and the run holds its labels])
     changes -- yes --> changeRule{Rule for change}
     changeRule -- deny --> refuse
-    changeRule -- ask --> askChange[/Ask the user/]
+    changeRule -- ask --> changeGrant{"Granted ahead, and not<br/>destructive or always approved?"}
+    changeGrant -- yes --> run
+    changeGrant -- no --> askChange[/Ask the user/]
     changeRule -- allow --> floor{"Is it destructive, always approved,<br/>or after outside text?"}
-    floor -- yes --> askChange
+    floor -- yes --> changeGrant
     floor -- no --> run
     askChange -- no --> refuse
     askChange -- yes --> run
@@ -87,6 +95,27 @@ flowchart TD
     ask -- yes --> given
 ```
 
+## Taking "private" off
+
+Two things can: a projection its developer marked not sensitive, and you, for what an
+agent's own program made of one source. Nothing an agent writes does it alone.
+
+```mermaid
+flowchart TD
+    asked([An agent asks with its own program]) --> ready{"Private source, program that calls<br/>nothing, declares its output, and wasn't<br/>written from private data?"}
+    ready -- no --> refused([Refused, and told why])
+    ready -- yes --> denied{Is reading it denied?}
+    denied -- yes --> refused
+    denied -- no --> runs{"It ran, and the result<br/>matches what it declared?"}
+    runs -- no --> withheld([Withheld: only the user sees why])
+    runs -- yes --> always{"Allowed before: this version<br/>and this input?"}
+    always -- no --> ask[/Ask the user/]
+    ask -- no --> withheld
+    ask -- yes --> cleared([No longer private.<br/>Outside text stays outside text])
+    always -- yes --> cleared
+    cleared --> read([Then the agent's read rule, as for any output])
+```
+
 ## The rules in code
 
 | Action | When it applies | Rule | Function |
@@ -103,6 +132,10 @@ For one capability and one action, `decide` looks in this order:
 
 "Always" is offered only where it can be kept and would be followed.
 
+Where the rule comes out as `ask`, `isGranted` says whether the user answered ahead. Only an
+attached program has grants, see [triggers](../triggers/README.md#allowing-calls-ahead). A
+grant never changes a rule, so it can't turn a `deny` into anything else.
+
 ## Order of a call
 
 1. The gate checks that the run reaches the capability, which is what its principal reaches.
@@ -112,6 +145,7 @@ For one capability and one action, `decide` looks in this order:
 
 ## Known gaps
 
+- **An allowed declassifier is a narrow channel.** "Always" lets later results through without asking, though you see each on your screen, and the agent also learns whether there was one. The schema says how much each can carry, and the question warns where it can be free text.
 - **Capabilities that store data.** a-jit can't see inside one, so private data saved to a local capability comes back with only the labels its developer gave it. A view already open can read it there and send it out without asking. Mark such a capability `sensitive`, and `untrusted` if it can hold outside text.
 
 Open issues across the project are in [ARCHITECTURE.md](../../../../ARCHITECTURE.md#open-issues).

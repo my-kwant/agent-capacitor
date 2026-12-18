@@ -1,4 +1,4 @@
-import { CAPS_PREFIX, NO_RECORD, PROGRAM_NAME, USER, collect, grantableGroups, parseCapabilityRef, targetLabel, withoutCapsPrefix, type Action, type Agent, type Agents, type Rule, type Gate, type Triggers } from '@ajit/core';
+import { CAPS_PREFIX, NO_RECORD, PROGRAM_NAME, USER, collect, declassifierRefText, grantableGroups, parseCapabilityRef, targetLabel, withoutCapsPrefix, type Action, type Agent, type Agents, type Rule, type Gate, type Triggers } from '@ajit/core';
 import { KIND } from '@ajit/agents';
 import type { Conversations } from './conversations.ts';
 import { RESERVED_NAMES, type Terminal } from './terminal.ts';
@@ -24,8 +24,9 @@ Commands start with "/":
                                   the agent's rule for reads, sensitive reads (read sensitive),
                                   changes, or sending private data off your network.
                                   With a capability or projection, the rule for that one alone
-  /reset @<agent> caps/<group>/<name>
-                                  remove the rules set for that capability
+  /reset @<agent> caps/<group>/<name>[#~<program>]
+                                  remove the rules set for that capability, or only what
+                                  the agent's own program may make of it for the agent
   /ls [caps | caps/<group> | @<agent>]
                                   capability groups, a group's capabilities, an agent's programs
   /cat caps/<group>/<name> | @<agent>/<program>
@@ -249,6 +250,9 @@ export class Shell {
 			agent.setPolicy({ send: rule as 'ask' | 'deny' });
 		}
 		agent.rules.clear(action);
+		if (action === 'read') {
+			agent.declassifications.clear();
+		}
 		return this.say(`@${agentName}: ${this.rulesText(agent)}${this.heldText(agent)}`);
 	}
 
@@ -264,6 +268,10 @@ export class Shell {
 			return this.say(`A projection is only read: set "${action}" on its capability.`);
 		}
 		agent.rules.set(subjectName, action, rule);
+		if (action === 'read' && rule !== 'allow') {
+			// Otherwise what its own programs make of it would still be read unasked.
+			agent.declassifications.forget(subjectName);
+		}
 		const now = agent.ruleFor(subjectName, action);
 		const floor = rule === 'allow' && now !== 'allow' ? ` It still asks: ${target} asks before every run.` : '';
 		return this.say(`@${agent.name}: ${rule} ${action} ${target}.${floor}`);
@@ -276,6 +284,7 @@ export class Shell {
 			return this.say('Usage: /reset @<agent> caps/<group>/<name>');
 		}
 		agent.rules.reset(subjectName);
+		agent.declassifications.forget(subjectName);
 		return this.say(`@${agentName}: ${CAPS_PREFIX}${subjectName} follows its own rules again.`);
 	}
 
@@ -284,7 +293,8 @@ export class Shell {
 		const { read, readSensitive, mutating, send } = agent.policy;
 		const own = [`${read} read`, `${readSensitive} read sensitive`, `${mutating} change`, `${send} send`];
 		const single = agent.rules.list().map(({ subject, action, rule }) => `${rule} ${action} ${CAPS_PREFIX}${subject}`);
-		return [...own, ...single].join(', ');
+		const throughPrograms = agent.declassifications.list().map(({ source, program }) => `allow read ${CAPS_PREFIX}${declassifierRefText(source, program)}`);
+		return [...own, ...single, ...new Set(throughPrograms)].join(', ');
 	}
 
 	/** What an agent's conversation has already read, which a tighter rule doesn't take back. */
@@ -396,7 +406,8 @@ export class Shell {
 			if (each.skipped > 0) {
 				counts.push(`${each.skipped} skipped`);
 			}
-			return `${each.id.padEnd(5)} ${each.agent.padEnd(12)} ${targetLabel(each.trigger)} → ${targetLabel(each.program)}  (${counts.join(', ')})`;
+			const row = `${each.id.padEnd(5)} ${each.agent.padEnd(12)} ${targetLabel(each.trigger)} → ${targetLabel(each.program)}  (${counts.join(', ')})`;
+			return [row, ...each.allowed.map((allowed) => `      may, without asking: ${allowed}`)].join('\n');
 		});
 		return this.say(rows.join('\n') || 'Nothing is attached.');
 	}

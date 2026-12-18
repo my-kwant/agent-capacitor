@@ -28,6 +28,7 @@ function actingFor(settle: Invoker['escalate'], holds = Labels.none): Invoker {
 		ruleFor: (subjectName, action) => agent.ruleFor(subjectName, action),
 		rules: undefined,
 		holds,
+		grants: [],
 		escalate: settle,
 	};
 }

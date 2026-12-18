@@ -1,4 +1,5 @@
 import type { Policy } from '../policy/decide.ts';
+import type { Declassification } from '../policy/declassify.ts';
 import type { Action, Rule } from '../policy/rule.ts';
 import type { Labels } from '../policy/labels.ts';
 import type { ProgramRecord } from '../programs/programs.ts';
@@ -22,11 +23,13 @@ export type AgentRecord = { name: string; groups: string[]; policy: Policy };
 /** Subject name → action → rule. */
 export type SubjectRules = Record<string, Partial<Record<Action, Rule>>>;
 
-/** Keyed by agent name, except the last two: "<agent>/<program>". */
+/** Keyed by agent name, except `programs` and `authored`: "<agent>/<program>". */
 export interface Store {
 	agents: Table<AgentRecord>;
 	/** Each agent's rules for single capabilities. */
 	overrides: Table<SubjectRules>;
+	/** What each agent's own programs may make readable to it. */
+	declassifications: Table<Declassification[]>;
 	/** What each agent's conversation holds. */
 	contexts: Table<Labels>;
 	/** Each agent's messages with its model. */
@@ -42,6 +45,7 @@ export function memoryStore(): Store {
 	return {
 		agents: new Map(),
 		overrides: new Map(),
+		declassifications: new Map(),
 		contexts: new Map(),
 		conversations: new Map(),
 		programs: new Map(),

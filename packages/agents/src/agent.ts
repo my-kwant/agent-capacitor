@@ -1,6 +1,6 @@
-import { PROGRAM_NAME, Run, askTheUser, deliver, targetLabel, type Observable, type Agent, type Choice, type Gate, type Invoker, type Signal, type Triggers } from '@ajit/core';
+import { PROGRAM_NAME, Run, askTheUser, declassify, deliver, targetLabel, type Observable, type Agent, type Choice, type Gate, type Invoker, type Signal, type Triggers } from '@ajit/core';
 import { stamped, systemClock, type Clock } from './clock.ts';
-import { systemPrompt } from './prompt.ts';
+import { systemPrompt, type Extra } from './prompt.ts';
 import { DEFAULT_VIEWS, compileView, viewImports, type ViewSetup } from './views.ts';
 
 // One agent's turn: a model, its tools, and a prompt that says what it can
@@ -105,6 +105,22 @@ export const TOOLS: ToolSpec[] = [
 	},
 ];
 
+/** Offered where the app says so. */
+export const DECLASSIFY_TOOL: ToolSpec = {
+	name: 'declassify',
+	description:
+		'Ask the user to let you read what one of your programs makes of a private capability\'s output. The program gets the value as its input, calls nothing, and exports its "output" schema. Returns its result, or "withheld".',
+	parameters: {
+		type: 'object',
+		properties: {
+			source: { type: 'string', description: 'The private capability, such as "caps/nas/disks". It must give one value.' },
+			input: { description: "The capability's input. Omit if it has none." },
+			program: { type: 'string', description: 'The program that reduces it.' },
+		},
+		required: ['source', 'program'],
+	},
+};
+
 /** Offered where programs can be attached. */
 export const TRIGGER_TOOLS: ToolSpec[] = [
 	{
@@ -144,7 +160,14 @@ export type ConverseSettings = {
 	views?: ViewSetup;
 	/** Where the agent's programs are attached. Left out, it isn't told that they can be. */
 	triggers?: Triggers;
+	/** Whether it may ask to read what its own program makes of private data, where it has any it must ask about. Absent unless set. */
+	declassify?: 'offered' | 'absent';
 };
+
+/** Offered where it can't help, the tool is tried first and wastes the turn. */
+function hasSomethingToReduce(agent: Agent): boolean {
+	return agent.capabilities().some((cap) => cap.capability.sensitive && cap.gives === 'one' && agent.ruleFor(cap.name, 'read') === 'ask');
+}
 
 /** Runs one user message through the agent until it answers in text, and keeps the conversation it grew. */
 export async function converse(
@@ -153,11 +176,21 @@ export async function converse(
 	model: Model,
 	agent: Agent,
 	text: string,
-	{ clock = systemClock, views = DEFAULT_VIEWS, triggers }: ConverseSettings = {},
+	{ clock = systemClock, views = DEFAULT_VIEWS, triggers, declassify: declassifying = 'absent' }: ConverseSettings = {},
 ) {
+	const extras: Extra[] = [];
+	const tools = [...TOOLS];
+	if (declassifying === 'offered' && hasSomethingToReduce(agent)) {
+		extras.push('declassify');
+		tools.push(DECLASSIFY_TOOL);
+	}
+	if (triggers) {
+		extras.push('triggers');
+		tools.push(...TRIGGER_TOOLS);
+	}
+	const offers: Offers = { views, extras, triggers };
 	const history = [...(agent.conversation.messages as Message[])];
-	history[0] = { role: 'system', content: await systemPrompt(agent, 'full', views, triggers ? 'offered' : 'absent') };
-	const tools = triggers ? [...TOOLS, ...TRIGGER_TOOLS] : TOOLS;
+	history[0] = { role: 'system', content: await systemPrompt(agent, 'full', views, extras) };
 	history.push({ role: 'user', content: stamped(text, clock) });
 	surface.busy(agent.name, true);
 	try {
@@ -180,7 +213,7 @@ export async function converse(
 			}
 
 			// Calls in one reply run together, like independent tool calls anywhere.
-			const results = await Promise.all(toolCalls.map((call) => runTool(gate, surface, agent, call, views, triggers)));
+			const results = await Promise.all(toolCalls.map((call) => runTool(gate, surface, agent, call, offers)));
 			toolCalls.forEach((call, index) => {
 				history.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(results[index]) });
 			});
@@ -196,7 +229,10 @@ export async function converse(
 
 type Note = (text: string, detail?: string) => void;
 
-async function runTool(gate: Gate, surface: Surface, agent: Agent, call: ToolCall, views: ViewSetup, triggers: Triggers | undefined): Promise<unknown> {
+/** What this conversation's tools work with, beyond the gate. */
+type Offers = { views: ViewSetup; extras: readonly Extra[]; triggers: Triggers | undefined };
+
+async function runTool(gate: Gate, surface: Surface, agent: Agent, call: ToolCall, { views, extras, triggers }: Offers): Promise<unknown> {
 	let args: Record<string, any> = {};
 	try {
 		if (call.arguments.trim()) {
@@ -214,9 +250,11 @@ async function runTool(gate: Gate, surface: Surface, agent: Agent, call: ToolCal
 			case 'write_program':
 				return await writeProgram(agent, args, note);
 			case 'run_program':
-				return await runProgram(gate, agent, args, note);
+				return await runProgram(gate, agent, args, note, extras);
 			case 'show_view':
 				return await showView(gate, surface, agent, args, note, views);
+			case 'declassify':
+				return extras.includes('declassify') ? await declassifyOutput(gate, agent, args, note) : { error: 'Unknown tool "declassify".' };
 			case 'ask':
 				return await askUser(surface, agent, args);
 			case 'attach':
@@ -248,12 +286,28 @@ async function writeProgram(agent: Agent, args: Record<string, any>, note: Note)
 	return result;
 }
 
-async function runProgram(gate: Gate, agent: Agent, args: Record<string, any>, note: Note) {
+async function runProgram(gate: Gate, agent: Agent, args: Record<string, any>, note: Note, extras: readonly Extra[]) {
 	const name = String(args.name ?? '');
 	if (!TARGET.test(name)) {
 		return { error: 'Invalid name: give a program name or "caps/<group>/<name>".' };
 	}
-	return await runTarget(gate, agent, name, args.input, note);
+	return await runTarget(gate, agent, name, args.input, note, extras);
+}
+
+async function declassifyOutput(gate: Gate, agent: Agent, args: Record<string, any>, note: Note) {
+	const source = String(args.source ?? '');
+	const program = String(args.program ?? '');
+	note(`reducing ${source} with ${targetLabel(program)}`);
+	const result = await declassify(gate, agent, { source, program, input: args.input, limit: LIMIT });
+	switch (result.kind) {
+		case 'output':
+			return { output: result.output };
+		case 'refused':
+			note(`${targetLabel(program)} was not used`, result.reason);
+			return { error: result.reason };
+		case 'withheld':
+			return { withheld: true, reason: 'You did not get the result. The user saw what happened.' };
+	}
 }
 
 async function showView(gate: Gate, surface: Surface, agent: Agent, args: Record<string, any>, note: Note, views: ViewSetup) {
@@ -303,6 +357,7 @@ function viewInvoker(agent: Agent, title: string): Invoker {
 		reaches: (cap) => agent.reaches(cap),
 		ruleFor: (subjectName, action) => agent.ruleFor(subjectName, action),
 		holds: agent.conversation.holds,
+		grants: [],
 		// No "always": a script in the view could press the button from then on.
 		rules: undefined,
 		escalate: askTheUser,
@@ -372,7 +427,7 @@ const LIMIT = { one: 60_000, many: 4_000 };
  * conversation received as a tool result. What it may receive is the
  * agent sink's decision (`deliver`); this only chooses the words.
  */
-async function runTarget(gate: Gate, agent: Agent, name: string, input: unknown, note: Note) {
+async function runTarget(gate: Gate, agent: Agent, name: string, input: unknown, note: Note, extras: readonly Extra[]) {
 	note(`running ${targetLabel(name)}`);
 	const delivery = await deliver(gate, agent, { name, input, maxValues: 10, limit: LIMIT });
 	switch (delivery.kind) {
@@ -383,7 +438,7 @@ async function runTarget(gate: Gate, agent: Agent, name: string, input: unknown,
 		case 'done':
 			return { done: true };
 		case 'withheld':
-			return withheldResult(delivery.schema, delivery.instead);
+			return withheldResult(delivery.schema, delivery.instead, extras);
 		case 'output':
 			if (delivery.cutShortAfterMs !== undefined) {
 				return { output: delivery.output, timedOut: true, note: `Stopped after ${delivery.cutShortAfterMs / 1000} s: these are the values so far.` };
@@ -398,12 +453,12 @@ async function runTarget(gate: Gate, agent: Agent, name: string, input: unknown,
  * so two withheld runs look the same. `instead`: projections of what it
  * imports that the agent may read.
  */
-function withheldResult(schema: string | undefined, instead: string[]) {
+function withheldResult(schema: string | undefined, instead: string[], extras: readonly Extra[]) {
 	const result: Record<string, unknown> = {
 		withheld: true,
 		reason: 'It read data you may not read. The user saw how it ended: its output, or its error.',
 		schema: schema || 'None to show: its output is whatever your code returns.',
-		next: 'You cannot read this. To combine or reshape it anyway, write a program; to present it, use show_view.',
+		next: `You cannot read this. To combine or reshape it anyway, write a program; to present it, use show_view.${extras.includes('declassify') ? ' If your answer needs part of it, reduce it to that with declassify.' : ''}`,
 	};
 	if (instead.length > 0) {
 		result.instead = `You may read these projections of what it imports: ${instead.join(' ')}`;
