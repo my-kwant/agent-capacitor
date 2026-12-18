@@ -2,7 +2,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import OpenAI from 'openai';
-import { systemPrompt, TOOLS, type Listing } from '@ajit/agents';
+import { systemPrompt, TOOLS } from '@ajit/agents';
+import type { Listing } from '@ajit/runtime';
 import { isBuiltIn, loadCaps, type CatalogueEntry } from '@ajit/core';
 import { Agents } from '@ajit/core';
 

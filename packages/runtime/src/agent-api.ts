@@ -1,4 +1,5 @@
 import { PROGRAM_NAME, Run, askTheUser, declassify, deliver, targetLabel, type Agent, type AttachRequest, type AttachResult, type AttachedInfo, type CheckResult, type Declassified, type DeclassifyRequest, type Delivery, type Gate, type Invoker, type Observable, type Signal, type Triggers } from '@ajit/core';
+import { listCapabilities, type CapabilityListing } from './listing.ts';
 import { DEFAULT_VIEWS, compileView, viewImports, type ViewSetup } from './view-compile.ts';
 
 // What an agent may ask of a-jit, whatever asks it: a model's loop here, or a
@@ -31,6 +32,8 @@ export type Detached =
 	| { kind: 'unknown'; id: string; attached: Attached[] };
 
 export interface AgentApi {
+	/** Every capability the agent reaches, with how to call it and what the user's rules stop it doing. */
+	capabilities(): CapabilityListing[];
 	/** Runs a capability or one of the agent's programs, and gives back as much as its read rule allows. */
 	run(target: string, input?: unknown): Promise<Delivery | Refused>;
 	/** Saves a program in the agent's home and typechecks it. */
@@ -130,6 +133,10 @@ class Operations implements AgentOperations {
 			extras.push('triggers');
 		}
 		return extras;
+	}
+
+	capabilities(): CapabilityListing[] {
+		return listCapabilities(this.agent);
 	}
 
 	run(target: string, input?: unknown): Promise<Delivery | Refused> {

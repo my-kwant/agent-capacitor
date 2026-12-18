@@ -1,5 +1,5 @@
 import { CAPS_PREFIX, NO_RECORD, PROGRAM_NAME, USER, collect, declassifierRefText, grantableGroups, parseCapabilityRef, targetLabel, withoutCapsPrefix, type Action, type Agent, type Agents, type Rule, type Gate, type Triggers } from '@ajit/core';
-import { KIND } from '@ajit/agents';
+import { KIND } from '@ajit/runtime';
 import type { Conversations } from './conversations.ts';
 import { RESERVED_NAMES, type Terminal } from './terminal.ts';
 

@@ -1811,7 +1811,7 @@ A separate discussion note of the same day was read against this one.
 
 ### Order
 
-1. One runtime object with `AgentApi`, `RootApi` and a record for each run. The scenarios pass unchanged. **`AgentApi` done 2026-12-18**, see [runtime](packages/runtime/README.md); `RootApi` and the records are not. Step 2 needs neither, only an operation that lists capabilities.
+1. One runtime object with `AgentApi`, `RootApi` and a record for each run. The scenarios pass unchanged. **`AgentApi` done 2026-12-18**, see [runtime](packages/runtime/README.md); `RootApi` and the records are not. Step 2 needs neither. The operation it did need, `capabilities()`, is there.
 2. The MCP binding and `Containment`, tried with Claude Desktop over what step 1 gives. The authoring tasks are run through it.
 3. Revisions, saved views, tasks, questions and the journal are kept. The test of disconnecting the model passes across a restart.
 4. It runs as a daemon: sandboxes in workers, a clean shutdown, and separate credentials for you and for agents.

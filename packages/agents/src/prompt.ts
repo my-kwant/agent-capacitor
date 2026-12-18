@@ -1,20 +1,12 @@
-import { capabilityRefText, isBuiltIn, type Action, type Agent, type CatalogueEntry, type Rule } from '@ajit/core';
-import { DEFAULT_VIEWS, viewModules, type Extra, type ViewSetup } from '@ajit/runtime';
+import { isBuiltIn, type Agent } from '@ajit/core';
+import { DEFAULT_VIEWS, describeCapability, listCapabilities, viewModules, type Extra, type Listing, type ViewSetup } from '@ajit/runtime';
 
 // What an agent is told: how to answer, how to write programs and views, and
 // every capability it can reach.
 
-/**
- * How capabilities are listed: `full` gives each one's usage and zod source;
- * `slim` gives only its description and how to run it directly.
- */
-export type Listing = 'full' | 'slim';
-
 export async function systemPrompt(agent: Agent, listingStyle: Listing = 'full', views: ViewSetup = DEFAULT_VIEWS, extras: readonly Extra[] = []): Promise<string> {
-	const caps = agent.capabilities();
-	const ruleOf: RuleOf = (subjectName, action) => agent.ruleFor(subjectName, action);
-	const entries = caps.map((cap) => describeCapability(cap, listingStyle, ruleOf));
-	if (caps.every(isBuiltIn)) {
+	const entries = listCapabilities(agent).map((cap) => describeCapability(cap, listingStyle));
+	if (agent.capabilities().every(isBuiltIn)) {
 		entries.unshift('(no groups yet: ask root to add some)');
 	}
 	const listing = entries.join('\n\n');
@@ -24,141 +16,6 @@ export async function systemPrompt(agent: Agent, listingStyle: Listing = 'full',
 ${listing}
 
 Keep replies short.`;
-}
-
-/** What the prompt and the shell call each kind of capability, after the wrapper it was made with. */
-export const KIND = { one: 'request', many: 'stream', none: 'action' } as const;
-
-/** What the agent may do with a capability or projection: the agent's own answer, so the prompt never disagrees with it. */
-type RuleOf = (subjectName: string, action: Action) => Rule;
-
-function describeCapability(cap: CatalogueEntry, listingStyle: Listing, ruleOf: RuleOf): string {
-	const { effect, sensitive, external, untrusted, description } = cap.capability;
-	const flags: string[] = [KIND[cap.gives]];
-	if (effect !== 'none') {
-		flags.push(effect);
-	}
-	if (sensitive) {
-		flags.push('sensitive');
-	}
-	if (external) {
-		flags.push('external');
-	}
-	if (untrusted) {
-		flags.push('untrusted');
-	}
-	const flagText = flags.join(', ');
-	const capUsage = usage(cap);
-
-	const notes: string[] = [];
-	if (ruleOf(cap.name, 'change') === 'deny') {
-		notes.push('You may not run it: the user denies it to you.');
-	}
-	if (external && ruleOf(cap.name, 'send') === 'deny') {
-		notes.push('You may not call it once you have read private data: the user denies sending it there.');
-	}
-	if (ruleOf(cap.name, 'read') === 'deny') {
-		notes.push('You may not read it: show it with show_view, or read a projection below.');
-	}
-	const rawNote = notes.join(' ');
-	const projections = describeProjections(cap, listingStyle, ruleOf);
-
-	if (listingStyle === 'slim') {
-		const directRunLine = capUsage.split('\n')[1];
-		const slimNote = rawNote ? ` ${rawNote}` : '';
-		return `- caps/${cap.name} (${flagText}): ${description}.${slimNote} ${directRunLine}${projections}`;
-	}
-	const fullNote = rawNote ? `\n${rawNote}` : '';
-	const schemas = cap.schemaSource ? `\n\n${cap.schemaSource}` : '';
-	return `### caps/${cap.name} (${flagText})\n${description}${fullNote}\n\`\`\`ts\n${capUsage}${schemas}\n\`\`\`${projections}`;
-}
-
-/**
- * A capability's projections: other views of its output, run on the host.
- * Each is marked by whether this agent may read it, which is the point of
- * one that isn't sensitive when its capability is.
- */
-function describeProjections(cap: CatalogueEntry, listingStyle: Listing, ruleOf: RuleOf): string {
-	const entries = Object.entries(cap.projections);
-	if (entries.length === 0) {
-		return '';
-	}
-	const lines = entries.map(([projectionName, projection]) => {
-		const rule = ruleOf(capabilityRefText({ cap: cap.name, projection: projectionName }), 'read');
-		let readability = projection.sensitive ? 'sensitive' : 'readable';
-		if (rule === 'deny') {
-			readability = projection.sensitive ? 'sensitive, not readable by you' : 'not readable by you';
-		}
-		// Indented under its bullet, so a schema over several lines stays in the list.
-		const output = listingStyle === 'full' ? `\n    output: ${projection.output.replace(/\n/g, '\n    ')}` : '';
-		return `  - ${projectionName} (${readability}): ${projection.description}.${output}`;
-	});
-	const names = entries.map(([projectionName]) => projectionName).join(', ');
-	return `\nProjections, same input, imported by name (import { ${names} } from 'caps/${cap.name}'):\n${lines.join('\n')}`;
-}
-
-/** "nas/telemetry" → "nasTelemetry", so two groups' capabilities never share a name. A built-in goes by its own. */
-export function importName(cap: CatalogueEntry): string {
-	if (isBuiltIn(cap)) {
-		return cap.name.slice(cap.group.length + 1);
-	}
-	return cap.name.replace(/[/-](\w)/g, (_match, letter: string) => letter.toUpperCase());
-}
-
-type ObjectShape = Record<string, { isOptional?: () => boolean }>;
-
-/** The capability's required input fields, or undefined if it takes no input object. */
-function requiredFields(cap: CatalogueEntry): string[] | undefined {
-	const input = cap.capability.input as { shape?: ObjectShape } | undefined;
-	const shape = input?.shape;
-	if (!shape) {
-		return undefined;
-	}
-	const required: string[] = [];
-	for (const [field, fieldSchema] of Object.entries(shape)) {
-		const isOptional = fieldSchema.isOptional?.() ?? false;
-		if (!isOptional) {
-			required.push(field);
-		}
-	}
-	return required;
-}
-
-/** How to import and call a capability, ready to copy. */
-function usage(cap: CatalogueEntry): string {
-	const name = importName(cap);
-	const fields = requiredFields(cap);
-	const takesInput = fields !== undefined;
-	const required = fields ?? [];
-
-	let callExpression = `${name}()`;
-	let directInput = '';
-	if (required.length > 0) {
-		const programArgs = required.map((field) => `${field}: …`).join(', ');
-		callExpression = `${name}({ ${programArgs} })`;
-		const jsonArgs = required.map((field) => `"${field}": …`).join(', ');
-		directInput = `, "input": { ${jsonArgs} }`;
-	}
-
-	const inProgram = {
-		one: `const value = await ${callExpression};`,
-		many: `from(${callExpression}).pipe(…)`,
-		none: `await ${callExpression};`,
-	};
-	const remarks: string[] = [];
-	if (!takesInput) {
-		remarks.push('takes no input');
-	}
-	if (cap.gives === 'none') {
-		remarks.push('gives nothing back');
-	}
-	let useInProgram = inProgram[cap.gives];
-	if (remarks.length > 0) {
-		useInProgram += `  // ${remarks.join(', ')}`;
-	}
-
-	const directRun = `run_program { "name": "caps/${cap.name}"${directInput} }`;
-	return `// run directly:\n${directRun}\n// in a program:\nimport ${name} from 'caps/${cap.name}';\n${useInProgram}`;
 }
 
 const INSTRUCTIONS = (agentName: string, views: ViewSetup) => `You are "${agentName}", an agent in a-jit. The user is root and talks to you in a terminal-style page.

@@ -15,11 +15,13 @@ which says what comes next.
 | `runtime.ts` | `createRuntime`: the gate, the agents and the triggers, wired once, and the operations for each agent |
 | `agent-api.ts` | `AgentApi`: the operations, for one agent |
 | `tools.ts` | The operations as tools: their names, what they take, and how each result is worded |
+| `listing.ts` | What an agent is told of its capabilities: how to call each, and what your rules stop it doing |
 | `view-compile.ts` | Builds an agent's TSX into a sandboxed frame |
 
 ## Words
 
-- **Operation**: one thing an agent may ask: run, write a program, show a view, declassify, attach, detach.
+- **Operation**: one thing an agent may ask: list its capabilities, run, write a program, show a view, declassify, attach, detach.
+- **Listing**: one capability as an agent reads it: its kind and labels, its zod source, a usage line ready to copy, and notes on what you deny. Worked out from the agent's own rules each time it is asked for, so it never disagrees with what happens.
 - **Binding**: what carries operations to an agent. The loop in [`@ajit/agents`](../agents) is the only one so far; MCP is next.
 - **Refused**: an operation that wasn't tried, or went wrong before it gave anything. The agent is told why.
 - **Extra**: a tool offered only where it can be used: `declassify` where the agent has something private it must ask about, `attach` and `detach` where there are triggers.
@@ -56,7 +58,7 @@ A view's calls are made as its agent, holding what the agent held when it wrote 
 
 ## Known gaps
 
-- **There is no operation that lists capabilities.** The loop builds its prompt from the agent itself (`prompt.ts` in `@ajit/agents`). A harness will need the listing as an operation.
+- **A listing's usage names `run_program`.** It is written for the tools above. A binding that names its tools differently would have to reword it.
 - **`AgentOperations` hands out the `Agent`**, which the loop needs for its prompt and its messages. A binding for an outside harness must not pass it on.
 - **`viewInvoker` and the trigger's invoker are the same shape**, built twice (`triggers.ts` in core).
 - **What you may ask isn't here yet**: commands, answers and the event log are still the server's (`Shell`, `Terminal`).

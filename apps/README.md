@@ -19,6 +19,7 @@ The kernel is [`packages/core`](../packages/core) (`@ajit/core`), the runtime [`
 | `packages/core/src/` | The kernel, in five groups: `capability/`, `policy/`, `programs/`, `agents/` and `runs/`. Each has a README. Capabilities import `@ajit/core/define`. |
 | `packages/runtime/src/agent-api.ts` | What an agent may ask: run, write a program, show a view, declassify, attach, detach |
 | `packages/runtime/src/tools.ts` | Those as tools (`run_program`, `write_program`, `show_view`, …), and how each result is worded |
+| `packages/runtime/src/listing.ts` | What an agent is told of each capability |
 | `packages/runtime/src/view-compile.ts` | Compiles a view to a sandboxed iframe |
 | `packages/agents/src/agent.ts` | The model's loop, and its own tool, `ask`. Reaches the user through `Surface`. |
 | `packages/agents/src/prompt.ts` | What an agent is told |

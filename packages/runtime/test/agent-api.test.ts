@@ -34,6 +34,38 @@ describe('an agent\'s operations', () => {
 		assert.equal(runtime.agent('nobody'), undefined);
 	});
 
+	test('its capabilities are listed with how to call each, and what the user denies', () => {
+		const { runtime, operations } = runtimeWith(['secret']);
+		const shares = operations.capabilities().find((cap) => cap.name === 'secret/shares')!;
+		assert.equal(shares.kind, 'request');
+		assert.equal(shares.sensitive, true);
+		assert.match(shares.usage, /run_program \{ "name": "caps\/secret\/shares" \}/);
+		assert.match(shares.usage, /import secretShares from 'caps\/secret\/shares';/);
+		assert.deepEqual(shares.notes, []);
+		assert.deepEqual(shares.projections.map(({ name, sensitive, readable }) => ({ name, sensitive, readable })), [
+			{ name: 'total', sensitive: false, readable: true },
+			{ name: 'names', sensitive: true, readable: true },
+			{ name: 'broken', sensitive: false, readable: true },
+		]);
+
+		// Listed as it stands: a rule set since the last listing counts.
+		runtime.agents.get('tester')!.setPolicy({ readSensitive: 'deny' });
+		const denied = operations.capabilities().find((cap) => cap.name === 'secret/shares')!;
+		assert.deepEqual(denied.notes, ['You may not read it: show it with show_view, or read a projection below.']);
+		assert.deepEqual(denied.projections.map(({ name, readable }) => ({ name, readable })), [
+			{ name: 'total', readable: true },
+			{ name: 'names', readable: false },
+			{ name: 'broken', readable: true },
+		]);
+	});
+
+	test('an agent with no groups still lists what comes with a-jit', () => {
+		const { operations } = runtimeWith([]);
+		const listed = operations.capabilities();
+		assert.ok(listed.length > 0);
+		assert.ok(listed.every((cap) => cap.group === 'a-jit'));
+	});
+
 	test('a run that gives nothing, and finished, says so', async () => {
 		const { operations } = runtimeWith(['act']);
 		const delivery = await operations.run('caps/act/note', { text: 'one' });
