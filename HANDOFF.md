@@ -29,7 +29,7 @@ Needs a recent Node (developed on 26). The view tests need a Chrome; `AJIT_CHROM
 |---|---|
 | `b03578c` | Companion mode written into `design.md` |
 | `5d64cc8` | `packages/runtime`: what an agent may ask, taken out of the model's loop |
-| the one after | The layout and the rest of the types in `design.md`, and this file |
+| `c38567d` | The layout and the rest of the types in `design.md`, and this file |
 
 ## Starting in a new directory
 
