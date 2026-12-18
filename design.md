@@ -8,6 +8,10 @@ Items marked **proposed** were suggested in discussion and not yet confirmed.
 [Where this came from](#where-this-came-from) says what the earlier system was
 and why it was left, so the same ground isn't covered twice.
 
+The direction since 2026-12-18 is external models first, with the runtime as a
+daemon that a harness reaches over MCP: see
+[Companion mode](#companion-mode-direction-2026-12-18).
+
 ## Product
 
 The user composes their own capabilities, through agents, into live UI and
@@ -1396,6 +1400,276 @@ A reviewer that approves for you: a model with no context and no tools, given yo
 - **Whether a waiting question outlives its run.** The only way seen so far is to keep your yes as a one-time approval of that exact call, by capability and input hash, for the next run that makes it. That approves a call in another run than the one that asked. Left out for now.
 - **`/trust`**, and whether a changed file should keep its path's last labels or count as unknown.
 - **Whether `rules` is edited by hand or only through commands.** By hand fits a real tree; commands can't write a line that doesn't parse.
+
+## Companion mode (direction, 2026-12-18)
+
+Discussed on 2026-12-18; nothing here is built. Decided that day:
+
+- a-jit is built for external models first. A frontier harness connects over MCP, and its agent gets what a-jit's own agents have: capabilities, programs, views, tasks and notifications.
+- The runtime becomes a daemon, and that comes before [media handles](#media-handles-proposed-2026-12-15). It runs on your machine, where the capabilities live.
+- Claude Desktop is the first harness.
+- An agent has one holder of labels, kept by its name. There are no sessions.
+- Chat on the page goes. A local model is something a capability calls, not something you talk to.
+- An agent may draft a capability. Installing one takes your yes.
+
+Everything else in this section is **proposed**: the layers, the types, what the page keeps, the stack and the order. It may be built in a new repository, which was raised and not decided; [What is kept](#what-is-kept-and-what-goes) says what would come across.
+
+It replaces three things written earlier: "Running on a machine that is always on" under [Later](#later), open question 3 ("Does the MCP host stay?"), and the README's lead that a-jit is for a small local model first. [Waking the agent](#waking-the-agent-wanted-later) no longer has an agent to wake; see [What is lost](#what-is-lost).
+
+### Why
+
+The runtime knows the most about any call: who is making it, what they hold, what may run, and where a result may go. Today part of that sits outside it.
+
+- **The agent's tools are already a list of operations.** `runTool` in `packages/agents/src/agent.ts` switches over `write_program`, `run_program`, `show_view`, `declassify`, `ask`, `attach` and `detach`. Only the model loop around it is the agent.
+- **The app already runs without a transport.** `createApp` in `apps/server/src/app.ts` wires everything with no HTTP, and the scenarios drive it that way.
+- **Some of the runtime's duties live in the agent's package**: `viewInvoker`, the time limits for a run, compiling a view, the capability listing, and the wording that makes every withheld run look the same.
+- **`Terminal` holds the runtime's state in the page's shape**: open prompts, waiting questions, notifications and live views.
+
+What a harness gets from a-jit that a plain MCP server doesn't give it:
+
+- **Composition that stays out of the model's context.** A program joins five capabilities and returns one answer. The values in between cost no tokens and never reach the provider.
+- **Work on data the model can't read.** Everything a frontier model reads leaves your machine, so the read rule matters more here than with a local model. Projections and `declassify` become the usual way through.
+- **A screen, a scheduler and notifications.** A chat can't keep a live view open, or run something after you close it.
+- **One policy, whichever harness connects.**
+
+> Disconnect the model. Which of yesterday's programs, views and tasks still work?
+
+Today only `/run` on a saved program would. That is the test for each step in [Order](#order).
+
+### What stops being true
+
+- **An external agent isn't contained.** A capability is the only way out for a-jit's own loop, which is what makes "private data in: calls outside ask" hold for a conversation. A harness may have a shell, a browser or other servers. So for what such an agent has read, that rule is advice.
+- **Runs, views and tasks are still contained.** A program in QuickJS, a view in its frame and an attached program reach nothing but capabilities, so every rule holds for them as before. They are also what keeps working once the harness is closed.
+- **The read rule, reach and approvals hold in full.** What an agent is never given, it can't send anywhere.
+- **Its labels only grow.** The runtime can't see a harness's context, and can't take its word that it started fresh. A new connection under the same name holds what the last one held. `/fresh` is then your claim, not the runtime's knowledge.
+- **It holds outside text from the start**, since it may have read anything. So every change it starts asks.
+- **Approvals never travel the agent's channel.** A question sent over MCP would be drawn and answered by the agent's own host. Questions go to your surfaces only, and the agent's call stays open or says it is waiting.
+- **A harness with a shell, running as you, is outside every guarantee.** It can read `.env`, the store and `caps/`, and it can answer its own prompts: `checkRequest` in `http.ts` stops other web pages, not local programs. Accepted for now, as "run it on a machine you trust" is, and to be written as a scenario. The agent's endpoint and yours stay separate, so that a separate user, a container or a shared capability server is a change in how it is run.
+- **It can't be woken.** MCP calls start from the client.
+
+A conversation still gets a run whole ([the model](packages/core/src/policy/MODEL.md#what-must-stay-true), rule 3). Streaming is for views and your surfaces, not for an agent's context.
+
+### Layers
+
+```
+clients     the page · a CLI · a harness, through MCP
+bindings    HTTP and SSE, for you        MCP, for an agent
+api         RootApi                      AgentApi
+kept        revisions · saved views · tasks · questions · run records · the journal
+runs        Gate · Invoker · Invokable · Signal · Receiver          as built
+policy      Labels · Rule · Principal · Grant · Declassification    as built
+capability  request · stream · action, with their labels            as built
+```
+
+**Policy** gains one thing: how far an agent is contained. It replaces `ModelLocation`.
+
+```ts
+type Containment =
+  /** A loop of a-jit's own: a capability is its only way out. */
+  | { kind: 'contained'; model: 'local' | 'external' }
+  /** A harness: what it reads can go anywhere, and it may have read anything. */
+  | { kind: 'open' };
+
+type AgentRecord = { name: string; groups: string[]; policy: Policy; containment: Containment };
+```
+
+Every agent is `open` at first. `contained` stays in the type for the loop the evals use, and for a local agent if one comes back.
+
+**Runs** stay as they are, and each gains a record.
+
+```ts
+type RunRecord = {
+  id: string;
+  /** What started it, so a chain of runs shares one budget. */
+  parent: string | undefined;
+  starter: { kind: 'user' } | { kind: 'conversation' | 'view' | 'task'; agent: string };
+  target: { kind: 'capability'; name: string } | { kind: 'program'; revision: string };
+  startedWith: Labels;
+  read: Labels;
+  status: 'running' | 'waiting' | 'complete' | 'failed' | 'timed-out' | 'stopped' | 'interrupted';
+  /** A change that a restart cut off is reported as unknown, and never made again. */
+  effects: { capability: string; outcome: 'done' | 'unknown' }[];
+};
+```
+
+`parent` is what the model's first open question asks for: a run keeps the chain of what started it.
+
+**What is kept** outlives the conversation and a restart.
+
+```ts
+/** One for `Kept`, `Declassification.version` and the `version` of a task. */
+type Revision = {
+  /** A hash of the sources, all they import, and the schemas of every capability they call. */
+  id: string;
+  agent: string;
+  name: string;
+  kind: 'program' | 'view';
+  sources: Record<string, string>;
+  capabilities: string[];
+  /** What its author held when writing it. */
+  labels: Labels;
+};
+
+type TaskSource = { kind: 'capability'; name: string } | { kind: 'program'; revision: string };
+
+type Task = {
+  id: string;
+  agent: string;
+  trigger: TaskSource;
+  program: TaskSource;
+  input?: unknown;
+  keep: 'none' | 'all';
+  /** What the agent held when attaching. */
+  holds: Labels;
+  /** Your yes, for these revisions and no others. */
+  approval: { grants: readonly Grant[]; approvedAt: number };
+};
+
+/** One for `ask` and `askLater`: every question waits, and a surface decides how to show it. */
+type Question = {
+  id: string;
+  /** Written by the runtime, as today. */
+  approval: Approval;
+  run: string;
+  accepts: 'key-or-click' | 'spoken-too';
+  askedAt: number;
+  until: number;
+};
+
+/** A `PageEvent` with a number. The journal has a limit, and any client replays it from any point. */
+type JournalEvent = { seq: number; at: number } & PageEvent;
+```
+
+- **A name points at a revision.** Saving a program makes a new one, and what was approved keeps pointing at the old.
+- **Whether you are there is the surface's business.** `ask` against `askLater` puts it in the call. Here an invoker's `escalate` picks how long to wait, and nothing else.
+- **`Task` is the [three files of a task](#tasks) as one type.** How it is stored is [to decide](#to-decide-1).
+
+**The two APIs.**
+
+```ts
+/** What an agent may ask. Its credential names the agent, and no argument can. */
+interface AgentApi {
+  capabilities(): CapabilityListing[];
+  run(target: string, input?: unknown): Promise<Delivery>;
+  writeProgram(name: string, source: string): Promise<CheckResult>;
+  showView(view: { program: string; input?: unknown; title: string; source: string }): Promise<ViewResult>;
+  declassify(request: { source: string; program: string; input?: unknown }): Promise<DeclassifyResult>;
+  attach(request: AttachRequest): Promise<AttachResult>;
+  detach(id?: string): DetachResult;
+}
+
+/** What you may ask, from the page or a CLI. Approvals travel only here. */
+interface RootApi {
+  events(after?: number): Observable<JournalEvent>;
+  answer(question: string, choice: string, channel: 'typed' | 'spoken'): boolean;
+  command(line: string): Promise<void>;
+  viewCall(call: ViewCallBody): boolean;
+}
+```
+
+- **MCP is one binding of `AgentApi`.** The scenarios and the evals call it directly.
+- **Tool names and shapes stay as the evals tuned them.** `ask` goes: a harness has its own way to ask you.
+- **`Delivery` and its wording move into the runtime**, so a withheld run looks the same whatever calls it.
+
+### What an external agent is told
+
+A local agent got a long system prompt, with examples the authoring eval tuned one at a time. An external one gets the server's instructions and each tool's description, and nothing else. The capability listing and the advice on writing programs have to fit there.
+
+This is the largest unknown. Every refusal the evals removed came from how the API was shown to the model. So the MCP binding is tried early, over `createApp` as it is, before anything is made to last.
+
+### The page
+
+Chat, routing and speech go. The page is where views run and are arranged, and where notifications arrive. It is also the trusted path, so it keeps three more things:
+
+- **Approvals.** Only the page asks them.
+- **Output the model wasn't given.** A withheld run still shows you its result.
+- **What each agent did, and under which rules**: ran, wrote, showed, attached.
+
+An external agent is one more name in the same log. The page says whether it is connected, and sends it no messages.
+
+- **Saved views go in slots.** A view that is kept is a named revision, and the page has places to put one: a dashboard, a pinned column. That is "Reusing views" and the open question about pinned views, above.
+- **A view can be tried before it is shown.** The daemon renders it in a headless browser on values made up from its schema, and tells the agent whether it drew or threw. Never on real values: the error could quote them. `evals/authoring/render.ts` already renders views this way.
+- **Commands stay yours.** `/new`, `/allow`, `/ask`, `/deny` and the rest are `RootApi.command`. Whether the page keeps a command line for them is [to decide](#to-decide-1).
+
+### The local model
+
+It has two possible jobs, and only the first is planned.
+
+- **A reader.** A capability such as `model/classify` in `claude-cap-proposal`: a local model reads private text and answers with one of a few fixed labels. The frontier agent writes the program and never sees the text. The answer's schema bounds what it can carry.
+- **A reviewer** that approves a call for you stays [pinned](#pinned). The text it reads can mislead it.
+
+A model loop of about a hundred lines stays as test tooling, so the authoring eval can still drive a model through `AgentApi`. It doesn't ship.
+
+### Capabilities from elsewhere
+
+- **Installing one that someone else wrote is the new risk.** It is Node code with all of Node's authority, and its labels are what every rule rests on. Installing shows you the labels, at the least. It should run in a process of its own.
+- **An agent drafts, and you install.** A draft is a file the runtime doesn't load. Nothing an agent writes widens what it can do ([the model](packages/core/src/policy/MODEL.md#what-must-stay-true), rule 5).
+- **MCP servers as capability groups**, as proposed on 2026-12-12: private, changing and outside until you label them. This holds only if the harness reaches those servers through a-jit and no other way.
+- **Providers in other languages.** Once a capability runs in its own process, it needn't be Node. A Python provider declares pydantic models, and the daemon prints their JSON Schema as the zod source agents read. A refinement the schema can't say is the provider's to enforce.
+
+### The stack
+
+TypeScript, QuickJS and Node stay for programs, views and the daemon.
+
+- **Types are the only thing an agent learns about data it can't read.** It can't look at a value to find its mistake, so the check against the real schema, before anything runs, stands in for that.
+- **One chain of types reaches the view.** A capability's output types the program, and the program's output types the view's props. Views are TSX in a browser whatever programs are written in.
+- **Python's strength is its libraries, and a sandbox takes them away.** Models reach for `requests`, `pandas` and files from habit. Each would be a refusal and another try, which is what every bespoke rule cost in the evals.
+- **QuickJS gives the right box**: nothing to reach but the host's functions, a memory limit and a CPU limit, the same on every system, with nothing to install. CPython has nothing like it in one process.
+- **Nothing measured points at Node.** Sandboxes move to workers, as decided on 2026-12-17.
+
+A cheap way to test this without a Python sandbox: give a model the authoring tasks with pydantic stubs, and count the first programs that pass a strict type checker and import only what is allowed. Compare with the numbers for TypeScript.
+
+### What is kept, and what goes
+
+| | |
+|---|---|
+| **Kept, with its tests and history** | `packages/core`: the capability contract, policy, the gate, programs and the sandbox, triggers. The scenarios, which become calls to `AgentApi`. [MODEL.md](packages/core/src/policy/MODEL.md) |
+| **Kept, and moved into the runtime** | compiling and checking views, the capability listing, the time limits, the wording of a withheld run |
+| **Kept on the page** | views, the JSON view, questions, notifications, the log |
+| **Kept as test tooling** | a small model loop, the authoring eval and its fixed capabilities in `evals/caps` |
+| **Goes** | the agent loop as a product, the OpenAI client (a capability may still call a local model), the router, the queue of messages for each agent, chat and speech on the page, the scripted model, the selection and routing evals, `ModelLocation` |
+
+The gate's tests and the scenarios say what the guarantees are. In a new repository, `packages/core` comes across as it is and isn't written again.
+
+### What is lost
+
+- **Waking an agent.** A task can run a program and notify you; it can't start a model reasoning. A model called as a capability inside a task gives back a bounded part of that.
+- **Running with no cloud at all**, unless a harness that runs a local model and speaks MCP connects.
+- **Talking to an agent on the page.**
+
+### From a second note
+
+A separate discussion note of the same day was read against this one.
+
+- **Taken**: the test of disconnecting the model, a record for each run, revisions that never change, approvals tied to a revision, and policy applied when searching saved programs. Leases too, as what [media handles](#media-handles-proposed-2026-12-15) lack: an end time, a way to take one back, and one for each viewer. No new kinds of right come with them. Showing is your screen, detecting is a capability that takes the handle, recording is a change, and exporting is a send.
+- **Already here**: running with no agent or browser (`collect` with `HEADLESS`), a source that closes when its last reader leaves (`SharedRuns`), and a withheld result as a name to run again.
+- **Put off**: an "application" as something stored, until revisions, saved views and tasks show whether they need grouping. An agent that repairs failing programs, which needs waking. A host in another language, which no measurement asks for.
+
+### Order
+
+1. One runtime object with `AgentApi`, `RootApi` and a record for each run. The scenarios pass unchanged.
+2. The MCP binding and `Containment`, tried with Claude Desktop over what step 1 gives. The authoring tasks are run through it.
+3. Revisions, saved views, tasks, questions and the journal are kept. The test of disconnecting the model passes across a restart.
+4. It runs as a daemon: sandboxes in workers, a clean shutdown, and separate credentials for you and for agents.
+5. Capabilities in their own process, then installing and drafting them.
+6. Handles and leases for media, then measuring.
+7. Finding a saved program before writing a new one.
+
+### To decide
+
+- **A new repository, or this one.**
+- **What a restart drops.** [A restart stays quiet](#tasks) drops a first value whose hash is the last one given. The second note says two equal values can be two events. Suggested: a stream may declare an id for each value, and the hash is used where it doesn't.
+- **Files or SQLite.** [A real tree](#a-real-tree-direction-2026-12-17) keeps everything in files. Suggested: sources stay files, and what only the daemon writes and must change together (approvals, run records, labels) goes in SQLite.
+- **Where a view or a question appears while you are in the harness**: a link to open, a notification, or a small window that stays up.
+- **Whether `Containment` says what else a harness reaches.** A chat app with no shell is far nearer to contained than a coding agent.
+- **Whether `/fresh` means anything for an external agent.**
+- **Whether the page keeps a command line**, or rules are set through forms.
+- **Harnesses that run in the cloud.** They can reach only a server on the internet, so the daemon would have to be exposed. Left out of the first version.
+
+### To check
+
+- Whether Claude Desktop's extension format brings its own Node, which would make the MCP side one click to install.
+- How far along Pydantic's Monty is, as a Python sandbox in one process.
 
 ## Later
 
