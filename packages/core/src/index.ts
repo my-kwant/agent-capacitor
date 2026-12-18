@@ -9,6 +9,7 @@ export { invoke } from './capability/invoke.ts';
 export { zodSource } from './capability/zod-source.ts';
 
 export * from './policy/decide.ts';
+export * from './policy/declassify.ts';
 export * from './policy/grants.ts';
 export * from './policy/principal.ts';
 export * from './policy/rule.ts';
@@ -27,6 +28,7 @@ export { memoryStore, type AgentRecord, type Store, type SubjectRules, type Tabl
 export { sqliteStore, type SqliteStore } from './agents/sqlite-store.ts';
 
 export * from './runs/collect.ts';
+export * from './runs/declassify.ts';
 export * from './runs/deliver.ts';
 export * from './runs/gate.ts';
 export { readableInstead } from './runs/instead.ts';

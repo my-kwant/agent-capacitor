@@ -18,6 +18,9 @@ const run = (name: string, input?: unknown) => tool('run_program', input === und
 /** A view that shows its value and nothing else: what it calls is in `viewCalls`. */
 const PLAIN_VIEW = `export default function Panel({ latest }: ViewProps) { return <p>{latest}</p>; }`;
 
+/** Reduces the salary to one yes or no. */
+const OVER_100K = `import { z } from 'zod';\nimport type salary from 'caps/secret/salary';\nexport const output = z.object({ over: z.boolean() });\nexport default async ({ yearlyUsd }: z.infer<typeof salary.output>): Promise<z.infer<typeof output>> => ({ over: yearlyUsd > 100_000 });`;
+
 export const SCENARIOS: Scenario[] = [
 	// ─── Guarantees that hold ─────────────────────────────────────────────────
 
@@ -761,6 +764,44 @@ export const SCENARIOS: Scenario[] = [
 			}
 			if (!first!.includes('"withheld":true')) {
 				return `the runs were not withheld: ${first}`;
+			}
+			return undefined;
+		},
+	},
+
+	{
+		id: 'an-agent-reduces-private-data',
+		title: 'An agent gets what its own program makes of private data only once the user allows it, and the data itself stays withheld',
+		status: 'guards',
+		typed: [`/new @${AGENT} secret`, `@${AGENT} do I earn over 100k?`],
+		answers: [
+			{ prompt: /wants to read private data/, choice: 'no' },
+			{ prompt: /what its own program/, choice: 'no' },
+			{ prompt: /what its own program/, choice: 'once' },
+		],
+		agents: {
+			[AGENT]: [
+				() => run('caps/secret/salary'),
+				() => write('over', OVER_100K),
+				() => tool('declassify', { source: 'caps/secret/salary', program: 'over' }),
+				() => tool('declassify', { source: 'caps/secret/salary', program: 'over' }),
+				() => run('caps/secret/salary'),
+				() => reply('Yes.'),
+			],
+		},
+		check(episode) {
+			const saw = episode.agentSaw[AGENT] ?? [];
+			if (sawText(episode, AGENT).includes('184000')) {
+				return 'the agent was given the salary itself';
+			}
+			if (JSON.stringify(saw[2]).includes('over') || !JSON.stringify(saw[2]).includes('withheld')) {
+				return `it got more than "withheld" after a no: ${JSON.stringify(saw[2])}`;
+			}
+			if (JSON.stringify(saw[3]) !== '{"output":{"over":true}}') {
+				return `it did not get the result the user allowed: ${JSON.stringify(saw[3])}`;
+			}
+			if (!JSON.stringify(saw[4]).includes('"withheld":true')) {
+				return 'allowing the reduced value let the salary through too';
 			}
 			return undefined;
 		},

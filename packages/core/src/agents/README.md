@@ -11,6 +11,7 @@ them, and keeps no table of agents.
 | `agents.ts` | `Agents`, the registry, and the `Agent` it makes |
 | `conversation.ts` | `Conversation`: an agent's messages, and the labels they hold |
 | `capability-rules.ts` | One agent's rules for single capabilities |
+| `declassifications.ts` | One agent's "always" answers about its own declassifying programs |
 | `store.ts` | What is remembered, as an interface, and a store in memory |
 | `sqlite-store.ts` | The same store in one SQLite file |
 
@@ -21,6 +22,7 @@ them, and keeps no table of agents.
 | `groups` | the capability groups it reaches | set when it is created |
 | `policy` | its rules by kind of capability | `setPolicy` |
 | `rules` | its rules for single capabilities, which come first | "always" answers, `/allow`, `/ask`, `/deny`, `/reset` |
+| `declassifications` | what its own programs may make of private data for it | "always" answers, `/reset`, and any rule for reading set later, except an `/allow` for one capability |
 | `conversation` | its messages, and the labels they hold | `keep`, `receive`, `startFresh` |
 | `programs` | the programs in its home | [programs](../programs/README.md) |
 
@@ -32,7 +34,7 @@ Only `Agents` can make an agent, so any agent in hand has its record in the stor
 
 ## The store
 
-Six tables, each with a Map's methods. Only this group holds the store; it gives
+Seven tables, each with a Map's methods. Only this group holds the store; it gives
 `Programs` the two it needs. Two of them hold labels: `contexts` for conversations, `authored` for programs. Two registries share nothing unless they are given
 the same store.
 

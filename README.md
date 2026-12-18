@@ -276,6 +276,11 @@ export default request({
 - A program over a sensitive capability still runs under `readSensitive:
 deny`, and its output is withheld from the agent as any other. The withheld
   result names the projections of what it imports that the agent may read.
+- Where no projection fits, an agent can write its own program to reduce the
+  data and ask you to let it read the result. You see the result, the schema
+  every result has to match, and the program, then allow that one value or
+  that version from then on. `/reset @<agent> caps/<group>/<name>#~<program>`
+  undoes it.
 
 ## Evals
 

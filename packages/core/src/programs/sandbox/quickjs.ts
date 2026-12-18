@@ -295,25 +295,35 @@ export async function* runInSandbox(bundle: string, input: unknown, host: Host, 
 	}
 }
 
+/** The schemas a program declares, as zod source. */
+export function declaredSchemas(bundle: string): Promise<string | undefined> {
+	return askModule(bundle, 'schemasOf');
+}
+
+/** The output schema a program declares, as JSON Schema text. It is the program's own claim: read it with `outputContract`. */
+export function declaredOutput(bundle: string): Promise<string | undefined> {
+	return askModule(bundle, 'outputJsonSchemaOf');
+}
+
 /**
- * The schemas a program declares, as zod source, from loading it without
+ * What one of the runtime's functions says of a program, from loading it without
  * calling it. There is no host, so it reaches no capability. Throws if the
  * module fails to load.
  */
-export async function declaredSchemas(bundle: string): Promise<string | undefined> {
+async function askModule(bundle: string, question: 'schemasOf' | 'outputJsonSchemaOf'): Promise<string | undefined> {
 	const { runtime, ctx, startSlice } = newLimitedContext(await quickjs());
 	startSlice();
 	try {
-		const wrappedBundle = `(function (module, exports) {\n${bundle}\nreturn module.exports.schemasOf(module.exports.program);\n})({ exports: {} }, {})`;
+		const wrappedBundle = `(function (module, exports) {\n${bundle}\nreturn module.exports.${question}(module.exports.program);\n})({ exports: {} }, {})`;
 		const result = ctx.evalCode(wrappedBundle, 'program.js', { type: 'global' });
 		if (result.error) {
 			const message = describe(ctx, result.error);
 			result.error.dispose();
 			throw new Error(message);
 		}
-		const schema = ctx.typeof(result.value) === 'string' ? ctx.getString(result.value) : undefined;
+		const answer = ctx.typeof(result.value) === 'string' ? ctx.getString(result.value) : undefined;
 		result.value.dispose();
-		return schema;
+		return answer;
 	} finally {
 		dispose(ctx, runtime);
 	}

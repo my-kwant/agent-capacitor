@@ -53,6 +53,7 @@ function recordingStore(memory: Store): { store: Store; writes: string[] } {
 	const store: Store = {
 		agents: recorded('agents', memory.agents),
 		overrides: recorded('overrides', memory.overrides),
+		declassifications: recorded('declassifications', memory.declassifications),
 		contexts: recorded('contexts', memory.contexts),
 		conversations: recorded('conversations', memory.conversations),
 		programs: recorded('programs', memory.programs),

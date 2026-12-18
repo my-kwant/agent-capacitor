@@ -10,7 +10,10 @@ import { DEFAULT_VIEWS, viewModules, type ViewSetup } from './views.ts';
  */
 export type Listing = 'full' | 'slim';
 
-export async function systemPrompt(agent: Agent, listingStyle: Listing = 'full', views: ViewSetup = DEFAULT_VIEWS, triggers: 'offered' | 'absent' = 'absent'): Promise<string> {
+/** What an agent is told of only where the app offers it. */
+export type Extra = 'triggers' | 'declassify';
+
+export async function systemPrompt(agent: Agent, listingStyle: Listing = 'full', views: ViewSetup = DEFAULT_VIEWS, extras: readonly Extra[] = []): Promise<string> {
 	const caps = agent.capabilities();
 	const ruleOf: RuleOf = (subjectName, action) => agent.ruleFor(subjectName, action);
 	const entries = caps.map((cap) => describeCapability(cap, listingStyle, ruleOf));
@@ -18,7 +21,7 @@ export async function systemPrompt(agent: Agent, listingStyle: Listing = 'full',
 		entries.unshift('(no groups yet: ask root to add some)');
 	}
 	const listing = entries.join('\n\n');
-	return `${INSTRUCTIONS(agent.name, views)}${triggers === 'offered' ? TRIGGERS : ''}
+	return `${INSTRUCTIONS(agent.name, views)}${extras.includes('declassify') ? DECLASSIFY : ''}${extras.includes('triggers') ? TRIGGERS : ''}
 
 ## Your capabilities
 ${listing}
@@ -221,6 +224,25 @@ export default () => from(hostTelemetry()).pipe(map((t) => ({ load: t.cpu.loadPe
 You can import capabilities, "zod", "rxjs", files in your own home, and \`sleep\` from "a-jit". The sandbox is plain JavaScript (QuickJS): \`Date\`, \`Math\`, \`JSON\` and \`console.log\` work (logs show on the user's screen, not to you), and RxJS's time operators (\`interval\`, \`timer\`, \`debounceTime\`) work; there is no network, \`fetch\` or \`Intl\`. Return the Observable: never subscribe in a program, the runtime does.
 
 `;
+
+/** How to ask for part of what is withheld. */
+const DECLASSIFY = `
+
+## Asking for part of private data
+When a private capability's output is withheld and your answer needs something from it, reduce it to only that. Write a program that takes the capability's value, calls nothing, and exports its exact \`output\`; then call the declassify tool. The user sees the result and decides whether you get it.
+\`\`\`ts
+// disk-state: says whether a disk is nearly full, not which or how full
+import { z } from 'zod';
+import nasDisks from 'caps/nas/disks';
+
+export const output = z.object({ state: z.enum(['fine', 'nearly full']) });
+export default async function ({ disks }: z.infer<typeof nasDisks.output>): Promise<z.infer<typeof output>> {
+  return { state: disks.some((disk) => disk.usedPercent > 90) ? 'nearly full' : 'fine' };
+}
+\`\`\`
+- It may use the capability's types, but not call it or anything else.
+- Give as little as answers the question: an enum, a yes or no, or a rounded number rather than text.
+- If it is withheld, don't try again with a different program or input unless the user asks.`;
 
 /** How to keep something going. Both checks in one loop would ask from the second pass on. */
 const TRIGGERS = `

@@ -15,6 +15,8 @@ the gate in [runs](../runs/README.md).
 | `hints.ts` | Plain-words fixes for errors models often make |
 | `kind.ts` | Reads what a program gives from its types |
 | `view-check.ts` | Typechecks a view against what feeds it |
+| `transform.ts` | Runs a program on one value, with nothing it may call |
+| `output-contract.ts` | Rebuilds the output schema a program declares, so the host can enforce it |
 | `bundle.ts` | Builds a program and the sandbox runtime into one script |
 | `sandbox/quickjs.ts` | Host side: runs the script in QuickJS, under limits |
 | `sandbox/runtime.ts` | Program side: what `a-jit` is inside QuickJS |

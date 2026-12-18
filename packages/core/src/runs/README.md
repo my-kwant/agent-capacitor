@@ -18,6 +18,8 @@ user, starts the run, and hands over the result.
 | `streams.ts` | Makes runs into Observables, and applies projections |
 | `collect.ts` | Sink: gathers a run's values, for a caller allowed to see them all |
 | `deliver.ts` | Sink: gives an agent's conversation what it may read |
+| `declassify.ts` | Sink: has an agent's program reduce private data, and gives the agent the result if the user allows it |
+| `declassifier-receiver.ts` | Where a source's "private" comes off, as a receiver: the question, and the labels afterward |
 | `conversation-receiver.ts` | An agent's conversation as a receiver: whether it may read something, asking if needed |
 | `instead.ts` | What an agent could read instead, when a run is withheld |
 | `deadline.ts` | A time limit that pauses while the user is asked |
@@ -30,7 +32,7 @@ user, starts the run, and hands over the result.
 - **Invokable**: a capability or a program, resolved by name. Sinks open either the same way.
 - **Signal**: what a sink gets from a run: a value, `done` or `failed`, each with everything the run held by then. One that is stopped, by a time limit or by unsubscribing, sends no last signal.
 - **Receiver**: what can be handed something and may refuse it. It lists its checks, so a new one can't be written without saying what it accepts.
-- **Sink**: what opens an invokable and reads its signals. There are three: `collect`, `deliver`, and a view, which lives in the app.
+- **Sink**: what opens an invokable and reads its signals. There are four: `collect`, `deliver`, `declassify`, and a view, which lives in the app.
 - **Ending**: how a run ended: `complete`, `timed-out` or `failed`.
 - **Delivery**: what an agent's conversation received from a run.
 - **Hold**: wraps a wait on the user, so the time limit stops meanwhile.
@@ -52,6 +54,7 @@ asks where one says to, and only then gives it the item and its labels together.
 | Receiver | Checks | Asker |
 |---|---|---|
 | a capability's input | send, then change | the invoker, with the time limit paused |
+| a declassifier's result | whether the user lets "private" come off it | the conversation, which asks the user |
 | a conversation, given output | the agent's read rule | the conversation, which asks the user |
 | a conversation, given how a run ended, or a typecheck's result | the same | `NOBODY`: the question itself would tell the agent something |
 

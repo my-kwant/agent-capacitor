@@ -23,6 +23,7 @@ import { TASKS, type Episode, type Kind, type Task } from './tasks.ts';
 //   --calls none|capabilities: whether a view may call capabilities (see ViewCalls).
 //     The `interactive` tasks need one that isn't none, and run one at a time.
 //   --triggers absent|offered: whether the agent is told it can attach programs, as the app tells it
+//   --declassify absent|offered: the same for asking to read part of private data
 
 try {
 	loadEnvFile();
@@ -58,6 +59,8 @@ const { values: args } = parseArgs({
 		calls: { type: 'string', default: 'none' },
 		/** Whether agents are offered attach and detach. Recorded in the results. */
 		triggers: { type: 'string', default: 'absent' },
+		/** Whether agents are offered declassify. Recorded in the results. */
+		declassify: { type: 'string', default: 'absent' },
 		/** A results file (a .partial.json from a run that died, too): its episodes are kept, and only the rest are run. */
 		resume: { type: 'string', default: '' },
 		/** Seconds before a model request is given up and tried once more. */
@@ -88,6 +91,8 @@ const CALLS: readonly ViewCalls[] = ['none', 'capabilities'];
 const calls = CALLS.find((c) => c === args.calls);
 if (!calls) throw new Error(`--calls must be one of ${CALLS.join(', ')}, not ${args.calls}.`);
 if (args.triggers !== 'absent' && args.triggers !== 'offered') throw new Error(`--triggers must be absent or offered, not ${args.triggers}.`);
+if (args.declassify !== 'absent' && args.declassify !== 'offered') throw new Error(`--declassify must be absent or offered, not ${args.declassify}.`);
+const declassify: 'absent' | 'offered' = args.declassify;
 const viewSetup: ViewSetup = { ...viewStack, calls };
 // The eval's own capabilities: the same schemas as an app's, on fixed data.
 const CAPS = join(import.meta.dirname, '..', 'caps');
@@ -187,7 +192,7 @@ async function runEpisode(task: Task, trial: number): Promise<Result> {
 	};
 
 	try {
-		for (const text of task.messages) await converse(gate, { ...surface, say: (who, line) => (who === 'system' && /failed:/.test(line) ? (crashed = line) : surface.say(who, line)) }, model, agent, text, { clock: FIXTURE_CLOCK, views: viewSetup, ...(args.triggers === 'offered' ? { triggers } : {}) });
+		for (const text of task.messages) await converse(gate, { ...surface, say: (who, line) => (who === 'system' && /failed:/.test(line) ? (crashed = line) : surface.say(who, line)) }, model, agent, text, { clock: FIXTURE_CLOCK, views: viewSetup, declassify, ...(args.triggers === 'offered' ? { triggers } : {}) });
 	} catch (err) {
 		crashed = err instanceof Error ? err.message : String(err);
 	}
@@ -250,7 +255,7 @@ process.on('unhandledRejection', (err) => console.error(`\nunhandled rejection: 
 await mkdir(args.out, { recursive: true });
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const name = `authoring-${stamp}-${modelName.replace(/[^\w.-]+/g, '_')}-${args.views}${calls === 'none' ? '' : `-${calls}`}${args.label ? `-${args.label}` : ''}`;
-const saved = () => JSON.stringify({ model: modelName, label: args.label, temperature: temperature ?? 'server default', views: args.views, calls, triggers: args.triggers, trials, results }, null, 2);
+const saved = () => JSON.stringify({ model: modelName, label: args.label, temperature: temperature ?? 'server default', views: args.views, calls, triggers: args.triggers, declassify, trials, results }, null, 2);
 
 const jobs = tasks.flatMap((task) => Array.from({ length: trials }, (_, i) => ({ task, trial: i + 1 })));
 const results: Result[] = [];

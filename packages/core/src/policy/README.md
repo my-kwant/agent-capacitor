@@ -11,6 +11,7 @@ these functions, then acts on the answer.
 | `rule.ts` | The words: a rule, an action, and the strictest of several rules |
 | `labels.ts` | `Labels`: the sources something is derived from, what each is labelled, and how two combine |
 | `grants.ts` | `Grant`: what the user allowed ahead, and which calls it covers |
+| `declassify.ts` | `Declassification`: what an agent's own program may make readable, and how its label comes off |
 | `principal.ts` | `Principal`: whose reach and rules apply, an agent's or the user's |
 
 ## The three rules
@@ -32,6 +33,7 @@ has a rule of its own, `read`.
 - **Subject**: a capability, or one projection of it, as far as policy cares.
 - **Rule**: `allow`, `ask` or `deny`. Where several apply, the strictest wins.
 - **Grant**: an answer given ahead, for calls made with nobody there. It names one capability, one action and the sources it covers.
+- **Declassification**: your yes to what an agent's own program makes of one private source. The result's source is `<group>/<name>#~<program>`.
 - **Action**: `read` a run's output, start a `change`, or `send` (call outside while holding private data).
 
 ## Where labels travel
@@ -93,6 +95,27 @@ flowchart TD
     ask -- yes --> given
 ```
 
+## Taking "private" off
+
+Two things can: a projection its developer marked not sensitive, and you, for what an
+agent's own program made of one source. Nothing an agent writes does it alone.
+
+```mermaid
+flowchart TD
+    asked([An agent asks with its own program]) --> ready{"Private source, program that calls<br/>nothing, declares its output, and wasn't<br/>written from private data?"}
+    ready -- no --> refused([Refused, and told why])
+    ready -- yes --> denied{Is reading it denied?}
+    denied -- yes --> refused
+    denied -- no --> runs{"It ran, and the result<br/>matches what it declared?"}
+    runs -- no --> withheld([Withheld: only the user sees why])
+    runs -- yes --> always{"Allowed before: this version<br/>and this input?"}
+    always -- no --> ask[/Ask the user/]
+    ask -- no --> withheld
+    ask -- yes --> cleared([No longer private.<br/>Outside text stays outside text])
+    always -- yes --> cleared
+    cleared --> read([Then the agent's read rule, as for any output])
+```
+
 ## The rules in code
 
 | Action | When it applies | Rule | Function |
@@ -122,6 +145,7 @@ grant never changes a rule, so it can't turn a `deny` into anything else.
 
 ## Known gaps
 
+- **An allowed declassifier is a narrow channel.** "Always" lets later results through without asking, though you see each on your screen, and the agent also learns whether there was one. The schema says how much each can carry, and the question warns where it can be free text.
 - **Capabilities that store data.** a-jit can't see inside one, so private data saved to a local capability comes back with only the labels its developer gave it. A view already open can read it there and send it out without asking. Mark such a capability `sensitive`, and `untrusted` if it can hold outside text.
 
 Open issues across the project are in [ARCHITECTURE.md](../../../../ARCHITECTURE.md#open-issues).

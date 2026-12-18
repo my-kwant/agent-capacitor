@@ -185,6 +185,12 @@ export function schemasOf(module: ProgramModule): string | null {
 	return declaredSchemaSource(module);
 }
 
+/** For the host, which rebuilds it and checks values itself: nothing in here can vouch for them. */
+export function outputJsonSchemaOf(module: ProgramModule): string | null {
+	const output = module.output as { toJSONSchema?(): unknown } | undefined;
+	return output?.toJSONSchema ? JSON.stringify(output.toJSONSchema()) : null;
+}
+
 /** The values in what a program's function returned. A promise of undefined gives none. */
 async function* valuesFrom(result: unknown): AsyncGenerator<unknown> {
 	if (isAsyncIterable(result)) {

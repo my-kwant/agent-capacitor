@@ -21,7 +21,7 @@ program can't move data any other way.
 
 1. **Judge the holder, not the message.** A call with no input can still give something away by being made.
 2. **Labels are fixed when the data moves.** Forgetting later doesn't reach what has already left.
-3. **Labels come off only on purpose.** There are three ways: a projection marked not sensitive, `/fresh` (for the conversation only), and writing a program again from a clean start. Saying yes to a prompt lets one movement through; it takes no labels off.
+3. **Labels come off only on purpose.** There are four ways: a projection marked not sensitive, your yes to what an agent's own program made of private data, `/fresh` (for the conversation only), and writing a program again from a clean start. Saying yes to any other prompt lets one movement through; it takes no labels off.
 4. **Unknown counts as both labels.**
 
 ## Who is judged by what
@@ -85,6 +85,7 @@ run, later, it keeps the labels it was given.
 | a run | your screen | nothing to carry | yes |
 | a run | a notification | nothing to carry; the sender is told nothing, not even whether it was shown | yes |
 | a run | the conversation | `conversationReceiver`, through `handOver` | yes |
+| private data an agent's program reduced | the conversation | `declassifierReceiver`, then `conversationReceiver` | yes: only that source's `sensitive` comes off |
 | the conversation | a run it starts | `Run.startedWith` | yes, since leak 1 was fixed |
 | the conversation | a program it writes | `Programs.save` | yes |
 | the conversation | a view it writes | `viewInvoker` | yes |
@@ -112,7 +113,7 @@ while a view is open, and the view can read it and send it out without asking.
 
 ## The proposed shape
 
-Agreed in outline 2026-12-16. Built, except declassifiers written by agents and messages between agents. The aim is that a new kind of invoker or
+Agreed in outline 2026-12-16. Built, except messages between agents. The aim is that a new kind of invoker or
 receiver is one new type, and can't be added without saying what it holds and what it accepts.
 
 ```ts
@@ -186,22 +187,27 @@ share. It holds no labels itself: `/fresh` is a new conversation.
 
 ### Taking a label off
 
-A developer's projection may declassify. An agent's can't: it is an ordinary program, and
-its output keeps every label. Clearing one takes a grant from you:
+A developer's projection may declassify. An agent's program can't: run the ordinary way,
+its output keeps every label. Clearing one takes a yes from you, through `declassify`:
 
 ```ts
-type Declassification = {
-	for: string;         // the one agent
+type Declassification = {   // kept for one agent
 	source: Source;      // the one source it clears
-	program: string;     // a hash of this version and all it imports
+	program: string;
+	version: string;     // a hash of the program, all it imports, and the schemas on either side
+	input: string;       // another input asks again (finding 3)
 };
 ```
 
-- It clears `sensitive` only. Outside text stays outside text.
-- The program only transforms that source's output. It calls nothing, and only you see its errors.
-- What its author held when writing it stays on.
-- The prompt shows the output's schema and a real result, and says the agent chooses the input (finding 3).
-- "Let this one value through" comes first; the standing grant second.
+- **It clears `sensitive` only.** Outside text stays outside text.
+- **The program only transforms that source's value.** It calls nothing, and only you see its errors. The agent gets the same answer for a failure as for a no.
+- **What its author held when writing it stays on.** One written while holding private data is refused, since its result would be private anyway.
+- **The question shows a real result**, the schema every result has to match, the input if there is one, and the program.
+- **The host enforces that schema.** The program declares it, so the host rebuilds it from a few kinds and refuses any part that allows anything. What you read is what is checked.
+- **"Let this one through" comes first**, and "always" second. "Always" never overrides a `deny`, and setting the agent's read rule, or a stricter one for that source, ends it.
+
+The result gets a source of its own, `secret/salary#~band`: named like a projection, and
+no developer's can start with `~`. It follows the agent's rule for data that isn't private.
 
 ### When nobody is there
 
@@ -222,7 +228,7 @@ Behaviour stays the same through step 3. The scenarios must pass unchanged after
 3. **Done 2026-12-16.** `Invoker`, in `runs/invoker.ts`. An agent is a `Principal` and holds nothing; its conversation, its views and their runs are invokers. A directory is still `reaches`, by group: granting one capability at a time can come later.
 4. **Done 2026-12-16.** Triggers, the first new kind, in [triggers](../triggers/README.md). The runtime needed no special case: a trigger is one more `Invoker`, attaching is one more `Receiver`, and the labels on a signal start each run. A call that has to ask waits beside the log.
 5. **Done 2026-12-17.** Grants made ahead, in `grants.ts`, offered when attaching.
-6. Declassifiers written by agents, then messages between agents.
+6. **Declassifiers written by agents done 2026-12-17**, in `declassify.ts`. The runtime needed one more `Receiver`, and the conversation's read rule then applies to the result as to any other. Messages between agents are next.
 
 The prompts, the commands and the capability files stay as they are through step 3.
 
@@ -241,9 +247,8 @@ If a feature doesn't fit, stop and decide its rule first.
 ## To decide
 
 1. **May a trigger start work that starts more work?** Agents waking agents can loop. Suggested: a run keeps the chain of what started it, with one budget for the whole chain.
-2. **Should a declassification fix the input too?** Suggested: yes by default. It closes finding 3 for code you didn't write.
-3. **Should stored data keep its labels?** Suggested: not yet, until there is a real case to design against. If so, the label belongs on the stored data, not on whatever reads it.
-4. **May a fresh conversation learn small facts about an older program?** Today it can learn that one exists, has type errors, and some of the capabilities it imports. Suggested: accept it, and say so here.
+2. **Should stored data keep its labels?** Suggested: not yet, until there is a real case to design against. If so, the label belongs on the stored data, not on whatever reads it.
+3. **May a fresh conversation learn small facts about an older program?** Today it can learn that one exists, has type errors, and some of the capabilities it imports. Suggested: accept it, and say so here.
 
 Decided:
 
@@ -253,6 +258,7 @@ Decided:
 - 2026-12-16: with nobody there, a call that asks is paused, and a grant can be made ahead.
 - 2026-12-16: a question nobody answers expires after 24 hours, with a notification saying so, and the trigger goes on with its next value. It should last through a restart once attachments do, which isn't built.
 - 2026-12-17: a grant never covers a destructive change. Those ask every time.
+- 2026-12-17: "always" for a declassifier covers one input. Another asks again, which closes finding 3 for code you didn't write.
 
 Pinned: a reviewer, a model with no context and no tools. It could explain a program when
 you are asked for a grant, or turn outside text into one of a few fixed answers. It
